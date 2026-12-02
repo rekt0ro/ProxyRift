@@ -1,12 +1,1299 @@
 proxies:
   - name: 'ProxyRift 001'
+    type: 'tuic'
+    server: '07579ade-tpneo0-u5ip77-duku.sj.gotochinatown.net'
+    port: 443
+    uuid: '8e0f8ef2-5fe3-11ec-a8bf-f23c91cfbbc9'
+    password: '8e0f8ef2-5fe3-11ec-a8bf-f23c91cfbbc9'
+    udp: true
+    tls: true
+    sni: '07579ade-tpneo0-u5ip77-duku.sj.gotochinatown.net'
+    congestion-controller: 'bbr'
+    udp-relay-mode: 'native'
+    alpn:
+      - 'h3'
+  - name: 'ProxyRift 002'
+    type: 'ss'
+    server: '108.181.9.202'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'G5p6ww4o67HB'
+    udp: true
+  - name: 'ProxyRift 003'
+    type: 'vless'
+    server: '23.191.200.206'
+    port: 443
+    udp: true
+    uuid: '5a6194ac-17eb-43b9-8cd5-d9f4d2de4c11'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'dl.google.com'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: '7j3hmlHrEDk3Kjx-dFG3E3jf0c6PZF45trIPFsuKWmI'
+  - name: 'ProxyRift 004'
+    type: 'vmess'
+    server: '142.171.48.179'
+    port: 28167
+    udp: true
+    uuid: 'b436904e-afcf-4154-8533-32442dca2be1'
+    alterId: 0
+    cipher: 'auto'
+    network: 'ws'
+    ws-opts:
+      path: '/'
+      headers:
+        Host: 'gw.alicdn.com'
+  - name: 'ProxyRift 005'
+    type: 'vmess'
+    server: 'avgobeat.org'
+    port: 443
+    udp: true
+    uuid: 'ee716238-0808-4db5-a6be-145dab475114'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'avgobeat.org'
+    network: 'ws'
+    ws-opts:
+      path: '/linkvws'
+  - name: 'ProxyRift 006'
+    type: 'vless'
+    server: '45.138.100.248'
+    port: 10443
+    udp: true
+    uuid: 'ae908ff5-f749-402c-af25-e6e9aef4d6bb'
+    servername: '45.138.100.248'
+    client-fingerprint: 'chrome'
+  - name: 'ProxyRift 007'
+    type: 'vmess'
+    server: 'US032012.westmgreen.com'
+    port: 443
+    udp: true
+    uuid: '1f371cc0-5ff1-484b-a79b-aa76feb7de77'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'US032012.westmgreen.com'
+    network: 'ws'
+    ws-opts:
+      path: '/wes'
+      headers:
+        Host: 'US032012.westmgreen.com'
+  - name: 'ProxyRift 008'
+    type: 'vless'
+    server: '40.233.14.223'
+    port: 61263
+    udp: true
+    uuid: '5445f463-c444-47f7-aeb6-9800b6f89715'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.cloudflare.com'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'U7t4RFE9MSMtC-o1DoJ8pYzKMfgVpTg6ZhTTknBrVkU'
+      short-id: '1f2519bb96e5589c'
+  - name: 'ProxyRift 009'
+    type: 'ss'
+    server: '108.181.133.138'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'H12pAAJYL'
+    udp: true
+  - name: 'ProxyRift 010'
+    type: 'hysteria2'
+    server: 'ec018f24-tpneo0-u1dz9j-12hj8.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '5acc7a7c-d7ea-11eb-8673-f23c9164ca5d'
+    tls: true
+    servername: 'ec018f24-tpneo0-u1dz9j-12hj8.hk3.hyhuawei.com'
+  - name: 'ProxyRift 011'
+    type: 'hysteria2'
+    server: '2aaf7d84-tpneo0-tw661e-1isea.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: 'd6abdbda-fe9d-11ec-bb74-f23c9164ca5d'
+    tls: true
+    servername: '2aaf7d84-tpneo0-tw661e-1isea.hk3.hyhuawei.com'
+  - name: 'ProxyRift 012'
+    type: 'ss'
+    server: 'goodpanelfast.subpannelfast.site'
+    port: 8080
+    cipher: '2022-blake3-aes-256-gcm'
+    password: 'uccBIDYJYvr/su4JYXr22EKxlX3wJ7yJLiF8aLmjwSA=:L8XBMpQxwU7H1JoNtJRgQbyuJAD0Tv5l+JanQ7DrlSE='
+    udp: true
+  - name: 'ProxyRift 013'
+    type: 'vless'
+    server: '94.183.164.102'
+    port: 443
+    udp: true
+    uuid: 'd877a184-6254-49b6-937a-9547fb2671c8'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'elzen.silalink.sbs'
+    client-fingerprint: 'edge'
+  - name: 'ProxyRift 014'
+    type: 'vless'
+    server: '46.250.250.149'
+    port: 2053
+    udp: true
+    uuid: 'e7109e79-7211-445a-a8e5-8a2c914bee9c'
+    tls: true
+    servername: 'www.cloudflare.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'zitRNbwTR9MOToLwIhWjBsSfPD1h4ZJqOXLaLq_anGE'
+      short-id: '1ae3e2a180b2e0f8'
+  - name: 'ProxyRift 015'
+    type: 'vless'
+    server: '74.208.55.79'
+    port: 2053
+    udp: true
+    uuid: 'b52f332a-b1d6-4f65-bfd2-3c3568f68ca0'
+    encryption: 'none'
+    tls: true
+    servername: 'www.apple.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'uJFFIQoLQDAx8qUhwptf0Z1ZyO6qukNTo9b1asj1Wk0'
+      short-id: '792f4a18f25a3fdb'
+  - name: 'ProxyRift 016'
+    type: 'vless'
+    server: 'tun.rosess.ir'
+    port: 59148
+    udp: true
+    uuid: 'd74240a9-5af9-4377-b2ca-68c3f8a5dba5'
+    tls: true
+    servername: 'www.hetzner.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'aIzFCT4mrUUGtX5ODiXQeo299xMD5GGmuKc2e8PBTlw'
+      short-id: 'bc0a0cc0f32812b5'
+  - name: 'ProxyRift 017'
+    type: 'hysteria2'
+    server: '153.52.144.31'
+    port: 443
+    udp: true
+    password: '00e78e31-8898-4bb9-a772-98338e9721c5'
+    tls: true
+    servername: 'netherlands.b240i4.apruxdomain.site'
+  - name: 'ProxyRift 018'
+    type: 'vless'
+    server: '31.59.117.196'
+    port: 9443
+    udp: true
+    uuid: 'ad295072-0049-4981-a9aa-6314c43e87e5'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'n3.fernstatic.com'
+    reality-opts:
+      public-key: 'LGj0rJ5R28CbD24VRc5nCpNg-2EMU85fmUZNdrZ6CWI'
+      short-id: 'bc7b676b8ed7b300'
+  - name: 'ProxyRift 019'
+    type: 'trojan'
+    server: '95.85.229.250'
+    port: 2084
+    udp: true
+    password: 'DaDdXDcuJs28zEtyHbMkTynsJrGd_g41'
+    tls: true
+    servername: 'login.vk.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'Xx3r5KsSKa1I8O3avmwMbgXOWj_-MqiqzTO_7BzBxyU'
+      short-id: '58c5b3ee013bdc8f'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'grpc-health-check'
+  - name: 'ProxyRift 020'
+    type: 'ss'
+    server: 'leviko-ch0671.shopingggg.ir'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'ncIkubmoDGslAA'
+    udp: true
+  - name: 'ProxyRift 021'
+    type: 'vless'
+    server: '51.158.206.103'
+    port: 23576
+    udp: true
+    uuid: '48ff2b70-e180-582f-8866-d9a2edeed5f5'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'fuck.rkn'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '1y5h2FGWKXTJ9xLPCqPo6Mw7RxoZzh6fGkEQKNxpZ3s'
+      short-id: '01'
+  - name: 'ProxyRift 022'
+    type: 'ss'
+    server: '195.238.126.20'
+    port: 9045
+    cipher: 'aes-256-cfb'
+    password: 'Lp27rqyJq72bZsqX'
+    udp: true
+  - name: 'ProxyRift 023'
+    type: 'ss'
+    server: '187.54.52.254'
+    port: 30115
+    cipher: '2022-blake3-aes-256-gcm'
+    password: 'bm0OMtdY8v/SOYzAqxukrpdVELY5HyuGwyw5kc4MsDI='
+    udp: true
+  - name: 'ProxyRift 024'
+    type: 'ss'
+    server: '208.69.78.133'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'ncIkubmoDGslAA'
+    udp: true
+  - name: 'ProxyRift 025'
+    type: 'vless'
+    server: '48.102.202.183'
+    port: 443
+    udp: true
+    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'lesson178.schoolpizorbz.xyz'
+    client-fingerprint: 'qq'
+    reality-opts:
+      public-key: 'Dtr_Vep-C3_LsBDGgwZ9sfBfpWcUp_SwMB_fnya5IDo'
+      short-id: '5167e6149ceb3334'
+  - name: 'ProxyRift 026'
+    type: 'hysteria2'
+    server: '31.77.142.22'
+    port: 443
+    udp: true
+    password: 'd283bbfe-d5cd-4576-bc1a-630a7a5ad829'
+    tls: true
+    servername: 'footerbalance.lucheeebezlimitnoekino.stream'
+  - name: 'ProxyRift 027'
+    type: 'vless'
+    server: '212.102.38.25'
+    port: 443
+    udp: true
+    uuid: 'b34a52cb-cd52-49a8-9362-b8e97c151d49'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'udemy.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '23cb4W9THzBKsrECsLh-A_FcKZfkAtUONoDze8-GnQE'
+      short-id: 'e90360ec7cc61b20'
+  - name: 'ProxyRift 028'
+    type: 'hysteria2'
+    server: '193.233.127.209'
+    port: 443
+    udp: true
+    password: 'd283bbfe-d5cd-4576-bc1a-630a7a5ad829'
+    tls: true
+    servername: 'trendslate.nem-osh-rkp.net'
+  - name: 'ProxyRift 029'
+    type: 'ss'
+    server: '195.238.126.20'
+    port: 9001
+    cipher: 'aes-256-cfb'
+    password: 'UkXRsXvR6buDMG2Y'
+    udp: true
+  - name: 'ProxyRift 030'
+    type: 'vless'
+    server: 'jdwacdi.cvewfjg.shop'
+    port: 443
+    udp: true
+    uuid: '711c018e-2692-4aa8-93f3-544d83fcd16c'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.cloudflare.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'HyVSZ2OyySwXT-xRhTAqoiuYflIaj_b0Jxm7S1Iq9hs'
+      short-id: '7a76f3c4b9dd'
+  - name: 'ProxyRift 031'
+    type: 'vless'
+    server: 'demsn.welnax.ir'
+    port: 9443
+    udp: true
+    uuid: '7a46821a-fbd6-36e8-6a92-31b25d114920'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'demsn.welnax.ir'
+    client-fingerprint: 'chrome'
+    alpn:
+      - 'h2'
+      - 'http/1.1'
+  - name: 'ProxyRift 032'
+    type: 'ss'
+    server: '18.171.57.116'
+    port: 443
+    cipher: '2022-blake3-chacha20-poly1305'
+    password: 'Cg2Dw4OhdBZhqbeO9ZTA3g/Gk/AvsrYZGhAJeGnQIx4='
+    udp: true
+  - name: 'ProxyRift 033'
+    type: 'vless'
+    server: '82.39.171.12'
+    port: 443
+    udp: true
+    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'yahoo.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
+      short-id: 'c39cc7310a'
+  - name: 'ProxyRift 034'
+    type: 'vless'
+    server: '185.18.250.2'
+    port: 443
+    udp: true
+    uuid: '167d7768-2f0a-4f9d-86e0-81514362c189'
+    encryption: 'none'
+    tls: true
+    servername: 'worker3.biwir20896.workers.dev'
+    client-fingerprint: 'firefox'
+    network: 'ws'
+    ws-opts:
+      path: '/LF5LdoZelHLG07nl'
+      headers:
+        Host: 'worker3.biwir20896.workers.dev'
+  - name: 'ProxyRift 035'
+    type: 'vmess'
+    server: '185.243.99.151'
+    port: 8986
+    udp: true
+    uuid: 'f382b89e-508e-4bb0-8a8b-31b628c565ef'
+    alterId: 0
+    cipher: 'auto'
+  - name: 'ProxyRift 036'
+    type: 'vless'
+    server: 'lesson2.schoolpizorbz.xyz'
+    port: 443
+    udp: true
+    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'lesson2.schoolpizorbz.xyz'
+    client-fingerprint: 'random'
+    reality-opts:
+      public-key: 'S8sWDQftwzUiNredawkRmbDxar70w2uX3y1EJISvQBo'
+      short-id: 'fd417540c0fab072'
+  - name: 'ProxyRift 037'
+    type: 'ss'
+    server: '23.162.152.245'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'ySGkGhr2sKHV'
+    udp: true
+  - name: 'ProxyRift 038'
+    type: 'ss'
+    server: '185.135.86.175'
+    port: 9068
+    cipher: 'aes-256-cfb'
+    password: 'mwgRg9hRq3b4Qnwb'
+    udp: true
+  - name: 'ProxyRift 039'
+    type: 'ss'
+    server: '5.188.181.201'
+    port: 9011
+    cipher: 'aes-256-cfb'
+    password: 'M3t2ZEQcMGRWBjRa'
+    udp: true
+  - name: 'ProxyRift 040'
+    type: 'ss'
+    server: '185.226.172.8'
+    port: 8008
+    cipher: 'aes-256-gcm'
+    password: 'XKFKl2rULjIp74'
+    udp: true
+  - name: 'ProxyRift 041'
+    type: 'ss'
+    server: '5.188.181.201'
+    port: 9030
+    cipher: 'aes-256-cfb'
+    password: 'GeregetR8cvQHzYr'
+    udp: true
+  - name: 'ProxyRift 042'
+    type: 'ss'
+    server: '5.188.181.201'
+    port: 9040
+    cipher: 'aes-256-cfb'
+    password: 'p9z5BVADH2YFs3MN'
+    udp: true
+  - name: 'ProxyRift 043'
+    type: 'vless'
+    server: '45.90.98.172'
+    port: 443
+    udp: true
+    uuid: 'e3a5bf36-5607-4fc7-bd56-a11d335e204b'
+    encryption: 'none'
+    tls: true
+    servername: 'fcbda2g.ch1.h1clayd.click'
+    client-fingerprint: 'ios'
+    reality-opts:
+      public-key: '4-wFukWF_9gseyS__CzzRXpnMDXFQUVUGoMVzipFQjk'
+      short-id: '382b3627f689eb99'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'e5095a920705'
+  - name: 'ProxyRift 044'
+    type: 'ss'
+    server: '91.201.65.122'
+    port: 9039
+    cipher: 'aes-256-cfb'
+    password: 'qYEN5HX4JKeVCdEC'
+    udp: true
+  - name: 'ProxyRift 045'
+    type: 'vless'
+    server: 'vps3.nemnogogo.com'
+    port: 443
+    udp: true
+    uuid: '38308ff1-5aa9-494f-a25a-0f2870d56b3e'
+    tls: true
+    servername: 'vps3.nemnogogo.com'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'mobile.api.Event'
+  - name: 'ProxyRift 046'
+    type: 'ss'
+    server: '18.170.98.247'
+    port: 443
+    cipher: '2022-blake3-chacha20-poly1305'
+    password: 'Cg2Dw4OhdBZhqbeO9ZTA3g/Gk/AvsrYZGhAJeGnQIx4='
+    udp: true
+  - name: 'ProxyRift 047'
+    type: 'vless'
+    server: '176.117.107.192'
+    port: 8080
+    udp: true
+    uuid: '25f6bb8a-4832-4a1f-b5b2-2c89eec8de70'
+    encryption: 'none'
+    servername: '176.117.107.192'
+  - name: 'ProxyRift 048'
+    type: 'vless'
+    server: '195.123.226.21'
+    port: 443
+    udp: true
+    uuid: '6589c320-db68-43cd-a273-b46299bab355'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'gateway.icloud.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'rabtI-ymNXBUvYYRwAw8DiR-1pdP7U0WPIaCBHEkgzo'
+      short-id: '77bb0d07bddbc832'
+  - name: 'ProxyRift 049'
+    type: 'vless'
+    server: '201.51.12.98'
+    port: 443
+    udp: true
+    uuid: '38308ff1-5aa9-494f-a25a-0f2870d56b3e'
+    tls: true
+    servername: 'vps3.nemnogogo.com'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'mobile.api.Event'
+  - name: 'ProxyRift 050'
+    type: 'ss'
+    server: '68.164.50.198'
+    port: 44326
+    cipher: '2022-blake3-aes-128-gcm'
+    password: '1/XJ4FuKp5cmPrP+LDvGUQ==:eTX0Gm4urgfkyrATLduUHg=='
+    udp: true
+  - name: 'ProxyRift 051'
+    type: 'ss'
+    server: 'tr.subscriptionservice.ir'
+    port: 2089
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'bxatFv0WVW59HgDnZ2iJGMHdXawzT-FH'
+    udp: true
+  - name: 'ProxyRift 052'
+    type: 'vless'
+    server: '213.176.73.220'
+    port: 8443
+    udp: true
+    uuid: '7dde08b5-dc87-4eb3-9ec9-cd70c4f6048f'
+    tls: true
+    servername: 'fr.vip-get.ru'
+    network: 'ws'
+    ws-opts:
+      path: '/api/download'
+  - name: 'ProxyRift 053'
+    type: 'vless'
+    server: '45.89.60.132'
+    port: 443
+    udp: true
+    uuid: 'ab92c3c2-8ffa-4818-a54b-d901b00e348b'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'bampersklad-20261130.autorazbor.org'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'XNfikFybWtjJjWU7-QBGrr-D9YUW0uSK_sR7mDDUmRU'
+      short-id: '6ba85179'
+  - name: 'ProxyRift 054'
+    type: 'vless'
+    server: '170.168.12.18'
+    port: 8443
+    udp: true
+    uuid: 'cc84e386-b814-4cc8-bef1-a0732da9a6b3'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'betmenvpn.store'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: '6KaiI5it7aCo_e2Be495vchptwRKXsRy9FnNr8uRlAg'
+      short-id: '583da7ff2ec7efa9'
+  - name: 'ProxyRift 055'
+    type: 'ss'
+    server: '91.201.65.122'
+    port: 9059
+    cipher: 'aes-256-cfb'
+    password: '9XwYyZsK8SNzQDtY'
+    udp: true
+  - name: 'ProxyRift 056'
+    type: 'ss'
+    server: '217.30.10.44'
+    port: 9063
+    cipher: 'aes-256-cfb'
+    password: 'aQqJbtwFGcCCaeL3'
+    udp: true
+  - name: 'ProxyRift 057'
+    type: 'hysteria2'
+    server: 'e310c2d4-tpneo0-tsr0am-z93q.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '40639730-e027-11ea-87ad-f23c913c8d2b'
+    tls: true
+    servername: 'e310c2d4-tpneo0-tsr0am-z93q.hk3.hyhuawei.com'
+  - name: 'ProxyRift 058'
+    type: 'vless'
+    server: '109.123.227.30'
+    port: 443
+    udp: true
+    uuid: 'a2fe6247-e0af-33e4-ffc8-32102454c573'
+    encryption: 'none'
+    tls: true
+    servername: 'xray-e2vfrajc-workspace-obdg27.cloady.io'
+    client-fingerprint: 'firefox'
+    network: 'ws'
+    ws-opts:
+      path: '/a1d5764573bf8925'
+      headers:
+        Host: 'xray-e2vfrajc-workspace-obdg27.cloady.io'
+  - name: 'ProxyRift 059'
+    type: 'trojan'
+    server: '172.67.199.12'
+    port: 443
+    udp: true
+    password: '963A4918-A630-29DA-A873-093CDF8AD784'
+    tls: true
+    servername: 'dry-snowflake-b29f.vpnetwork3567.workers.dev'
+    alpn:
+      - 'http/1.1'
+    network: 'ws'
+    ws-opts:
+      path: '/'
+      headers:
+        Host: 'dry-snowflake-b29f.vpnetwork3567.workers.dev'
+  - name: 'ProxyRift 060'
+    type: 'vless'
+    server: '13.141.36.76'
+    port: 443
+    udp: true
+    uuid: '4201786b-d99b-4147-a5f0-20d47acddb81'
+    tls: true
+    servername: 'b3cd32g.es9.h1clayd.click'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: '7efBhLzPwoTtEC1GlukCdiTllobUfa2_XuAKNSLJx30'
+      short-id: 'e7cffac9f8cfb434'
+    network: 'grpc'
+  - name: 'ProxyRift 061'
+    type: 'vless'
+    server: 'edge01.tunnely.space'
+    port: 443
+    udp: true
+    uuid: 'bab8a3cf-e931-4d1b-a513-7a4414099b56'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'fi-lmc7g2.tunnely.space'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'pPGE5Uacj1AGAB_WLOXB_UUnVBOmuJGH0vTSfmRBKzM'
+      short-id: '2e40144ddc07e8e1'
+  - name: 'ProxyRift 062'
+    type: 'hysteria2'
+    server: '64.32.13.230'
+    port: 443
+    udp: true
+    password: '367e233c-2f54-11ee-9ae1-f23c9164ca5d'
+    tls: true
+    servername: '7498a61c-tmm5c0-u093mf-1mina.los.hyhuawei.com'
+  - name: 'ProxyRift 063'
+    type: 'ss'
+    server: '13.40.131.107'
+    port: 443
+    cipher: '2022-blake3-chacha20-poly1305'
+    password: 'Cg2Dw4OhdBZhqbeO9ZTA3g/Gk/AvsrYZGhAJeGnQIx4='
+    udp: true
+  - name: 'ProxyRift 064'
+    type: 'vless'
+    server: '136.148.85.171'
+    port: 1892
+    udp: true
+    uuid: '7dde08b5-dc87-4eb3-9ec9-cd70c4f6048f'
+    tls: true
+    servername: 'fr.vip-get.ru'
+    network: 'ws'
+    ws-opts:
+      path: '/api/download'
+  - name: 'ProxyRift 065'
+    type: 'hysteria2'
+    server: 'dc5d989c-tmm5c0-tzxeoy-hns7.nw4.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '6857f1bc-f27b-11ea-87ad-f23c913c8d2b'
+    tls: true
+    servername: 'dc5d989c-tmm5c0-tzxeoy-hns7.nw4.hyhuawei.com'
+  - name: 'ProxyRift 066'
+    type: 'vless'
+    server: '169.40.34.13'
+    port: 443
+    udp: true
+    uuid: '3eb7419d-ce9f-000b-86c0-101332a6a2ee'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'key-master-saver.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '6VMgXXhZdJCiOG05EyK_zTHh00kpFGrZJeZIEPgqhjY'
+      short-id: '1c3e8241a8743df9'
+  - name: 'ProxyRift 067'
+    type: 'vless'
+    server: 'n13flur.brightmoorhub.com'
+    port: 443
+    udp: true
+    uuid: '11502744-52ba-4d60-9870-c1b2a4794b77'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'n13flur.brightmoorhub.com'
+    client-fingerprint: 'firefox'
+    alpn:
+      - 'http/1.1'
+  - name: 'ProxyRift 068'
+    type: 'vless'
+    server: '164.37.224.207'
+    port: 443
+    udp: true
+    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'f2b773t.nl9.h1clayd.click'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'SB5NkiJAVAUvgtYdPgv9OyrPay4EJqxhCYZxHK8pBwQ'
+      short-id: 'b1174b48b937c151'
+  - name: 'ProxyRift 069'
+    type: 'hysteria2'
+    server: '141.133.207.67'
+    port: 443
+    udp: true
+    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
+    tls: true
+    servername: '141-133-207-67.sslip.io'
+  - name: 'ProxyRift 070'
+    type: 'vless'
+    server: '93.114.98.105'
+    port: 443
+    udp: true
+    uuid: '655291fe-e4b7-4eb0-b90e-f4d0931d6592'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'game.worldoftanks.com'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: '6dc3iKXilOQpA_JFrKlk5-CsFjSmOm_5p0kSQcO9qi4'
+  - name: 'ProxyRift 071'
+    type: 'ss'
+    server: '91.201.65.122'
+    port: 9074
+    cipher: 'aes-256-cfb'
+    password: 'p5wSkb2uM3pKSS3j'
+    udp: true
+  - name: 'ProxyRift 072'
+    type: 'hysteria2'
+    server: '0c808228-tpneo0-tug19l-1go3q.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '19dd9c70-e4a5-11ed-8347-f23c9164ca5d'
+    tls: true
+    servername: '0c808228-tpneo0-tug19l-1go3q.hk3.hyhuawei.com'
+  - name: 'ProxyRift 073'
+    type: 'vless'
+    server: '77.239.124.122'
+    port: 443
+    udp: true
+    uuid: 'f2af602e-d3e5-4dfe-9821-f779cb704130'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.samsung.com'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'ziF0djglBZ6RzGPBHgbujVSpR8KHm2KtDW04cU9qwlU'
+      short-id: '2068ff83d754dc49'
+  - name: 'ProxyRift 074'
+    type: 'ss'
+    server: 'sg.sth-outline.giize.com'
+    port: 1081
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'vuguVfag2Zt5GjVeOGAp4A'
+    udp: true
+  - name: 'ProxyRift 075'
+    type: 'hysteria2'
+    server: 'cfcda062-tpneo0-u4ai7k-z7a1.nw4.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '3bd247a8-993e-11ec-a8bf-f23c91cfbbc9'
+    tls: true
+    servername: 'cfcda062-tpneo0-u4ai7k-z7a1.nw4.hyhuawei.com'
+  - name: 'ProxyRift 076'
+    type: 'vless'
+    server: '196.196.149.81'
+    port: 443
+    udp: true
+    uuid: '4201786b-d99b-4147-a5f0-20d47acddb81'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: '7aa271t.es1.h1clayd.click'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'ZSmetD4e9QG5CiXhniHg5HJB68L4kwbgAkJmMHtVwEE'
+      short-id: '42426c882c5fcd41'
+  - name: 'ProxyRift 077'
+    type: 'vless'
+    server: '185.95.231.156'
+    port: 443
+    udp: true
+    uuid: '1f8cf47a-b66a-4916-979f-26edfcf44eea'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.apple.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '8eXftARun6KH38UZhuqIfPR1VF2DLS9RMBZEnF5k6To'
+      short-id: 'a3a578ab'
+  - name: 'ProxyRift 078'
+    type: 'vless'
+    server: '13.141.37.106'
+    port: 443
+    udp: true
+    uuid: 'e3a5bf36-5607-4fc7-bd56-a11d335e204b'
+    encryption: 'none'
+    tls: true
+    servername: '3eee18g.es7.h1clayd.click'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'ZMBsIiSpbCxqFqLF0mQoU6biVUEt4VSBF27yNqGj6CM'
+      short-id: 'bcdf2f17d7371e1c'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: '014330a0bc49'
+  - name: 'ProxyRift 079'
+    type: 'vless'
+    server: '153.51.181.39'
+    port: 8452
+    udp: true
+    uuid: '45e72885-29f1-4c0c-9438-25bf94be843f'
+    encryption: 'none'
+    tls: true
+    servername: 'audio.plumstatic.com'
+    client-fingerprint: 'chrome'
+    network: 'ws'
+    ws-opts:
+      path: '/ws'
+  - name: 'ProxyRift 080'
+    type: 'vless'
+    server: '196.196.149.80'
+    port: 443
+    udp: true
+    uuid: '4201786b-d99b-4147-a5f0-20d47acddb81'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: '7aa271t.es1.h1clayd.click'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'ZSmetD4e9QG5CiXhniHg5HJB68L4kwbgAkJmMHtVwEE'
+      short-id: '42426c882c5fcd41'
+  - name: 'ProxyRift 081'
+    type: 'vmess'
+    server: '187.54.52.254'
+    port: 14455
+    udp: true
+    uuid: '601cb3b6-a056-40cb-a8fe-90832111fca2'
+    alterId: 0
+    cipher: 'auto'
+    network: 'ws'
+    ws-opts:
+      path: '/vm'
+  - name: 'ProxyRift 082'
+    type: 'hysteria2'
+    server: '24f1571a-tmm5c0-tug19l-1go3q.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '19dd9c70-e4a5-11ed-8347-f23c9164ca5d'
+    tls: true
+    servername: '24f1571a-tmm5c0-tug19l-1go3q.hk3.hyhuawei.com'
+  - name: 'ProxyRift 083'
+    type: 'hysteria2'
+    server: '919d571e-tpneo0-tu0ezx-1m7l4.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: 'bd515574-3b10-11ee-ac14-f23c9164ca5d'
+    tls: true
+    servername: '919d571e-tpneo0-tu0ezx-1m7l4.hk3.hyhuawei.com'
+  - name: 'ProxyRift 084'
+    type: 'vless'
+    server: '140.245.51.48'
+    port: 23508
+    udp: true
+    uuid: '367d1b1c-65b0-4b6c-a969-6eabc66e5824'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.iij.ad.jp'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'b-X0WKbGUh4FDrCf5zMuKOyzPcrpZtkuA1F9JsQxyz4'
+  - name: 'ProxyRift 085'
+    type: 'ss'
+    server: '8.209.119.127'
+    port: 443
+    cipher: '2022-blake3-chacha20-poly1305'
+    password: '8yO3ANWefuuGs1lRKXECQA1FEhxlWFV2ppQMcBaZo5Y='
+    udp: true
+  - name: 'ProxyRift 086'
+    type: 'vless'
+    server: '162.159.140.245'
+    port: 2052
+    udp: true
+    uuid: '5744e593-1cc8-48fa-b8ca-57cd494fe35b'
+    servername: '162.159.140.245'
+    network: 'ws'
+    ws-opts:
+      path: '/rain1226'
+      headers:
+        Host: 'eu02.123450908.xyz'
+  - name: 'ProxyRift 087'
+    type: 'vless'
+    server: '196.196.148.227'
+    port: 443
+    udp: true
+    uuid: '89424034-d8de-4173-98b6-ef0a85b8c98f'
+    tls: true
+    servername: 'f3bca5t.se5.h1clayd.shop'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: '-3k0Z06HvmiT66CZAqOuJU30Bedk3FPppb8RscbnCFo'
+      short-id: '7a1d77c38b46e553'
+  - name: 'ProxyRift 088'
+    type: 'vless'
+    server: '186.246.0.145'
+    port: 9470
+    udp: true
+    uuid: '8da658da-5a7c-4cc9-bc4c-12655698686f'
+    encryption: 'none'
+    tls: true
+    servername: 'img.dotameridian.com'
+    client-fingerprint: 'edge'
+    alpn:
+      - 'h2'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'grpc'
+  - name: 'ProxyRift 089'
+    type: 'vmess'
+    server: '67.220.95.3'
+    port: 18000
+    udp: true
+    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
+    alterId: 0
+    cipher: 'auto'
+  - name: 'ProxyRift 090'
+    type: 'ss'
+    server: '217.30.10.44'
+    port: 9062
+    cipher: 'aes-256-cfb'
+    password: 'tkhHVxxfM2QErBWe'
+    udp: true
+  - name: 'ProxyRift 091'
+    type: 'vless'
+    server: '153.52.143.252'
+    port: 443
+    udp: true
+    uuid: 'ea57e8cd-6a5c-4cf5-a069-6e9346322c59'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'express.mult-fandom.ru'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'zRVSRinqebogFvlL5GWcaYfLlKGueXknigEI-f-tKAI'
+      short-id: 'd82c4b67f9a13e5c'
+  - name: 'ProxyRift 092'
+    type: 'vless'
+    server: '45.12.70.28'
+    port: 443
+    udp: true
+    uuid: '781d3768-299f-482c-9ede-cb81e7058877'
+    encryption: 'none'
+    tls: true
+    servername: 'dl.google.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'cAFMol_SqbGzF6IZSHdOS8taChr8dRe9n3RdxJp0QEQ'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: 'grpc'
+  - name: 'ProxyRift 093'
+    type: 'ss'
+    server: '217.30.10.44'
+    port: 9071
+    cipher: 'aes-256-cfb'
+    password: 'mENfxTFQpRKKh4As'
+    udp: true
+  - name: 'ProxyRift 094'
+    type: 'vless'
+    server: '13.140.74.242'
+    port: 443
+    udp: true
+    uuid: '213224a4-6cd1-b7f4-8bbc-4f50e5ed847b'
+    encryption: 'none'
+    tls: true
+    servername: 'xray-ikmqcro3-rapid-river-6.cloady.io'
+    client-fingerprint: 'firefox'
+    network: 'ws'
+    ws-opts:
+      path: '/c54a815e676d9acc'
+      headers:
+        Host: 'xray-ikmqcro3-rapid-river-6.cloady.io'
+  - name: 'ProxyRift 095'
+    type: 'vless'
+    server: 'hostelers-vocatives.freevideochats.org'
+    port: 443
+    udp: true
+    uuid: '655291fe-e4b7-4eb0-b90e-f4d0931d6592'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'cdn2.worldoftanks.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '6dc3iKXilOQpA_JFrKlk5-CsFjSmOm_5p0kSQcO9qi4'
+  - name: 'ProxyRift 096'
+    type: 'vmess'
+    server: '23.162.200.198'
+    port: 18000
+    udp: true
+    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
+    alterId: 0
+    cipher: 'auto'
+    servername: 'learn.healthcarejobshubenhancemedicalprofessionalskillstoday.com'
+  - name: 'ProxyRift 097'
+    type: 'hysteria2'
+    server: '206d5e78-tpneo0-ttyjoe-ieln.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: 'f5c0eda2-4b97-11ed-bd7c-f23c913c8d2b'
+    tls: true
+    servername: '206d5e78-tpneo0-ttyjoe-ieln.hk3.hyhuawei.com'
+  - name: 'ProxyRift 098'
+    type: 'vless'
+    server: '103.106.229.177'
+    port: 21001
+    udp: true
+    uuid: '67952583-8572-42e1-943d-0602794f885b'
+    tls: true
+    servername: 'www.cloudflare.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'IRaSB0ImgMO7fsrIbh9i3Pz-bgo5F1jKeC51Fpfs9AA'
+      short-id: 'a51c3ccb2320024a'
+  - name: 'ProxyRift 099'
+    type: 'vmess'
+    server: 'cf.0sm.com'
+    port: 80
+    udp: true
+    uuid: '0cf6d970-3f1d-4aae-a989-92a8f76ae3db'
+    alterId: 0
+    cipher: 'auto'
+    servername: 'vmess.lbw666.dpdns.org'
+    network: 'ws'
+    ws-opts:
+      path: '/ws'
+      headers:
+        Host: 'vmess.lbw666.dpdns.org'
+  - name: 'ProxyRift 100'
+    type: 'vless'
+    server: '196.245.52.187'
+    port: 443
+    udp: true
+    uuid: 'cda0862a-0f87-4be9-8ed8-1d0c9e382839'
+    tls: true
+    servername: '0592efg.us8.h1clayd.click'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'cO3wYHISTeorXcM8ffaDCDdqZ-olBQL-GyZqb-W7rTk'
+      short-id: 'bd8f712209a9c283'
+    network: 'grpc'
+    grpc-opts:
+      grpc-service-name: '99f2107b03f8'
+  - name: 'ProxyRift 101'
+    type: 'vmess'
+    server: 'Mobin1.hormozmobile10.ir'
+    port: 16274
+    udp: true
+    uuid: 'e40cf5ef-d9c9-4fe8-8a0e-baff7532fd7c'
+    alterId: 0
+    cipher: 'auto'
+  - name: 'ProxyRift 102'
+    type: 'hysteria2'
+    server: '211220a2-tpneo0-u7lsyt-1khwf.hk3.hyhuawei.com'
+    port: 443
+    udp: true
+    password: '92bd8c68-6434-11ee-b644-f23c91cfbbc9'
+    tls: true
+    servername: '211220a2-tpneo0-u7lsyt-1khwf.hk3.hyhuawei.com'
+  - name: 'ProxyRift 103'
+    type: 'vless'
+    server: '206.206.78.36'
+    port: 443
+    udp: true
+    uuid: 'e3f0c894-0f76-4683-a751-6a93da8fd14d'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.cloudflare.com'
+    client-fingerprint: 'firefox'
+    reality-opts:
+      public-key: 'UOLfRKeEoVxkp-APTF2OlvFkKSoiR2mWzUuhSWxcVmQ'
+      short-id: '133a3f10a1581047'
+  - name: 'ProxyRift 104'
+    type: 'vless'
+    server: '152.69.226.63'
+    port: 25555
+    udp: true
+    uuid: '27c5483f-17f4-48ae-9a04-def53d88440d'
+    servername: '152.69.226.63'
+    network: 'ws'
+  - name: 'ProxyRift 105'
+    type: 'vless'
+    server: '104.21.93.170'
+    port: 443
+    udp: true
+    uuid: '48cfe81c-3f0b-457f-b740-fbbfc6f679aa'
+    tls: true
+    servername: 'worker3.jegakey970.workers.dev'
+    client-fingerprint: 'firefox'
+    network: 'ws'
+    ws-opts:
+      headers:
+        Host: 'worker3.jegakey970.workers.dev'
+  - name: 'ProxyRift 106'
+    type: 'vmess'
+    server: '84.17.41.2'
+    port: 18000
+    udp: true
+    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
+    alterId: 0
+    cipher: 'auto'
+    servername: 'vmess.lbw666.dpdns.org'
+  - name: 'ProxyRift 107'
+    type: 'vmess'
+    server: '15.135.210.138'
+    port: 8080
+    udp: true
+    uuid: '7afb37ac-f83f-40f6-bd78-b22ec23b1b88'
+    alterId: 0
+    cipher: 'auto'
+    servername: '15.135.210.138'
+  - name: 'ProxyRift 108'
+    type: 'hysteria2'
+    server: '171.22.138.3'
+    port: 8451
+    udp: true
+    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
+    tls: true
+    servername: '171-22-138-3.sslip.io'
+  - name: 'ProxyRift 109'
+    type: 'vless'
+    server: 'ifi1.modemjibi.com'
+    port: 993
+    udp: true
+    uuid: '17ead557-8407-42ae-b9a1-f11a869f99c6'
+    encryption: 'none'
+    tls: true
+    servername: 'ifi1.modemjibi.com'
+    client-fingerprint: 'chrome'
+    alpn:
+      - 'http/1.1'
+    network: 'ws'
+    ws-opts:
+      path: '/'
+  - name: 'ProxyRift 110'
+    type: 'hysteria2'
+    server: '128.254.186.222'
+    port: 13337
+    udp: true
+    password: '900c8c92-1979-4c7c-8f2f-63e87d53d8fe'
+    tls: true
+    servername: 'mother-earth.fyi'
+  - name: 'ProxyRift 111'
+    type: 'vmess'
+    server: '67.220.95.49'
+    port: 1270
+    udp: true
+    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'xmfhlpy.com'
+  - name: 'ProxyRift 112'
+    type: 'ss'
+    server: '108.181.88.2'
+    port: 443
+    cipher: 'chacha20-ietf-poly1305'
+    password: '6yzcGxLalx0T'
+    udp: true
+  - name: 'ProxyRift 113'
+    type: 'ss'
+    server: '173.244.56.6'
+    port: 443
+    cipher: 'aes-128-gcm'
+    password: 'shadowsocks'
+    udp: true
+  - name: 'ProxyRift 114'
+    type: 'ss'
+    server: '107.151.182.197'
+    port: 8080
+    cipher: 'rc4-md5'
+    password: '14fFPrbezE3HDZzsMOr6'
+    udp: true
+  - name: 'ProxyRift 115'
+    type: 'vless'
+    server: '209.50.50.174'
+    port: 443
+    udp: true
+    uuid: '41b8b7e5-17bc-496e-a725-125545bb2c57'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'www.microsoft.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'SetkHCEuwTCJLii9zJ4K_wz2Oe8ut4au8Czm5y_xt18'
+      short-id: '12'
+  - name: 'ProxyRift 116'
+    type: 'ss'
+    server: '156.146.38.168'
+    port: 443
+    cipher: 'aes-128-gcm'
+    password: 'shadowsocks'
+    udp: true
+  - name: 'ProxyRift 117'
+    type: 'ss'
+    server: '185.215.132.9'
+    port: 19999
+    cipher: 'aes-256-gcm'
+    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
+    udp: true
+  - name: 'ProxyRift 118'
+    type: 'vmess'
+    server: '162.251.61.46'
+    port: 1270
+    udp: true
+    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'xmfhlpy.com'
+  - name: 'ProxyRift 119'
     type: 'ss'
     server: '38.22.17.129'
     port: 19999
     cipher: 'aes-256-gcm'
     password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
     udp: true
-  - name: 'ProxyRift 002'
+  - name: 'ProxyRift 120'
+    type: 'vmess'
+    server: '172.111.36.123'
+    port: 1270
+    udp: true
+    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'xmfhlpy.com'
+  - name: 'ProxyRift 121'
+    type: 'ss'
+    server: '149.40.57.138'
+    port: 19999
+    cipher: 'aes-256-gcm'
+    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
+    udp: true
+  - name: 'ProxyRift 122'
+    type: 'vmess'
+    server: '167.88.63.37'
+    port: 1270
+    udp: true
+    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'xmfhlpy.com'
+  - name: 'ProxyRift 123'
+    type: 'ss'
+    server: '149.40.57.135'
+    port: 19999
+    cipher: 'aes-256-gcm'
+    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
+    udp: true
+  - name: 'ProxyRift 124'
+    type: 'ss'
+    server: '38.22.17.139'
+    port: 19999
+    cipher: 'aes-256-gcm'
+    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
+    udp: true
+  - name: 'ProxyRift 125'
+    type: 'vless'
+    server: 'xray2-direct-mci1-fs-ce.freesocks.work'
+    port: 443
+    udp: true
+    uuid: '0388f6ba-f01c-46fc-9c5b-97ec8dbc99b0'
+    flow: 'xtls-rprx-vision'
+    encryption: 'none'
+    tls: true
+    servername: 'dl.google.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: '7j3hmlHrEDk3Kjx-dFG3E3jf0c6PZF45trIPFsuKWmI'
+  - name: 'ProxyRift 126'
     type: 'vless'
     server: 'uspanel.unixzone.us'
     port: 30016
@@ -18,7 +1305,30 @@ proxies:
       path: '/usserver'
       headers:
         Host: 'uspanel.unixzone.us'
-  - name: 'ProxyRift 003'
+  - name: 'ProxyRift 127'
+    type: 'vless'
+    server: '169.40.42.168'
+    port: 443
+    udp: true
+    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'yahoo.com'
+    client-fingerprint: 'ios'
+    reality-opts:
+      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
+      short-id: 'c39cc7310a'
+  - name: 'ProxyRift 128'
+    type: 'vmess'
+    server: '172.111.36.244'
+    port: 1270
+    udp: true
+    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
+    alterId: 0
+    cipher: 'auto'
+    tls: true
+    servername: 'xmfhlpy.com'
+  - name: 'ProxyRift 129'
     type: 'vless'
     server: '169.40.42.163'
     port: 443
@@ -34,7 +1344,7 @@ proxies:
     alpn:
       - 'h2'
       - 'http/1.1'
-  - name: 'ProxyRift 004'
+  - name: 'ProxyRift 130'
     type: 'vmess'
     server: '38.110.1.246'
     port: 18000
@@ -43,14 +1353,61 @@ proxies:
     alterId: 0
     cipher: 'auto'
     servername: 'guanwang.awsno.com'
-  - name: 'ProxyRift 005'
+  - name: 'ProxyRift 131'
+    type: 'vless'
+    server: '169.40.42.89'
+    port: 443
+    udp: true
+    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
+    flow: 'xtls-rprx-vision'
+    tls: true
+    servername: 'yahoo.com'
+    client-fingerprint: 'chrome'
+    reality-opts:
+      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
+      short-id: 'c39cc7310a'
+  - name: 'ProxyRift 132'
+    type: 'ss'
+    server: '138.197.89.234'
+    port: 28960
+    cipher: 'chacha20-ietf-poly1305'
+    password: 'DZRy4Q3QH0jUGfKFl2jDCZ'
+    udp: true
+  - name: 'ProxyRift 133'
+    type: 'ss'
+    server: '37.19.198.236'
+    port: 443
+    cipher: 'aes-128-gcm'
+    password: 'shadowsocks'
+    udp: true
+  - name: 'ProxyRift 134'
+    type: 'ss'
+    server: '37.19.198.160'
+    port: 443
+    cipher: 'aes-128-gcm'
+    password: 'shadowsocks'
+    udp: true
+  - name: 'ProxyRift 135'
+    type: 'tuic'
+    server: '0b72b57d-tpneo0-tqdv24-19xg1.pccw6.hyhuawei.com'
+    port: 443
+    uuid: 'e1dee7c0-cff7-11eb-a8bf-f23c91cfbbc9'
+    password: 'e1dee7c0-cff7-11eb-a8bf-f23c91cfbbc9'
+    udp: true
+    tls: true
+    sni: '0b72b57d-tpneo0-tqdv24-19xg1.pccw6.hyhuawei.com'
+    congestion-controller: 'bbr'
+    udp-relay-mode: 'native'
+    alpn:
+      - 'h3'
+  - name: 'ProxyRift 136'
     type: 'ss'
     server: '193.151.163.18'
     port: 19999
     cipher: 'aes-256-gcm'
     password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
     udp: true
-  - name: 'ProxyRift 006'
+  - name: 'ProxyRift 137'
     type: 'vless'
     server: '169.40.42.35'
     port: 443
@@ -64,909 +1421,7 @@ proxies:
     reality-opts:
       public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
       short-id: 'c39cc7310a'
-  - name: 'ProxyRift 007'
-    type: 'ss'
-    server: '149.40.57.138'
-    port: 19999
-    cipher: 'aes-256-gcm'
-    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
-    udp: true
-  - name: 'ProxyRift 008'
-    type: 'tuic'
-    server: '0b72b57d-tpneo0-tqdv24-19xg1.pccw6.hyhuawei.com'
-    port: 443
-    uuid: 'e1dee7c0-cff7-11eb-a8bf-f23c91cfbbc9'
-    password: 'e1dee7c0-cff7-11eb-a8bf-f23c91cfbbc9'
-    udp: true
-    tls: true
-    sni: '0b72b57d-tpneo0-tqdv24-19xg1.pccw6.hyhuawei.com'
-    congestion-controller: 'bbr'
-    udp-relay-mode: 'native'
-    alpn:
-      - 'h3'
-  - name: 'ProxyRift 009'
-    type: 'hysteria2'
-    server: '8a24f231-tmm5c0-tujecz-1qkeg.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'a305ac08-d136-11ee-b6db-f23c91cfbbc9'
-    tls: true
-    servername: '8a24f231-tmm5c0-tujecz-1qkeg.nw4.hyhuawei.com'
-  - name: 'ProxyRift 010'
-    type: 'vless'
-    server: '51.158.206.98'
-    port: 23576
-    udp: true
-    uuid: '48ff2b70-e180-582f-8866-d9a2edeed5f5'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'fuck.rkn'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: '1y5h2FGWKXTJ9xLPCqPo6Mw7RxoZzh6fGkEQKNxpZ3s'
-      short-id: '01'
-  - name: 'ProxyRift 011'
-    type: 'vless'
-    server: '169.40.42.89'
-    port: 443
-    udp: true
-    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'yahoo.com'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
-      short-id: 'c39cc7310a'
-  - name: 'ProxyRift 012'
-    type: 'hysteria2'
-    server: '203.198.86.142'
-    port: 443
-    udp: true
-    password: '40e084d6-0316-11f0-90e2-f23c913c8d2b'
-    tls: true
-    servername: 'ddfd0b64-tmm5c0-u0aht1-1rz5s.nw4.hyhuawei.com'
-  - name: 'ProxyRift 013'
-    type: 'hysteria2'
-    server: 'c39e9624-tmm5c0-twnp5a-ahsb.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '2e42c1ee-aaaa-11ec-bb74-f23c9164ca5d'
-    tls: true
-    servername: 'c39e9624-tmm5c0-twnp5a-ahsb.nw4.hyhuawei.com'
-  - name: 'ProxyRift 014'
-    type: 'vless'
-    server: 'angel.wowwow851.ir'
-    port: 20873
-    udp: true
-    uuid: '0d2f03be-cfd6-4966-95b8-e56dfc592484'
-    encryption: 'none'
-    servername: 'angel.wowwow851.ir'
-  - name: 'ProxyRift 015'
-    type: 'hysteria2'
-    server: '62a43558-tmm5c0-trdynx-1rk9y.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '88f6e3c4-1d01-11ef-812c-f23c91cfbbc9'
-    tls: true
-    servername: '62a43558-tmm5c0-trdynx-1rk9y.nw4.hyhuawei.com'
-  - name: 'ProxyRift 016'
-    type: 'hysteria2'
-    server: '128.254.186.213'
-    port: 13337
-    udp: true
-    password: '900c8c92-1979-4c7c-8f2f-63e87d53d8fe'
-    tls: true
-    servername: 'mother-earth.fyi'
-  - name: 'ProxyRift 017'
-    type: 'ss'
-    server: '109.201.152.181'
-    port: 443
-    cipher: 'aes-128-cfb'
-    password: 'shadowsocks'
-    udp: true
-  - name: 'ProxyRift 018'
-    type: 'vless'
-    server: '82.118.16.189'
-    port: 443
-    udp: true
-    uuid: '29f178f7-f96f-46ba-8fc0-bbcd690ba788'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.cloudflare.com'
-    reality-opts:
-      public-key: 'zmo2VkZkfjh2kWjaRghXUs39ImQo87LmPhjvzbX3yB4'
-      short-id: '1e9a49dd374c1191'
-  - name: 'ProxyRift 019'
-    type: 'ss'
-    server: '195.238.126.84'
-    port: 9039
-    cipher: 'aes-256-cfb'
-    password: 'qYEN5HX4JKeVCdEC'
-    udp: true
-  - name: 'ProxyRift 020'
-    type: 'ss'
-    server: '195.238.126.20'
-    port: 9008
-    cipher: 'aes-256-cfb'
-    password: 'y9VURyNzJWNRYEGQ'
-    udp: true
-  - name: 'ProxyRift 021'
-    type: 'ss'
-    server: '195.238.126.20'
-    port: 9002
-    cipher: 'aes-256-cfb'
-    password: 'b8KkNDjEd5QqFyRm'
-    udp: true
-  - name: 'ProxyRift 022'
-    type: 'hysteria2'
-    server: '8c05abce-tnhmo0-tohhws-zn8y.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '44e76f8c-7362-11ec-bb74-f23c9164ca5d'
-    tls: true
-    servername: '8c05abce-tnhmo0-tohhws-zn8y.hk3.hyhuawei.com'
-  - name: 'ProxyRift 023'
-    type: 'ss'
-    server: '5.188.181.201'
-    port: 9054
-    cipher: 'aes-256-cfb'
-    password: 'VcFuyXvND2yQWSFY'
-    udp: true
-  - name: 'ProxyRift 024'
-    type: 'vless'
-    server: '45.194.66.177'
-    port: 443
-    udp: true
-    uuid: '352a250d-080b-47b5-b7db-f9f8fa31c551'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: '31tawwo0.virtual-network.lol'
-  - name: 'ProxyRift 025'
-    type: 'ss'
-    server: '217.30.10.44'
-    port: 9095
-    cipher: 'aes-256-cfb'
-    password: 'N7j3pdTYkKmsy8CR'
-    udp: true
-  - name: 'ProxyRift 026'
-    type: 'vmess'
-    server: '62.93.166.184'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 027'
-    type: 'vless'
-    server: '138.124.86.230'
-    port: 48115
-    udp: true
-    uuid: 'b2fe1fa4-6a79-4938-a3f4-63b54ae7f16b'
-    tls: true
-    servername: '138-124-86-230.sslip.io'
-    client-fingerprint: 'firefox'
-    network: 'grpc'
-    grpc-opts:
-      grpc-service-name: '138-124-86-230-sslip-io'
-  - name: 'ProxyRift 028'
-    type: 'vless'
-    server: '201.24.116.192'
-    port: 443
-    udp: true
-    uuid: '38308ff1-5aa9-494f-a25a-0f2870d56b3e'
-    encryption: 'none'
-    tls: true
-    servername: 'vps3.nemnogogo.com'
-    client-fingerprint: 'edge'
-    network: 'grpc'
-    grpc-opts:
-      grpc-service-name: 'mobile.api.Event'
-  - name: 'ProxyRift 029'
-    type: 'vless'
-    server: 'fd3bbft.nl22.h1clayd.shop'
-    port: 443
-    udp: true
-    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'fd3bbft.nl22.h1clayd.shop'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'zeZf6bnLcEpYCIlOEMiJ5o7Owuk3x9JQY7Ue6poH1Ac'
-      short-id: '033233b3381b9dfc'
-  - name: 'ProxyRift 030'
-    type: 'vless'
-    server: '152.53.182.222'
-    port: 8443
-    udp: true
-    uuid: '9e42c913-9d18-46ba-8017-93bcd6fce6c2'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.github.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'KUQhgWGcF7u_dkKk4O4gULb6yydXNfooDq13yiTtbFU'
-      short-id: '10e6b484e4ec'
-  - name: 'ProxyRift 031'
-    type: 'vless'
-    server: 'pl3-g75.wcloud.su'
-    port: 3261
-    udp: true
-    uuid: '197ca852-9e35-4cbd-a3fa-80040a54da88'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'pl3-g75.wcloud.su'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'Sy4jpdfNrS3KAnES_Dv8kqJIpRWSDmFIu65b6kVFNnk'
-      short-id: '81ed8dbd61958c47'
-  - name: 'ProxyRift 032'
-    type: 'ss'
-    server: 'goodpanelfast.subpannelfast.site'
-    port: 8080
-    cipher: '2022-blake3-aes-256-gcm'
-    password: 'uccBIDYJYvr/su4JYXr22EKxlX3wJ7yJLiF8aLmjwSA=:L8XBMpQxwU7H1JoNtJRgQbyuJAD0Tv5l+JanQ7DrlSE='
-    udp: true
-  - name: 'ProxyRift 033'
-    type: 'vless'
-    server: '152.53.239.182'
-    port: 443
-    udp: true
-    uuid: '711c018e-2692-4aa8-93f3-544d83fcd16c'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.cloudflare.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'HyVSZ2OyySwXT-xRhTAqoiuYflIaj_b0Jxm7S1Iq9hs'
-      short-id: '7a76f3c4b9dd'
-  - name: 'ProxyRift 034'
-    type: 'ss'
-    server: '45.15.178.24'
-    port: 1080
-    cipher: 'chacha20-ietf-poly1305'
-    password: 'yNOWc4uZ4Q0jYyJlQy6Mf7cKBUJrHJeC'
-    udp: true
-  - name: 'ProxyRift 035'
-    type: 'vless'
-    server: 'lesson13.schoolpizorbz.xyz'
-    port: 443
-    udp: true
-    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'lesson13.schoolpizorbz.xyz'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'luf3doVXhkblZF7R3E5m1hc_e6dYmEn2rrgoGBvQaEU'
-      short-id: '68bf8009e520f8da'
-  - name: 'ProxyRift 036'
-    type: 'vless'
-    server: 'xray-rtk2m8.cranl.net'
-    port: 443
-    udp: true
-    uuid: '8d2e5b91-4a7c-4f3d-9e21-6c5a8b7d3f04'
-    encryption: 'none'
-    tls: true
-    servername: 'xray-rtk2m8.cranl.net'
-    client-fingerprint: 'chrome'
-    network: 'ws'
-    ws-opts:
-      path: '/vless'
-      headers:
-        Host: 'xray-rtk2m8.cranl.net'
-  - name: 'ProxyRift 037'
-    type: 'ss'
-    server: '45.92.161.228'
-    port: 1080
-    cipher: 'chacha20-ietf-poly1305'
-    password: 'aeW4cq7aJdZNvkuLVetUcFVyumaGLBM_'
-    udp: true
-  - name: 'ProxyRift 038'
-    type: 'vmess'
-    server: '103.14.27.207'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 039'
-    type: 'ss'
-    server: '213.183.63.60'
-    port: 9028
-    cipher: 'aes-256-cfb'
-    password: '9eeJ2fwnZA5Fxgz8'
-    udp: true
-  - name: 'ProxyRift 040'
-    type: 'hysteria2'
-    server: '128.254.186.38'
-    port: 13337
-    udp: true
-    password: '900c8c92-1979-4c7c-8f2f-63e87d53d8fe'
-    tls: true
-    servername: 'mother-earth.fyi'
-  - name: 'ProxyRift 041'
-    type: 'trojan'
-    server: '187.54.52.254'
-    port: 39069
-    udp: true
-    password: '601cb3b6-a056-40cb-a8fe-90832111fca2'
-    tls: true
-    servername: 'www.lovelive-anime.jp'
-    client-fingerprint: 'ios'
-    reality-opts:
-      public-key: 'V-qxCxy3KTQMAPQiZm638mbZXVpxVw1VOCUDcvLdY3Q'
-      short-id: 'd405e0cb146f67f2'
-  - name: 'ProxyRift 042'
-    type: 'hysteria2'
-    server: '26fa62ff-tmm5c0-tpw4i4-1pckg.sg7.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '526a1128-7487-11ee-9bca-f23c913c8d2b'
-    tls: true
-    servername: '26fa62ff-tmm5c0-tpw4i4-1pckg.sg7.hyhuawei.com'
-  - name: 'ProxyRift 043'
-    type: 'vless'
-    server: '191.44.114.101'
-    port: 443
-    udp: true
-    uuid: '848951d4-c5a5-484c-897d-d777929bcdc2'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'gateway.icloud.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'aykMwW19tGa685HLa9yI8FDTH567ovT4KipCSUHEySk'
-      short-id: '54325343'
-  - name: 'ProxyRift 044'
-    type: 'vless'
-    server: '145.249.109.248'
-    port: 443
-    udp: true
-    uuid: '85efb161-05b3-4329-a061-4a9acf11cd0c'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'mcsp.67resserv67.info'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'gM_rANbedeIHB3Y1ltLG60xS1i2TuYt0PKgAgC1TzR4'
-      short-id: '29455a3a790acbd0'
-  - name: 'ProxyRift 045'
-    type: 'hysteria2'
-    server: '1aa4c1e2-tmeqo0-trnd2c-jjv2.sg7.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '31676725-b0fd-fed2-c857-2da8ce5a6e4f'
-    tls: true
-    servername: '1aa4c1e2-tmeqo0-trnd2c-jjv2.sg7.hyhuawei.com'
-  - name: 'ProxyRift 046'
-    type: 'ss'
-    server: '91.201.65.122'
-    port: 9002
-    cipher: 'aes-256-cfb'
-    password: 'b8KkNDjEd5QqFyRm'
-    udp: true
-  - name: 'ProxyRift 047'
-    type: 'hysteria2'
-    server: '6162db56-tpneo0-tqdv24-19xg1.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'e1dee7c0-cff7-11eb-a8bf-f23c91cfbbc9'
-    tls: true
-    servername: '6162db56-tpneo0-tqdv24-19xg1.hk3.hyhuawei.com'
-  - name: 'ProxyRift 048'
-    type: 'vless'
-    server: '201.10.80.72'
-    port: 443
-    udp: true
-    uuid: '62b94836-6a13-433f-958c-f40362e9c272'
-    encryption: 'none'
-    tls: true
-    servername: 'xinlove.pages.dev'
-    client-fingerprint: 'chrome'
-    network: 'ws'
-    ws-opts:
-      path: '/proxyip=147.90.229.229,147.90.229.226,146.185.156.65,2.56.212.172,81.22.132.136,188.226.164.231,188.226.171.114,77.83.85.158'
-      headers:
-        Host: 'xinlove.pages.dev'
-  - name: 'ProxyRift 049'
-    type: 'ss'
-    server: '91.201.65.122'
-    port: 9092
-    cipher: 'aes-256-cfb'
-    password: 'TyNkGmp9hs6eGpDK'
-    udp: true
-  - name: 'ProxyRift 050'
-    type: 'hysteria2'
-    server: '171.22.138.6'
-    port: 8446
-    udp: true
-    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
-    tls: true
-    servername: '171-22-138-6.sslip.io'
-  - name: 'ProxyRift 051'
-    type: 'ss'
-    server: '213.183.63.60'
-    port: 9049
-    cipher: 'aes-256-cfb'
-    password: 'PRBf4BS2HvJqtWxY'
-    udp: true
-  - name: 'ProxyRift 052'
-    type: 'ss'
-    server: '185.135.86.175'
-    port: 9036
-    cipher: 'aes-256-cfb'
-    password: 'hbtvgUz5uNYyB3Rf'
-    udp: true
-  - name: 'ProxyRift 053'
-    type: 'vless'
-    server: '47.84.226.221'
-    port: 443
-    udp: true
-    uuid: '49b91402-f8e3-4390-9d7b-b7eddc2684a4'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.samsung.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'gVQsvRtzd77zlvKW4Gk0dAOJNPRa7cfN1-jVe_AJ8Bo'
-      short-id: 'e1c483f9d4437d42'
-  - name: 'ProxyRift 054'
-    type: 'hysteria2'
-    server: '610dd534-tpneo0-u2e9xs-2b2n.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'fcd39788-ca23-11ed-86e2-f23c913c8d2b'
-    tls: true
-    servername: '610dd534-tpneo0-u2e9xs-2b2n.hk3.hyhuawei.com'
-  - name: 'ProxyRift 055'
-    type: 'hysteria2'
-    server: '31cde195-tpneo0-trg4wh-z65w.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'a2313fba-74a6-11ed-a8bf-f23c91cfbbc9'
-    tls: true
-    servername: '31cde195-tpneo0-trg4wh-z65w.hk3.hyhuawei.com'
-  - name: 'ProxyRift 056'
-    type: 'hysteria2'
-    server: 'baf80640-tmm5c0-to0mym-z93q.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '40639730-e027-11ea-87ad-f23c913c8d2b'
-    tls: true
-    servername: 'baf80640-tmm5c0-to0mym-z93q.nw4.hyhuawei.com'
-  - name: 'ProxyRift 057'
-    type: 'hysteria2'
-    server: 'fa86aac8-tmeqo0-0-1imi4.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '40fb1315-191a-11ed-b0ca-f23c91cfbbc9'
-    tls: true
-    servername: 'fa86aac8-tmeqo0-0-1imi4.nw4.hyhuawei.com'
-  - name: 'ProxyRift 058'
-    type: 'hysteria2'
-    server: 'eaadc64b-tpneo0-tpw4i4-1pckg.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '526a1128-7487-11ee-9bca-f23c913c8d2b'
-    tls: true
-    servername: 'eaadc64b-tpneo0-tpw4i4-1pckg.hk3.hyhuawei.com'
-  - name: 'ProxyRift 059'
-    type: 'vless'
-    server: '66.42.61.215'
-    port: 443
-    udp: true
-    uuid: '62b94836-6a13-433f-958c-f40362e9c272'
-    encryption: 'none'
-    tls: true
-    servername: 'xinlove.pages.dev'
-    client-fingerprint: 'chrome'
-    network: 'ws'
-    ws-opts:
-      path: '/proxyip=147.90.229.229,147.90.229.226,146.185.156.65,2.56.212.172,81.22.132.136,188.226.164.231,188.226.171.114,77.83.85.158'
-      headers:
-        Host: 'xinlove.pages.dev'
-  - name: 'ProxyRift 060'
-    type: 'ss'
-    server: '195.238.126.20'
-    port: 9012
-    cipher: 'aes-256-cfb'
-    password: 'xaupMUvhptwxdDUg'
-    udp: true
-  - name: 'ProxyRift 061'
-    type: 'vless'
-    server: '153.51.181.39'
-    port: 8456
-    udp: true
-    uuid: '45e72885-29f1-4c0c-9438-25bf94be843f'
-    encryption: 'none'
-    tls: true
-    servername: 'upload.plumstatic.com'
-    client-fingerprint: 'chrome'
-    network: 'ws'
-    ws-opts:
-      path: '/ws'
-  - name: 'ProxyRift 062'
-    type: 'vless'
-    server: '153.51.181.39'
-    port: 8452
-    udp: true
-    uuid: '45e72885-29f1-4c0c-9438-25bf94be843f'
-    tls: true
-    servername: 'audio.plumstatic.com'
-    network: 'ws'
-    ws-opts:
-      path: '/ws'
-  - name: 'ProxyRift 063'
-    type: 'ss'
-    server: 'dlc.deltapc.digital'
-    port: 12947
-    cipher: 'xchacha20-ietf-poly1305'
-    password: 'npjPVNklV0ria/kdt6A6g70+y3NsKifcFAFLSvSz2Mg='
-    udp: true
-  - name: 'ProxyRift 064'
-    type: 'hysteria2'
-    server: '0fd83b77-tmm5c0-tuklme-ueq.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '91df5a86-fcdd-11ef-94aa-f23c913c8d2b'
-    tls: true
-    servername: '0fd83b77-tmm5c0-tuklme-ueq.nw4.hyhuawei.com'
-  - name: 'ProxyRift 065'
-    type: 'ss'
-    server: '15.204.246.111'
-    port: 5498
-    cipher: 'aes-256-gcm'
-    password: 'lGqs95QkFHo2NV'
-    udp: true
-  - name: 'ProxyRift 066'
-    type: 'hysteria2'
-    server: '171.22.138.4'
-    port: 8445
-    udp: true
-    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
-    tls: true
-    servername: '171-22-138-4.sslip.io'
-  - name: 'ProxyRift 067'
-    type: 'hysteria2'
-    server: 'ee485983-tpneo0-twjnjx-1q9g2.sg7.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '9d80dd14-ac44-11ee-a116-f23c9164ca5d'
-    tls: true
-    servername: 'ee485983-tpneo0-twjnjx-1q9g2.sg7.hyhuawei.com'
-  - name: 'ProxyRift 068'
-    type: 'ss'
-    server: '213.183.63.60'
-    port: 9066
-    cipher: 'aes-256-cfb'
-    password: '2KUaE2a8NWTvuCZ3'
-    udp: true
-  - name: 'ProxyRift 069'
-    type: 'hysteria2'
-    server: '120f2c88-tpneo0-tsr0v9-4lg6.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'a4c9b7cc-a816-11ed-9f65-f23c9164ca5d'
-    tls: true
-    servername: '120f2c88-tpneo0-tsr0v9-4lg6.hk3.hyhuawei.com'
-  - name: 'ProxyRift 070'
-    type: 'vless'
-    server: '187.127.191.9'
-    port: 8443
-    udp: true
-    uuid: 'e3b4183a-a631-4afa-ba34-e092ed662b6c'
-    tls: true
-    servername: 'ftp.debian.org'
-    client-fingerprint: 'edge'
-    reality-opts:
-      public-key: '12UHjWCU_BNIkRmxt-6QKAuVuSIFzoS2jkN1BIMzGjM'
-    network: 'grpc'
-    grpc-opts:
-      grpc-service-name: 'ftp.debian.org'
-  - name: 'ProxyRift 071'
-    type: 'vless'
-    server: '146.235.18.14'
-    port: 47776
-    udp: true
-    uuid: '7d4a8e01-a063-4745-a791-e24233a14a5d'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'yahoo.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: '-8GJDHMZABoH7QVKF0nCGx8_C8skEX7px9EHgnjn8wM'
-      short-id: 'd819a4be9016'
-  - name: 'ProxyRift 072'
-    type: 'hysteria2'
-    server: '171.22.138.6'
-    port: 8443
-    udp: true
-    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
-    tls: true
-    servername: '171-22-138-6.sslip.io'
-  - name: 'ProxyRift 073'
-    type: 'hysteria2'
-    server: 'kz1.my-cdn.org'
-    port: 443
-    udp: true
-    password: 'b71c9fb5-fcdd-427e-816a-15dd2e511829'
-    tls: true
-    servername: 'kz1.my-cdn.org'
-  - name: 'ProxyRift 074'
-    type: 'hysteria2'
-    server: '194.238.79.214'
-    port: 443
-    udp: true
-    password: '1060.d00e8cdf703966d08413ee98'
-    tls: true
-    servername: 'is.nxs-cloud.online'
-  - name: 'ProxyRift 075'
-    type: 'vless'
-    server: '5.180.27.134'
-    port: 443
-    udp: true
-    uuid: 'fa906181-5d9b-4ff6-8a81-e6148ce4ece7'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'kz.koteika3528.dev'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: 'qljbddkyGqBkkOnPdvgw4s6HX_iyEUB2qesNM1qiFg0'
-      short-id: '36f3c7'
-  - name: 'ProxyRift 076'
-    type: 'vless'
-    server: 'be7b96t.nl24.h1clayd.shop'
-    port: 443
-    udp: true
-    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'be7b96t.nl24.h1clayd.shop'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'NaQItcfD_TKSsTnWWZjwiNQlxrYkoYM0AoWwvOm8pGg'
-      short-id: 'b6940e405b303656'
-  - name: 'ProxyRift 077'
-    type: 'vmess'
-    server: 'ww11.levikogjgfdd.ir'
-    port: 18000
-    udp: true
-    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
-    alterId: 0
-    cipher: 'auto'
-    servername: 'ww11.levikogjgfdd.ir'
-  - name: 'ProxyRift 078'
-    type: 'vmess'
-    server: '67.220.85.46'
-    port: 18000
-    udp: true
-    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
-    alterId: 0
-    cipher: 'auto'
-    servername: '67.220.85.46'
-  - name: 'ProxyRift 079'
-    type: 'vless'
-    server: 'b3cd32g.es9.h1clayd.click'
-    port: 443
-    udp: true
-    uuid: '4201786b-d99b-4147-a5f0-20d47acddb81'
-    encryption: 'none'
-    tls: true
-    servername: 'b3cd32g.es9.h1clayd.click'
-    client-fingerprint: 'safari'
-    reality-opts:
-      public-key: '7efBhLzPwoTtEC1GlukCdiTllobUfa2_XuAKNSLJx30'
-      short-id: 'e7cffac9f8cfb434'
-    network: 'grpc'
-  - name: 'ProxyRift 080'
-    type: 'hysteria2'
-    server: '3c9aeca5-tpp9c0-tq2wks-zn8y.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '44e76f8c-7362-11ec-bb74-f23c9164ca5d'
-    tls: true
-    servername: '3c9aeca5-tpp9c0-tq2wks-zn8y.hk3.hyhuawei.com'
-  - name: 'ProxyRift 081'
-    type: 'hysteria2'
-    server: '150.230.229.100'
-    port: 20000
-    udp: true
-    password: 'CyG0RFxMjzs41uQD4OLuHQ=='
-    obfs: 'salamander'
-    obfs-password: 'CyG0RFxMjzs41uQD4OLuHQ=='
-    tls: true
-    servername: 'hy2-br2.whuiy.xyz'
-  - name: 'ProxyRift 082'
-    type: 'hysteria2'
-    server: '7fd7c72c-tlsio0-trg4wh-z65w.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: 'a2313fba-74a6-11ed-a8bf-f23c91cfbbc9'
-    tls: true
-    servername: '7fd7c72c-tlsio0-trg4wh-z65w.hk3.hyhuawei.com'
-  - name: 'ProxyRift 083'
-    type: 'vless'
-    server: 'kz.fast-brooklyn.ru'
-    port: 8443
-    udp: true
-    uuid: '919811aa-9cf3-4677-9eb5-42f0fc858a84'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'kz.fast-brooklyn.ru'
-    client-fingerprint: 'safari'
-    reality-opts:
-      public-key: 'T7w87FFI7Dp760W_YV7Knk2AE8vzzMkyf8DVHaTOJUw'
-      short-id: '2a32eee322ae3111'
-  - name: 'ProxyRift 084'
-    type: 'vless'
-    server: '85.90.197.220'
-    port: 443
-    udp: true
-    uuid: '8f704ed6-9a1a-4d04-94dd-1bff501716de'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.cloudflare.com'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: 'biNcdU5mywtNw-KyPpLHindBxdEyAolT1WJ26N0b7y4'
-      short-id: '94acb54627612d43'
-  - name: 'ProxyRift 085'
-    type: 'hysteria2'
-    server: '3226c07a-tmm5c0-u093mf-1mina.nw4.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '367e233c-2f54-11ee-9ae1-f23c9164ca5d'
-    tls: true
-    servername: '3226c07a-tmm5c0-u093mf-1mina.nw4.hyhuawei.com'
-  - name: 'ProxyRift 086'
-    type: 'vless'
-    server: 'bdc5a0t.lt4.h1clayd.click'
-    port: 443
-    udp: true
-    uuid: '891f0db1-7a8c-40b5-9c47-39f540e12c64'
-    tls: true
-    servername: 'bdc5a0t.lt4.h1clayd.click'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'I-cI3okOx4SiWx96IJOm9T0EZV-MX_7NwZ4DeKS1WDo'
-      short-id: '0b7a02ad3ef5b4e3'
-  - name: 'ProxyRift 088'
-    type: 'hysteria2'
-    server: '171.22.138.6'
-    port: 8448
-    udp: true
-    password: 'fb721937-6284-4892-9cbd-c3ba2cb66b4a'
-    tls: true
-    servername: '171-22-138-6.sslip.io'
-  - name: 'ProxyRift 089'
-    type: 'vless'
-    server: '6d0d3ct.se5.h1clayd.shop'
-    port: 443
-    udp: true
-    uuid: '2d0e52a0-2600-46a2-9b98-14ac868ce341'
-    tls: true
-    servername: '6d0d3ct.se5.h1clayd.shop'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'N9wHuvC1zMMFD704if4BR6IkKfSXDSraM4QvDs6Dk2k'
-      short-id: '5d790b096b251cd7'
-  - name: 'ProxyRift 090'
-    type: 'hysteria2'
-    server: 'a63e96ac-tlsio0-twj07b-fm2v.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '3fed19ea-1671-11f0-bd2e-f23c9164ca5d'
-    tls: true
-    servername: 'a63e96ac-tlsio0-twj07b-fm2v.hk3.hyhuawei.com'
-  - name: 'ProxyRift 091'
-    type: 'vless'
-    server: '83.141.73.90'
-    port: 443
-    udp: true
-    uuid: 'e894c08a-fecc-46f5-bf03-c95d0274c79d'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'e293c7t.us6.h1clayd.click'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'cEapNjAtrnPz_dCSziCJVvXJf2Mq_FtY5UabpQFmI0w'
-      short-id: '449f801b009f33f4'
-  - name: 'ProxyRift 092'
-    type: 'ss'
-    server: 'dlc.deltapc.digital'
-    port: 37501
-    cipher: 'xchacha20-ietf-poly1305'
-    password: 'YOaeB/KcPmyCCBCDKP0cJl4D0HOVOzjGgl+eFsLr9wM='
-    udp: true
-  - name: 'ProxyRift 094'
-    type: 'hysteria2'
-    server: 'fc05feb7-tmm5c0-tpv2b9-1o8ak.hk3.hyhuawei.com'
-    port: 443
-    udp: true
-    password: '8bb68d04-6973-11ee-b518-f23c9164ca5d'
-    tls: true
-    servername: 'fc05feb7-tmm5c0-tpv2b9-1o8ak.hk3.hyhuawei.com'
-  - name: 'ProxyRift 095'
-    type: 'vless'
-    server: '196.245.153.104'
-    port: 443
-    udp: true
-    uuid: 'cda0862a-0f87-4be9-8ed8-1d0c9e382839'
-    encryption: 'none'
-    tls: true
-    servername: '5d0319t.nl7.h1clayd.click'
-    client-fingerprint: 'safari'
-    reality-opts:
-      public-key: 'l-GzBDuNuhnjxoRlZqKvT7jAt_sbVAxhGFsAttO5kXs'
-      short-id: '361d0dd59c70516f'
-  - name: 'ProxyRift 097'
-    type: 'vless'
-    server: 'leviko-fi9113.shopingggg.ir'
-    port: 8009
-    udp: true
-    uuid: 'd5d738da-85e7-5ed0-fad0-491488c77ccf'
-    encryption: 'none'
-    tls: true
-    servername: 'hy.cksurge.ir'
-    client-fingerprint: 'chrome'
-  - name: 'ProxyRift 098'
-    type: 'vless'
-    server: '209.50.50.174'
-    port: 443
-    udp: true
-    uuid: '41b8b7e5-17bc-496e-a725-125545bb2c57'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'www.microsoft.com'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: 'SetkHCEuwTCJLii9zJ4K_wz2Oe8ut4au8Czm5y_xt18'
-      short-id: '12'
-  - name: 'ProxyRift 099'
-    type: 'vless'
-    server: '45.138.100.248'
-    port: 10443
-    udp: true
-    uuid: 'ae908ff5-f749-402c-af25-e6e9aef4d6bb'
-    servername: '45.138.100.248'
-    client-fingerprint: 'chrome'
-  - name: 'ProxyRift 100'
-    type: 'vless'
-    server: '169.40.42.168'
-    port: 443
-    udp: true
-    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'yahoo.com'
-    client-fingerprint: 'ios'
-    reality-opts:
-      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
-      short-id: 'c39cc7310a'
-  - name: 'ProxyRift 101'
+  - name: 'ProxyRift 138'
     type: 'vless'
     server: '169.40.42.202'
     port: 443
@@ -979,262 +1434,21 @@ proxies:
     reality-opts:
       public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
       short-id: 'c39cc7310a'
-  - name: 'ProxyRift 102'
-    type: 'vmess'
-    server: '84.17.41.2'
-    port: 18000
-    udp: true
-    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
-    alterId: 0
-    cipher: 'auto'
-    servername: 'bj1aa2zyjxyamyuk.v.3dns.vip'
-  - name: 'ProxyRift 103'
-    type: 'vless'
-    server: '66.70.179.198'
-    port: 2053
-    udp: true
-    uuid: '54e63e71-e69e-4955-ad51-20b8dcb23587'
-    tls: true
-    servername: 'www.google.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: 'M4KMy1H25lBtgDaONRFg-p9bdDieF8a_8EruTljF5yU'
-      short-id: 'd9706edfd06bbdd1'
-  - name: 'ProxyRift 104'
-    type: 'vless'
-    server: '169.40.42.231'
-    port: 443
-    udp: true
-    uuid: 'd65cc14c-f53f-4fe2-b262-97856601319c'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'yahoo.com'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: 'e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg'
-      short-id: 'c39cc7310a'
-  - name: 'ProxyRift 105'
-    type: 'ss'
-    server: '37.19.198.160'
-    port: 443
-    cipher: 'aes-128-gcm'
-    password: 'shadowsocks'
-    udp: true
-  - name: 'ProxyRift 106'
-    type: 'ss'
-    server: '107.151.182.197'
-    port: 8080
-    cipher: 'rc4-md5'
-    password: '14fFPrbezE3HDZzsMOr6'
-    udp: true
-  - name: 'ProxyRift 107'
+  - name: 'ProxyRift 139'
     type: 'ss'
     server: '156.146.38.170'
     port: 443
     cipher: 'aes-128-gcm'
     password: 'shadowsocks'
     udp: true
-  - name: 'ProxyRift 108'
-    type: 'ss'
-    server: '156.146.38.168'
-    port: 443
-    cipher: 'aes-128-gcm'
-    password: 'shadowsocks'
-    udp: true
-  - name: 'ProxyRift 109'
-    type: 'vmess'
-    server: '162.251.61.46'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 110'
-    type: 'vmess'
-    server: '134.195.196.211'
-    port: 18000
-    udp: true
-    uuid: 'f8c8dc3d-0d37-46b0-8b34-a7232882fcfe'
-    alterId: 0
-    cipher: 'auto'
-    servername: '@vpnine1'
-  - name: 'ProxyRift 111'
-    type: 'vmess'
-    server: '172.111.36.244'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 112'
-    type: 'vmess'
-    server: '172.111.36.123'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 113'
+  - name: 'ProxyRift 140'
     type: 'ss'
     server: '185.215.132.18'
     port: 19999
     cipher: 'aes-256-gcm'
     password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
     udp: true
-  - name: 'ProxyRift 114'
-    type: 'ss'
-    server: '38.22.17.139'
-    port: 19999
-    cipher: 'aes-256-gcm'
-    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
-    udp: true
-  - name: 'ProxyRift 115'
-    type: 'vless'
-    server: 'xray2-direct-mci1-fs-ce.freesocks.work'
-    port: 443
-    udp: true
-    uuid: '0388f6ba-f01c-46fc-9c5b-97ec8dbc99b0'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'dl.google.com'
-    client-fingerprint: 'chrome'
-    reality-opts:
-      public-key: '7j3hmlHrEDk3Kjx-dFG3E3jf0c6PZF45trIPFsuKWmI'
-  - name: 'ProxyRift 116'
-    type: 'ss'
-    server: '37.19.198.236'
-    port: 443
-    cipher: 'aes-128-gcm'
-    password: 'shadowsocks'
-    udp: true
-  - name: 'ProxyRift 117'
-    type: 'vmess'
-    server: '38.22.17.197'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 118'
-    type: 'ss'
-    server: '149.40.57.135'
-    port: 19999
-    cipher: 'aes-256-gcm'
-    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
-    udp: true
-  - name: 'ProxyRift 119'
-    type: 'ss'
-    server: '138.197.89.234'
-    port: 28960
-    cipher: 'chacha20-ietf-poly1305'
-    password: 'DZRy4Q3QH0jUGfKFl2jDCZ'
-    udp: true
-  - name: 'ProxyRift 120'
-    type: 'vless'
-    server: '2.24.124.64'
-    port: 443
-    udp: true
-    uuid: '719b9354-45e2-4718-8709-d965b64554db'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'www.cloudflare.com'
-    client-fingerprint: 'random'
-    reality-opts:
-      public-key: 'zpXR6Y36C8qUCIVk2p_j8C9KGeBk5xisLw66j3WFOls'
-      short-id: '9f1fc5a631ef3126'
-  - name: 'ProxyRift 121'
-    type: 'ss'
-    server: '185.215.132.9'
-    port: 19999
-    cipher: 'aes-256-gcm'
-    password: 'ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4='
-    udp: true
-  - name: 'ProxyRift 122'
-    type: 'vless'
-    server: '23.191.200.206'
-    port: 443
-    udp: true
-    uuid: 'ad7014cf-53ad-4143-9141-05027c8a2f9f'
-    flow: 'xtls-rprx-vision'
-    tls: true
-    servername: 'dl.google.com'
-    client-fingerprint: 'firefox'
-    reality-opts:
-      public-key: '7j3hmlHrEDk3Kjx-dFG3E3jf0c6PZF45trIPFsuKWmI'
-  - name: 'ProxyRift 123'
-    type: 'hysteria2'
-    server: '50.7.38.243'
-    port: 443
-    udp: true
-    password: 'd4ca9415f0eac7897472e1e5b86d2e96'
-    tls: true
-    servername: 'promo.betust.net'
-  - name: 'ProxyRift 124'
-    type: 'hysteria2'
-    server: 'promo.betust.net'
-    port: 443
-    udp: true
-    password: 'd4ca9415f0eac7897472e1e5b86d2e96'
-    tls: true
-    servername: 'promo.betust.net'
-  - name: 'ProxyRift 125'
-    type: 'vmess'
-    server: '167.88.63.37'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 126'
-    type: 'hysteria2'
-    server: '171.22.183.158'
-    port: 42848
-    udp: true
-    password: '04920673-035c-410d-94e4-5b1469d3fb6f'
-    tls: true
-    servername: '171.22.183.158'
-  - name: 'ProxyRift 127'
-    type: 'ss'
-    server: '62.210.101.87'
-    port: 19327
-    cipher: 'aes-128-gcm'
-    password: 'RA8GRAWvNldIys+CmDluhEdSZKSFk0IQ'
-    udp: true
-  - name: 'ProxyRift 128'
-    type: 'vless'
-    server: '50.7.41.56'
-    port: 443
-    udp: true
-    uuid: 'e3b4183a-a631-4afa-ba34-e092ed662b6c'
-    flow: 'xtls-rprx-vision'
-    encryption: 'none'
-    tls: true
-    servername: 'data1.inboxlv.app'
-    client-fingerprint: 'edge'
-    reality-opts:
-      public-key: '12UHjWCU_BNIkRmxt-6QKAuVuSIFzoS2jkN1BIMzGjM'
-  - name: 'ProxyRift 129'
-    type: 'vmess'
-    server: '193.108.117.61'
-    port: 1270
-    udp: true
-    uuid: '5c040f1d-45db-43bd-8d46-e4950e433735'
-    alterId: 0
-    cipher: 'auto'
-    tls: true
-    servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 130'
+  - name: 'ProxyRift 141'
     type: 'vmess'
     server: '185.177.229.95'
     port: 1270
@@ -1244,10 +1458,3 @@ proxies:
     cipher: 'auto'
     tls: true
     servername: 'xmfhlpy.com'
-  - name: 'ProxyRift 131'
-    type: 'ss'
-    server: '82.38.31.213'
-    port: 8080
-    cipher: 'chacha20-ietf-poly1305'
-    password: 'k1dBOmOB4oqi7Ump37a1bQ'
-    udp: true
