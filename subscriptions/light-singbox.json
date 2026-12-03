@@ -2,12 +2,485 @@
   "$schema": "https://sing-box.sagernet.org/schema.json",
   "outbounds": [
     {
-      "server": "104.19.150.55",
-      "server_port": 2096,
+      "server": "104.18.1.1",
+      "server_port": 2083,
       "tag": "ProxyRift 001",
       "tls": {
+        "alpn": [
+          "http/1.1"
+        ],
         "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
+        "server_name": "vlsovip.1d.mom",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "ios"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "vlsovip.1d.mom"
+        },
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "a1de0630-5786-48a0-84f6-dc6f2de10d6d"
+    },
+    {
+      "server": "38.107.232.36",
+      "server_port": 80,
+      "tag": "ProxyRift 002",
+      "transport": {
+        "path": "/vless/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "18cf8db1-9f86-43f7-baa0-382efb7f2dfa"
+    },
+    {
+      "password": "GanNiNiangJiBai-Gun",
+      "server": "190.93.246.83",
+      "server_port": 443,
+      "tag": "ProxyRift 003",
+      "tls": {
+        "enabled": true,
+        "server_name": "ganniniang-hahaha.pages.dev"
+      },
+      "transport": {
+        "headers": {
+          "Host": "ganniniang-hahaha.pages.dev"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "trojan"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "169.40.42.163",
+      "server_port": 443,
+      "tag": "ProxyRift 004",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
+          "short_id": "c39cc7310a"
+        },
+        "server_name": "yahoo.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "104.21.0.1",
+      "server_port": 80,
+      "tag": "ProxyRift 005",
+      "transport": {
+        "headers": {
+          "Host": "vmess.lbw666.dpdns.org"
+        },
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "0cf6d970-3f1d-4aae-a989-92a8f76ae3db"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "169.40.42.202",
+      "server_port": 443,
+      "tag": "ProxyRift 006",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
+          "short_id": "c39cc7310a"
+        },
+        "server_name": "yahoo.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "169.40.42.168",
+      "server_port": 443,
+      "tag": "ProxyRift 007",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
+          "short_id": "c39cc7310a"
+        },
+        "server_name": "yahoo.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "ios"
+        }
+      },
+      "type": "vless",
+      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "169.40.42.74",
+      "server_port": 443,
+      "tag": "ProxyRift 008",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
+          "short_id": "c39cc7310a"
+        },
+        "server_name": "yahoo.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "169.40.42.35",
+      "server_port": 443,
+      "tag": "ProxyRift 009",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
+          "short_id": "c39cc7310a"
+        },
+        "server_name": "yahoo.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "ios"
+        }
+      },
+      "type": "vless",
+      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
+    },
+    {
+      "congestion_control": "bbr",
+      "password": "cd1b0ae0-4010-11ee-953a-f23c9164ca5d",
+      "server": "104.105.139.38",
+      "server_port": 443,
+      "tag": "ProxyRift 010",
+      "tls": {
+        "alpn": [
+          "h3"
+        ],
+        "enabled": true,
+        "server_name": "de0bc027-teisg0-thtg7i-1lkt0.jp5.hyhuawei.com"
+      },
+      "type": "tuic",
+      "udp_relay_mode": "native",
+      "uuid": "cd1b0ae0-4010-11ee-953a-f23c9164ca5d",
+      "zero_rtt_handshake": false
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "209.50.50.174",
+      "server_port": 443,
+      "tag": "ProxyRift 011",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "SetkHCEuwTCJLii9zJ4K_wz2Oe8ut4au8Czm5y_xt18",
+          "short_id": "12"
+        },
+        "server_name": "www.microsoft.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "41b8b7e5-17bc-496e-a725-125545bb2c57"
+    },
+    {
+      "password": "5f091cbe-fb34-11ea-9777-f23c9164ca5d",
+      "server": "9a07c316-tmkao0-u1vxv2-v3c2.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 012",
+      "tls": {
+        "enabled": true,
+        "server_name": "9a07c316-tmkao0-u1vxv2-v3c2.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "adbd0a82-3336-11ed-bd7c-f23c913c8d2b",
+      "server": "8a10b982-tmm5c0-truoje-1uni.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 013",
+      "tls": {
+        "enabled": true,
+        "server_name": "8a10b982-tmm5c0-truoje-1uni.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "104.26.0.1",
+      "server_port": 443,
+      "tag": "ProxyRift 014",
+      "tls": {
+        "enabled": true,
+        "server_name": "vmess.lbw666.dpdns.org"
+      },
+      "transport": {
+        "headers": {
+          "Host": "vmess.lbw666.dpdns.org"
+        },
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "0cf6d970-3f1d-4aae-a989-92a8f76ae3db"
+    },
+    {
+      "password": "6d4abac0-86e6-11ef-83cc-f23c913c8d2b",
+      "server": "fc0786a4-tmm5c0-tw2fdz-1s824.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 015",
+      "tls": {
+        "enabled": true,
+        "server_name": "fc0786a4-tmm5c0-tw2fdz-1s824.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "00e78e31-8898-4bb9-a772-98338e9721c5",
+      "server": "153.52.144.31",
+      "server_port": 443,
+      "tag": "ProxyRift 016",
+      "tls": {
+        "enabled": true,
+        "server_name": "netherlands.b240i4.apruxdomain.site"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "method": "aes-256-cfb",
+      "password": "UkXRsXvR6buDMG2Y",
+      "server": "5.188.181.201",
+      "server_port": 9001,
+      "tag": "ProxyRift 017",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "jdwabxe.cvewfjg.shop",
+      "server_port": 443,
+      "tag": "ProxyRift 018",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "HyVSZ2OyySwXT-xRhTAqoiuYflIaj_b0Jxm7S1Iq9hs",
+          "short_id": "7a76f3c4b9dd"
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "711c018e-2692-4aa8-93f3-544d83fcd16c"
+    },
+    {
+      "password": "5a4c13ae-6673-11ee-a149-f23c9164ca5d",
+      "server": "b349b298-tmm5c0-tpda83-1lkbs.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 019",
+      "tls": {
+        "enabled": true,
+        "server_name": "b349b298-tmm5c0-tpda83-1lkbs.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "6d4abac0-86e6-11ef-83cc-f23c913c8d2b",
+      "server": "64d3ec36-tpneo0-tw2fdz-1s824.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 020",
+      "tls": {
+        "enabled": true,
+        "server_name": "64d3ec36-tpneo0-tw2fdz-1s824.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "51.77.217.70",
+      "server_port": 2053,
+      "tag": "ProxyRift 021",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "ekzDelSQeyL_mkDLybS2AbFV4Iw5zA632HfEmAUnSHA",
+          "short_id": "a20cbc598110b179"
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "safari"
+        }
+      },
+      "type": "vless",
+      "uuid": "d4ff3428-d624-4ce6-837a-713b14d3841d"
+    },
+    {
+      "method": "aes-256-cfb",
+      "password": "jt2ekBNc9HuVtm2a",
+      "server": "217.30.10.44",
+      "server_port": 9052,
+      "tag": "ProxyRift 022",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "leviko-nl5056.shopingggg.ir",
+      "server_port": 443,
+      "tag": "ProxyRift 023",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "tmiOsPsVgiWU7usQWetCpVdEp3ZTWl9tPY-r399JdCs",
+          "short_id": "b725584749527b07"
+        },
+        "server_name": "s2.frenchymyrsep.click",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "random"
+        }
+      },
+      "type": "vless",
+      "uuid": "04812b68-47ad-48ee-b96d-ab9127679634"
+    },
+    {
+      "server": "176.100.36.188",
+      "server_port": 443,
+      "tag": "ProxyRift 024",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "K41mxSIT1WcM8QEiZQxs7n_qOroaPucFMHamzWICKVQ",
+          "short_id": ""
+        },
+        "server_name": "graff.cosmograff.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "e5827b6d-aa77-4ab8-a670-24193cfd1ec5"
+    },
+    {
+      "method": "chacha20-ietf-poly1305",
+      "password": "ySGkGhr2sKHV",
+      "server": "leviko-fr1258.shopingggg.ir",
+      "server_port": 443,
+      "tag": "ProxyRift 025",
+      "type": "shadowsocks"
+    },
+    {
+      "server": "31.59.216.196",
+      "server_port": 2083,
+      "tag": "ProxyRift 026",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "Xx3r5KsSKa1I8O3avmwMbgXOWj_-MqiqzTO_7BzBxyU",
+          "short_id": "58c5b3ee013bdc8f"
+        },
+        "server_name": "login.vk.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "service_name": "grpc-health-check",
+        "type": "grpc"
+      },
+      "type": "vless",
+      "uuid": "d2aa9ed9-f830-4288-ae89-2919973fa503"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "45.194.66.177",
+      "server_port": 443,
+      "tag": "ProxyRift 027",
+      "tls": {
+        "enabled": true,
+        "server_name": "31tawwo0.virtual-network.lol"
+      },
+      "type": "vless",
+      "uuid": "352a250d-080b-47b5-b7db-f9f8fa31c551"
+    },
+    {
+      "server": "194.15.36.61",
+      "server_port": 443,
+      "tag": "ProxyRift 028",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "K41mxSIT1WcM8QEiZQxs7n_qOroaPucFMHamzWICKVQ",
+          "short_id": ""
+        },
+        "server_name": "playza-app.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "edge"
+        }
+      },
+      "type": "vless",
+      "uuid": "e5827b6d-aa77-4ab8-a670-24193cfd1ec5"
+    },
+    {
+      "method": "aes-256-gcm",
+      "password": "qMvJmCbMduKUoeHq",
+      "server": "66.245.207.70",
+      "server_port": 8388,
+      "tag": "ProxyRift 029",
+      "type": "shadowsocks"
+    },
+    {
+      "server": "172.64.147.239",
+      "server_port": 2087,
+      "tag": "ProxyRift 030",
+      "tls": {
+        "enabled": true,
+        "server_name": "proxy-1cu.pages.dev",
         "utls": {
           "enabled": true,
           "fingerprint": "chrome"
@@ -15,25 +488,21 @@
       },
       "transport": {
         "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
+          "Host": "proxy-1cu.pages.dev"
         },
         "path": "/",
         "type": "ws"
       },
       "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
+      "uuid": "40af9131-d540-448a-bc56-5bba147a1dc3"
     },
     {
       "server": "104.26.6.109",
       "server_port": 2053,
-      "tag": "ProxyRift 002",
+      "tag": "ProxyRift 031",
       "tls": {
         "enabled": true,
-        "server_name": "pilot4f8f.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
+        "server_name": "pilot4f8f.pages.dev"
       },
       "transport": {
         "headers": {
@@ -46,86 +515,269 @@
       "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
     },
     {
-      "server": "172.64.154.131",
-      "server_port": 2087,
-      "tag": "ProxyRift 003",
+      "flow": "xtls-rprx-vision",
+      "server": "7f509et.nl27.h1clayd.shop",
+      "server_port": 443,
+      "tag": "ProxyRift 032",
       "tls": {
         "enabled": true,
-        "server_name": "ahmad99hoseini.pages.dev",
+        "reality": {
+          "enabled": true,
+          "public_key": "AE4hF3H1Ck7Wrzozl4UQLPNhnH2OLgpqprL--cWBa0E",
+          "short_id": "1bbcdef9fb51e9f7"
+        },
+        "server_name": "7f509et.nl27.h1clayd.shop",
         "utls": {
           "enabled": true,
-          "fingerprint": "chrome"
+          "fingerprint": "ios"
         }
+      },
+      "type": "vless",
+      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
+    },
+    {
+      "server": "152.228.162.19",
+      "server_port": 80,
+      "tag": "ProxyRift 033",
+      "transport": {
+        "headers": {
+          "Host": "152.228.162.19"
+        },
+        "path": "/vless/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "25f86cb1-2140-4085-abcb-c3a0ea7a4be0"
+    },
+    {
+      "server": "one-for-all.levikogjgfdd.ir",
+      "server_port": 2087,
+      "tag": "ProxyRift 034",
+      "tls": {
+        "enabled": true,
+        "server_name": "levikoconfig.levikogjgfdd.ir"
       },
       "transport": {
         "headers": {
-          "Host": "ahmad99hoseini.pages.dev"
+          "Host": "levikoconfig.levikogjgfdd.ir"
         },
         "path": "/",
         "type": "ws"
       },
       "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
+      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
     },
     {
-      "server": "172.66.0.118",
-      "server_port": 2087,
-      "tag": "ProxyRift 004",
+      "flow": "xtls-rprx-vision",
+      "server": "gpuger1.inboxlv.app",
+      "server_port": 443,
+      "tag": "ProxyRift 035",
       "tls": {
         "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
+        "reality": {
+          "enabled": true,
+          "public_key": "12UHjWCU_BNIkRmxt-6QKAuVuSIFzoS2jkN1BIMzGjM",
+          "short_id": ""
+        },
+        "server_name": "gpuger1.inboxlv.app",
         "utls": {
           "enabled": true,
           "fingerprint": "edge"
         }
       },
-      "transport": {
-        "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
+      "type": "vless",
+      "uuid": "e3b4183a-a631-4afa-ba34-e092ed662b6c"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "179.254.94.184",
+      "server_port": 443,
+      "tag": "ProxyRift 036",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "q49v36UVMNsNION3nn-cQU6_8VwgM_psm1s5z7XVaWc",
+          "short_id": "e6052385636f0700"
         },
-        "path": "/",
-        "type": "ws"
+        "server_name": "www.bing.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "random"
+        }
       },
       "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
+      "uuid": "2f12e5b5-6ce7-47ab-88b9-6110c1a3fc60"
     },
     {
       "method": "chacha20-ietf-poly1305",
-      "password": "G5p6ww4o67HB",
-      "server": "108.181.9.202",
+      "password": "6yzcGxLalx0T",
+      "server": "108.181.88.2",
       "server_port": 443,
-      "tag": "ProxyRift 005",
+      "tag": "ProxyRift 037",
       "type": "shadowsocks"
     },
     {
-      "server": "162.159.152.58",
-      "server_port": 2087,
-      "tag": "ProxyRift 006",
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "uk01a.anyco.vip",
+      "server_port": 443,
+      "tag": "ProxyRift 038",
       "tls": {
         "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
+        "server_name": "uk01a.anyco.vip"
+      },
+      "transport": {
+        "headers": {
+          "Host": "www.bing.com"
+        },
+        "path": "/ccLS/fsldse_192.m3u8",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "9242ddb3-4b5c-451e-890a-7d7294a28f8f"
+    },
+    {
+      "server": "2.59.183.167",
+      "server_port": 443,
+      "tag": "ProxyRift 039",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "OZVjfQBboTDTBw0baMFqzVPsVUI4FNQmspTEb0b0zW4",
+          "short_id": "a1b2c3d4"
+        },
+        "server_name": "www.samsung.com",
         "utls": {
           "enabled": true,
-          "fingerprint": "edge"
+          "fingerprint": "random"
+        }
+      },
+      "type": "vless",
+      "uuid": "301d514e-4aa0-47b0-ba44-a0cb891cd52f"
+    },
+    {
+      "method": "aes-256-cfb",
+      "password": "hbtvgUz5uNYyB3Rf",
+      "server": "185.135.86.175",
+      "server_port": 9036,
+      "tag": "ProxyRift 040",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "leviko-es8085.shopingggg.ir",
+      "server_port": 443,
+      "tag": "ProxyRift 041",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "XNfikFybWtjJjWU7-QBGrr-D9YUW0uSK_sR7mDDUmRU",
+          "short_id": "6ba85179"
+        },
+        "server_name": "documentary-soundtrack-2022.poiskfilma.org",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "ab92c3c2-8ffa-4818-a54b-d901b00e348b"
+    },
+    {
+      "server": "79.137.207.36",
+      "server_port": 443,
+      "tag": "ProxyRift 042",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "kGlpQIMjtHkUMv1D1uTNrupwZaPphFWMthH_jdlR3SQ",
+          "short_id": "203d76e52ac3e4d8"
+        },
+        "server_name": "ac08d6g.nl12.h1clayd.click",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "safari"
+        }
+      },
+      "transport": {
+        "service_name": "08d7df2d29ab",
+        "type": "grpc"
+      },
+      "type": "vless",
+      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
+    },
+    {
+      "method": "aes-256-cfb",
+      "password": "p9z5BVADH2YFs3MN",
+      "server": "5.188.181.201",
+      "server_port": 9040,
+      "tag": "ProxyRift 043",
+      "type": "shadowsocks"
+    },
+    {
+      "method": "aes-256-cfb",
+      "password": "M3t2ZEQcMGRWBjRa",
+      "server": "5.188.181.201",
+      "server_port": 9011,
+      "tag": "ProxyRift 044",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "201.10.91.113",
+      "server_port": 5443,
+      "tag": "ProxyRift 045",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "RMd-DSrkD_v6hvV_3z01SFLFtfMjPbtqlrpKlaEK6lQ",
+          "short_id": ""
+        },
+        "server_name": "google.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "ce43f090-5f37-4fce-a14b-aa2652514d6e"
+    },
+    {
+      "server": "104.18.47.140",
+      "server_port": 2096,
+      "tag": "ProxyRift 046",
+      "tls": {
+        "enabled": true,
+        "server_name": "rainfall0705.cc.cd",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "ios"
         }
       },
       "transport": {
         "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
+          "Host": "rainfall0705.cc.cd"
         },
         "path": "/",
         "type": "ws"
       },
       "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
+      "uuid": "341832cc-ba98-425b-8225-b3db621a0da3"
     },
     {
-      "server": "www.vmware.com",
-      "server_port": 2087,
-      "tag": "ProxyRift 007",
+      "server": "172.66.47.56",
+      "server_port": 443,
+      "tag": "ProxyRift 047",
       "tls": {
         "enabled": true,
-        "server_name": "v7-e4v.pages.dev",
+        "server_name": "k9-85j.pages.dev",
         "utls": {
           "enabled": true,
           "fingerprint": "chrome"
@@ -133,7 +785,156 @@
       },
       "transport": {
         "headers": {
-          "Host": "v7-e4v.pages.dev"
+          "Host": "k9-85j.pages.dev"
+        },
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "3dc83518-4002-485e-a066-d3bbcaaa2b2e"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "ww2.levikogjgfdd.ir",
+      "server_port": 443,
+      "tag": "ProxyRift 048",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "SVgtyuD9khylgHuB0treGekxVSHPOS-wPZTNHUf6zj8",
+          "short_id": "85c86a9863"
+        },
+        "server_name": "www.intel.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "9015f0bc-2053-4ca1-9b9b-a018b97b32d2"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "nele.neobo-tooth.ru",
+      "server_port": 2053,
+      "tag": "ProxyRift 049",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "TSOm7XIZvGzYoCbh_lFFA9PTQJqI-JU5kKIAffGmUWg",
+          "short_id": "5e39e518bfac6392"
+        },
+        "server_name": "vk.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "b6c29ae7-4748-4049-b642-b695c0d2c776"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "79.182.70.123",
+      "server_port": 443,
+      "tag": "ProxyRift 050",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "SB5NkiJAVAUvgtYdPgv9OyrPay4EJqxhCYZxHK8pBwQ",
+          "short_id": "b1174b48b937c151"
+        },
+        "server_name": "f2b773t.nl12.h1clayd.click",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "free-amsterdam-node-1.cloudwidecdn.com",
+      "server_port": 443,
+      "tag": "ProxyRift 051",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "PryGoq51ilG0eLUPl9i0xCvmk1xpwkyFSr_tG4GNLlU",
+          "short_id": "1d86d17709852910"
+        },
+        "server_name": "www.apple.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "44ae52b9-76fc-444d-8e43-186b4384b80a"
+    },
+    {
+      "server": "178.172.227.124",
+      "server_port": 14430,
+      "tag": "ProxyRift 052",
+      "transport": {
+        "path": "/vless",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "1af36694-b548-4b18-89a0-bc076eab4ed7"
+    },
+    {
+      "server": "188.225.27.63",
+      "server_port": 443,
+      "tag": "ProxyRift 053",
+      "tls": {
+        "enabled": true,
+        "server_name": "quantumveritas.monster",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "b2a8917d-0771-4b21-9a89-38bd57065c02"
+    },
+    {
+      "server": "178.172.227.124",
+      "server_port": 10443,
+      "tag": "ProxyRift 054",
+      "type": "vless",
+      "uuid": "1af36694-b548-4b18-89a0-bc076eab4ed7"
+    },
+    {
+      "password": "af7ddbb2-3567-11ec-bd7c-f23c913c8d2b",
+      "server": "61b2ab79-tmm5c0-u1q5od-t6fv.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 055",
+      "tls": {
+        "enabled": true,
+        "server_name": "61b2ab79-tmm5c0-u1q5od-t6fv.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "5.199.173.195",
+      "server_port": 443,
+      "tag": "ProxyRift 056",
+      "tls": {
+        "enabled": true,
+        "server_name": "v4-77j.pages.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "v4-77j.pages.dev"
         },
         "path": "/",
         "type": "ws"
@@ -142,9 +943,961 @@
       "uuid": "bf14dc50-e9f2-49fd-8642-620446edeafb"
     },
     {
+      "obfs": {
+        "password": "z/yIxn3sBV03PkAxbnX8rg==",
+        "type": "salamander"
+      },
+      "password": "z/yIxn3sBV03PkAxbnX8rg==",
+      "server": "137.131.177.121",
+      "server_port": 20000,
+      "tag": "ProxyRift 057",
+      "tls": {
+        "enabled": true,
+        "server_name": "hy2-br.whuiy.xyz"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "a2313fba-74a6-11ed-a8bf-f23c91cfbbc9",
+      "server": "31cde195-tpneo0-trg4wh-z65w.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 058",
+      "tls": {
+        "enabled": true,
+        "server_name": "31cde195-tpneo0-trg4wh-z65w.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "cdn8.salamfox.ir",
+      "server_port": 443,
+      "tag": "ProxyRift 059",
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn8.salamfox.ir",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "cdn8.salamfox.ir"
+        },
+        "path": "/ec16bf41-d357-491e-aa0b-f08a53c476de",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "ec16bf41-d357-491e-aa0b-f08a53c476de"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "185.86.147.85",
+      "server_port": 10457,
+      "tag": "ProxyRift 060",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "MAQju7q8wIeEznBQoDXP9l4SpuAkEs8CGDKaNNpKlHI",
+          "short_id": "4326"
+        },
+        "server_name": "ads.x5.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "f9688dcf-60d0-4a8d-8f2a-f3bdb401c198"
+    },
+    {
+      "server": "104.16.106.32",
+      "server_port": 443,
+      "tag": "ProxyRift 061",
+      "tls": {
+        "enabled": true,
+        "server_name": "worker3.notoj58234.workers.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "worker3.notoj58234.workers.dev"
+        },
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "08038e90-7fe9-49c9-bbdc-b7044d6bd348"
+    },
+    {
+      "server": "172.64.146.66",
+      "server_port": 8080,
+      "tag": "ProxyRift 062",
+      "transport": {
+        "headers": {
+          "Host": "free.nadun.store"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "990bf436-f1b9-4e7f-857d-14378acc4ae5"
+    },
+    {
+      "password": "367e233c-2f54-11ee-9ae1-f23c9164ca5d",
+      "server": "39c981a4-tmm5c0-u093mf-1mina.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 063",
+      "tls": {
+        "enabled": true,
+        "server_name": "39c981a4-tmm5c0-u093mf-1mina.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "3fed19ea-1671-11f0-bd2e-f23c9164ca5d",
+      "server": "bfe4e87e-tmm5c0-twj07b-fm2v.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 064",
+      "tls": {
+        "enabled": true,
+        "server_name": "bfe4e87e-tmm5c0-twj07b-fm2v.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "78.159.240.39",
+      "server_port": 11038,
+      "tag": "ProxyRift 065",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "PV8H2O0Rwekp8uu3wv85bU3-AX_YfVu_xFr4uXGgMDs",
+          "short_id": "1bcae7aa98112033"
+        },
+        "server_name": "yandex.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "qq"
+        }
+      },
+      "type": "vless",
+      "uuid": "6cc1a472-818b-4df9-bcc4-b29e443a2786"
+    },
+    {
+      "password": "51362ab6-b5e6-11ea-ad28-f23c913c8d2b",
+      "server": "7108fdc9-tmm5c0-tnkuks-wujn.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 066",
+      "tls": {
+        "enabled": true,
+        "server_name": "7108fdc9-tmm5c0-tnkuks-wujn.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "f93486ce-cc84-11ed-9e98-f23c913c8d2b",
+      "server": "cb5bf3d8-tmeqo0-0-1jcwu.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 067",
+      "tls": {
+        "enabled": true,
+        "server_name": "cb5bf3d8-tmeqo0-0-1jcwu.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "uTR2m8sjgQVozx2YIZWTcUvfIsA56kfA",
+      "server": "144.34.151.116",
+      "server_port": 8444,
+      "tag": "ProxyRift 068",
+      "tls": {
+        "enabled": true,
+        "server_name": "144.34.151.116.nip.io"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "61c4be90-6235-11ec-a8bf-f23c91cfbbc9",
+      "server": "14f9d64f-tlsio0-tr9h64-1f1f1.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 069",
+      "tls": {
+        "enabled": true,
+        "server_name": "14f9d64f-tlsio0-tr9h64-1f1f1.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "144.31.171.20",
+      "server_port": 443,
+      "tag": "ProxyRift 070",
+      "tls": {
+        "enabled": true,
+        "server_name": "pl2.omgcloud.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "type": "grpc"
+      },
+      "type": "vless",
+      "uuid": "743064d5-f1d6-4c04-bc2d-280eb047a750"
+    },
+    {
+      "password": "ae5338ae-9a70-58c9-3d47-7d54a5675715",
+      "server": "ea47f944-tmm5c0-tv7dx2-py5w.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 071",
+      "tls": {
+        "enabled": true,
+        "server_name": "ea47f944-tmm5c0-tv7dx2-py5w.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "9bfd0dde-957e-11ec-a8bf-f23c91cfbbc9",
+      "server": "10839548-tmm5c0-ttyyk7-1h0r9.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 072",
+      "tls": {
+        "enabled": true,
+        "server_name": "10839548-tmm5c0-ttyyk7-1h0r9.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "method": "chacha20-ietf-poly1305",
+      "password": "322c9f438713124aecad1d721f4ce71b",
+      "server": "NET.port1.seyedali.space",
+      "server_port": 1991,
+      "tag": "ProxyRift 073",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "94.183.234.245",
+      "server_port": 443,
+      "tag": "ProxyRift 074",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "tfFzmbVByvoZxxIEUiHMv22_k0-nQz00L0XjU0bd_Fc",
+          "short_id": "7f1e29593aa94ad1"
+        },
+        "server_name": "www.bing.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "qq"
+        }
+      },
+      "type": "vless",
+      "uuid": "5de0c218-0138-45d8-94d2-c2c3f37a1a6d"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "31.76.8.195",
+      "server_port": 443,
+      "tag": "ProxyRift 075",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "pFmgbfd2eUSmge-8f0dF7Yjo8OFaZWuZ3UWC7EXjwmg",
+          "short_id": "ae3cdc4eca7374a8"
+        },
+        "server_name": "lesson12.schoolpizorbz.xyz",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "safari"
+        }
+      },
+      "type": "vless",
+      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
+    },
+    {
+      "password": "a2313fba-74a6-11ed-a8bf-f23c91cfbbc9",
+      "server": "b3dfb3ed-tmm5c0-trg4wh-z65w.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 076",
+      "tls": {
+        "enabled": true,
+        "server_name": "b3dfb3ed-tmm5c0-trg4wh-z65w.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "91df5a86-fcdd-11ef-94aa-f23c913c8d2b",
+      "server": "2d9b04d5-tlsio0-tuklme-ueq.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 077",
+      "tls": {
+        "enabled": true,
+        "server_name": "2d9b04d5-tlsio0-tuklme-ueq.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "a2313fba-74a6-11ed-a8bf-f23c91cfbbc9",
+      "server": "7fd7c72c-tlsio0-trg4wh-z65w.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 078",
+      "tls": {
+        "enabled": true,
+        "server_name": "7fd7c72c-tlsio0-trg4wh-z65w.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "45.91.53.105",
+      "server_port": 51080,
+      "tag": "ProxyRift 079",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "6RhMoSa-8knuSD7GPe-7N28cZUfRKTauZHKeYk5Bdjs",
+          "short_id": "83d25789da263b46"
+        },
+        "server_name": "mirror.timeweb.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "service_name": "api.v1.PushService",
+        "type": "grpc"
+      },
+      "type": "vless",
+      "uuid": "02a50995-6864-4855-a511-f1e9f0c47811"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "187.55.172.26",
+      "server_port": 443,
+      "tag": "ProxyRift 080",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "sbrqd8iSZCy3-nGl-joaR3RxZrGpJaLnhaB8caGJ0AM",
+          "short_id": "0a933d4a67704133"
+        },
+        "server_name": "lineee3.linespan.stream",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "0bb4e02a-50c5-415b-ba15-3fbbe2f95893"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "pola.growmart.site",
+      "server_port": 443,
+      "tag": "ProxyRift 081",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "ldWpTsKSpLA0aGDurO5r0pmYnIBqpYrzyRITTZjmqzw",
+          "short_id": "8adfc96c09c559b2"
+        },
+        "server_name": "pola.growmart.site",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "06b6f67c-a7aa-4226-9c70-20c1639abb59"
+    },
+    {
+      "server": "172.64.155.209",
+      "server_port": 443,
+      "tag": "ProxyRift 082",
+      "tls": {
+        "enabled": true,
+        "server_name": "sinavm2.soft10.ir",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "edge"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "sinavm2.soft10.ir"
+        },
+        "path": "/SiNAVM-SiNAVM-SiNAVM-SiNAVM",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "55b3fd10-3658-40a2-8951-ec90932d1d30"
+    },
+    {
+      "server": "172.64.150.28",
+      "server_port": 8080,
+      "tag": "ProxyRift 083",
+      "transport": {
+        "headers": {
+          "Host": "free.nadun.store"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "990bf436-f1b9-4e7f-857d-14378acc4ae5"
+    },
+    {
+      "server": "172.64.154.211",
+      "server_port": 8080,
+      "tag": "ProxyRift 084",
+      "transport": {
+        "headers": {
+          "Host": "free.nadun.store"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "990bf436-f1b9-4e7f-857d-14378acc4ae5"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "47.253.226.114",
+      "server_port": 443,
+      "tag": "ProxyRift 085",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "Svl81isn16RPAFnjtmYw7A6TPnsEPLHuYYaJht65Rzc",
+          "short_id": ""
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "055a1ce8-2a16-4a0d-a2c2-22826c9b2413"
+    },
+    {
+      "obfs": {
+        "password": "b42d90fa667942aebc734d60",
+        "type": "salamander"
+      },
+      "password": "b42d90fa667942aebc734d60",
+      "server": "159.13.55.48",
+      "server_port": 20000,
+      "tag": "ProxyRift 086",
+      "tls": {
+        "enabled": true,
+        "server_name": "hy2-au2.whuiy.xyz"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "104.21.0.1",
+      "server_port": 2096,
+      "tag": "ProxyRift 087",
+      "tls": {
+        "alpn": [
+          "http/1.1"
+        ],
+        "enabled": true,
+        "server_name": "levikoconfig.levikogjgfdd.ir",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "levikoconfig.levikogjgfdd.ir"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
+    },
+    {
+      "password": "40e084d6-0316-11f0-90e2-f23c913c8d2b",
+      "server": "ddfd0b64-tmm5c0-u0aht1-1rz5s.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 088",
+      "tls": {
+        "enabled": true,
+        "server_name": "ddfd0b64-tmm5c0-u0aht1-1rz5s.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "195.211.98.43",
+      "server_port": 443,
+      "tag": "ProxyRift 089",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "xPnpkXu5qfwIArlHKvJsqKJnGdGbJK1tT2GzWMyLohA",
+          "short_id": "9c56fddf237e8eaf"
+        },
+        "server_name": "www.cloudflare.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "1b4b11d5-4c2d-4533-9a55-636757cdee94"
+    },
+    {
+      "server": "45.133.149.219",
+      "server_port": 443,
+      "tag": "ProxyRift 090",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "I-cI3okOx4SiWx96IJOm9T0EZV-MX_7NwZ4DeKS1WDo",
+          "short_id": "0b7a02ad3ef5b4e3"
+        },
+        "server_name": "bdc5a0t.lt5.h1clayd.shop",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "891f0db1-7a8c-40b5-9c47-39f540e12c64"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "104.17.0.1",
+      "server_port": 80,
+      "tag": "ProxyRift 091",
+      "transport": {
+        "early_data_header_name": "Sec-WebSocket-Protocol",
+        "headers": {
+          "Host": "vmess.lbw666.dpdns.org"
+        },
+        "max_early_data": 2048,
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "0cf6d970-3f1d-4aae-a989-92a8f76ae3db"
+    },
+    {
+      "password": "28213b50-7ed5-11ee-add6-f23c91369f2d",
+      "server": "19a7f8ba-tmm5c0-tqgocx-1plv4.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 092",
+      "tls": {
+        "enabled": true,
+        "server_name": "19a7f8ba-tmm5c0-tqgocx-1plv4.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "104.17.136.198",
+      "server_port": 443,
+      "tag": "ProxyRift 093",
+      "tls": {
+        "enabled": true,
+        "server_name": "vmess.lbw666.dpdns.org"
+      },
+      "transport": {
+        "headers": {
+          "Host": "vmess.lbw666.dpdns.org"
+        },
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "0cf6d970-3f1d-4aae-a989-92a8f76ae3db"
+    },
+    {
+      "server": "bdc5a0t.lt5.h1clayd.shop",
+      "server_port": 443,
+      "tag": "ProxyRift 094",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "I-cI3okOx4SiWx96IJOm9T0EZV-MX_7NwZ4DeKS1WDo",
+          "short_id": "0b7a02ad3ef5b4e3"
+        },
+        "server_name": "bdc5a0t.lt5.h1clayd.shop",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "891f0db1-7a8c-40b5-9c47-39f540e12c64"
+    },
+    {
+      "server": "45.91.53.105",
+      "server_port": 37080,
+      "tag": "ProxyRift 095",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "6RhMoSa-8knuSD7GPe-7N28cZUfRKTauZHKeYk5Bdjs",
+          "short_id": "83d25789da263b46"
+        },
+        "server_name": "mirror.timeweb.ru",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "service_name": "api.v1.PushService",
+        "type": "grpc"
+      },
+      "type": "vless",
+      "uuid": "02a50995-6864-4855-a511-f1e9f0c47811"
+    },
+    {
+      "server": "www.digitalocean.com",
+      "server_port": 8080,
+      "tag": "ProxyRift 096",
+      "transport": {
+        "headers": {
+          "Host": "2639w-throbbing-band-3840.xphnn6jp.workers.dev"
+        },
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "2500e602-671c-4654-a602-c518b7282167"
+    },
+    {
+      "password": "96c798f6-4645-11ee-b8a1-f23c9164ca5d",
+      "server": "d83f22ac-tmm5c0-u10a65-1os43.nw4.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 097",
+      "tls": {
+        "enabled": true,
+        "server_name": "d83f22ac-tmm5c0-u10a65-1os43.nw4.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "172.64.80.1",
+      "server_port": 2083,
+      "tag": "ProxyRift 098",
+      "tls": {
+        "enabled": true,
+        "server_name": "fans.liverpool.qzz.io",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "fans.liverpool.qzz.io"
+        },
+        "path": "/eyJqdW5rIjoiY0Y0cENQUmxsNyIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
+    },
+    {
+      "server": "www.visa.com.sg",
+      "server_port": 8443,
+      "tag": "ProxyRift 099",
+      "tls": {
+        "enabled": true,
+        "server_name": "ydyg0908.mynameiszt.eu.org",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "early_data_header_name": "Sec-WebSocket-Protocol",
+        "headers": {
+          "Host": "ydyg0908.mynameiszt.eu.org"
+        },
+        "max_early_data": 2560,
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "1753c03f-39c4-4bf2-ae83-38e90c847e8e"
+    },
+    {
+      "password": "19877587-ed94-4033-88cd-4ac50a5e8718",
+      "server": "104.18.153.182",
+      "server_port": 443,
+      "tag": "ProxyRift 100",
+      "tls": {
+        "enabled": true,
+        "server_name": "dimskiee.biz.id"
+      },
+      "transport": {
+        "headers": {
+          "Host": "dimskiee.biz.id"
+        },
+        "path": "/WangCai-8",
+        "type": "ws"
+      },
+      "type": "trojan"
+    },
+    {
+      "server": "45.86.158.168",
+      "server_port": 443,
+      "tag": "ProxyRift 101",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "U7ImjCYEBT1tWOuNwz06qezlLVXsXDkcwVUKfIwV6BM",
+          "short_id": "3c32e1d148f1b29c"
+        },
+        "server_name": "8d3887t.nl20.h1clayd.shop",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "2d6b68d0-8376-4338-8225-db1c8226a6eb"
+    },
+    {
+      "password": "ae5338ae-9a70-58c9-3d47-7d54a5675715",
+      "server": "54045aec-tpneo0-tv7dx2-py5w.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 102",
+      "tls": {
+        "enabled": true,
+        "server_name": "54045aec-tpneo0-tv7dx2-py5w.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "192.9.250.241",
+      "server_port": 443,
+      "tag": "ProxyRift 103",
+      "tls": {
+        "enabled": true,
+        "server_name": "avgobeat.org"
+      },
+      "transport": {
+        "headers": {
+          "Host": "avgobeat.org"
+        },
+        "path": "/linkvws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "ee716238-0808-4db5-a6be-145dab475114"
+    },
+    {
+      "server": "193.188.21.253",
+      "server_port": 14430,
+      "tag": "ProxyRift 104",
+      "transport": {
+        "headers": {
+          "Host": "193.188.21.253"
+        },
+        "path": "/vless",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "57f7772d-f5d6-4d8f-992d-5fa5e0d6da55"
+    },
+    {
+      "server": "free.server.darknetlk.com",
+      "server_port": 443,
+      "tag": "ProxyRift 105",
+      "tls": {
+        "enabled": true,
+        "server_name": "free.server.darknetlk.com"
+      },
+      "type": "vless",
+      "uuid": "076799f8-d922-4bf1-805d-e758e6eb925f"
+    },
+    {
+      "password": "f13f964e-f06c-11ec-a858-f23c91cfbbc9",
+      "server": "833372b1-tpneo0-tt2yf5-1j61y.hk3.hyhuawei.com",
+      "server_port": 443,
+      "tag": "ProxyRift 106",
+      "tls": {
+        "enabled": true,
+        "server_name": "833372b1-tpneo0-tt2yf5-1j61y.hk3.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "185.95.231.156",
+      "server_port": 443,
+      "tag": "ProxyRift 107",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "8eXftARun6KH38UZhuqIfPR1VF2DLS9RMBZEnF5k6To",
+          "short_id": "a3a578ab"
+        },
+        "server_name": "www.apple.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "1f8cf47a-b66a-4916-979f-26edfcf44eea"
+    },
+    {
+      "method": "aes-256-gcm",
+      "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+      "server": "149.40.57.135",
+      "server_port": 19999,
+      "tag": "ProxyRift 108",
+      "type": "shadowsocks"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "e293c7t.us3.h1clayd.click",
+      "server_port": 443,
+      "tag": "ProxyRift 109",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "cEapNjAtrnPz_dCSziCJVvXJf2Mq_FtY5UabpQFmI0w",
+          "short_id": "449f801b009f33f4"
+        },
+        "server_name": "e293c7t.us3.h1clayd.click",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "type": "vless",
+      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "none",
+      "server": "67.220.95.3",
+      "server_port": 18000,
+      "tag": "ProxyRift 110",
+      "type": "vmess",
+      "uuid": "f8c8dc3d-0d37-46b0-8b34-a7232882fcfe"
+    },
+    {
+      "method": "aes-256-gcm",
+      "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+      "server": "38.22.17.139",
+      "server_port": 19999,
+      "tag": "ProxyRift 111",
+      "type": "shadowsocks"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "162.251.60.97",
+      "server_port": 1270,
+      "tag": "ProxyRift 112",
+      "tls": {
+        "enabled": true,
+        "server_name": "xmfhlpy.com"
+      },
+      "type": "vmess",
+      "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
+    },
+    {
+      "password": "d4ca9415f0eac7897472e1e5b86d2e96",
+      "server": "promo.betust.net",
+      "server_port": 443,
+      "tag": "ProxyRift 113",
+      "tls": {
+        "enabled": true,
+        "server_name": "promo.betust.net"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "password": "367e233c-2f54-11ee-9ae1-f23c9164ca5d",
+      "server": "64.32.13.230",
+      "server_port": 443,
+      "tag": "ProxyRift 114",
+      "tls": {
+        "enabled": true,
+        "server_name": "7498a61c-tmm5c0-u093mf-1mina.los.hyhuawei.com"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "84.17.41.2",
+      "server_port": 18000,
+      "tag": "ProxyRift 115",
+      "type": "vmess",
+      "uuid": "f8c8dc3d-0d37-46b0-8b34-a7232882fcfe"
+    },
+    {
+      "server": "104.18.190.52",
+      "server_port": 8443,
+      "tag": "ProxyRift 116",
+      "tls": {
+        "enabled": true,
+        "server_name": "wallweb-boi.pages.dev"
+      },
+      "transport": {
+        "headers": {
+          "Host": "wallweb-boi.pages.dev"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "8895be79-9817-4011-b81a-14a35a3d328e"
+    },
+    {
       "server": "104.25.0.1",
       "server_port": 2096,
-      "tag": "ProxyRift 008",
+      "tag": "ProxyRift 117",
       "tls": {
         "enabled": true,
         "server_name": "rainfall0705.cc.cd",
@@ -164,100 +1917,12 @@
       "uuid": "341832cc-ba98-425b-8225-b3db621a0da3"
     },
     {
-      "server": "8.39.125.41",
-      "server_port": 8443,
-      "tag": "ProxyRift 009",
-      "tls": {
-        "enabled": true,
-        "server_name": "edge-fef90023.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "edge-fef90023.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "fceb3200-2516-47d2-8e28-d04ecde9427a"
-    },
-    {
-      "server": "172.67.65.56",
-      "server_port": 2053,
-      "tag": "ProxyRift 010",
-      "tls": {
-        "enabled": true,
-        "server_name": "whitecreeper.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "whitecreeper.pages.dev"
-        },
-        "path": "/proxyip",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "099244b9-2168-4dbd-870e-cbbe9d6eb573"
-    },
-    {
-      "server": "saas.sin.fan",
-      "server_port": 8443,
-      "tag": "ProxyRift 011",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp17.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp17.1145678.xyz"
-        },
-        "path": "/class/toolfp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "172.64.67.131",
-      "server_port": 2083,
-      "tag": "ProxyRift 012",
-      "tls": {
-        "enabled": true,
-        "server_name": "sfsmzggh4hyy2i-0oy5s5dtmkjv2nam6.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "sfsmzggh4hyy2i-0oy5s5dtmkjv2nam6.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.18.47.156",
+      "server": "www.vmware.com",
       "server_port": 2087,
-      "tag": "ProxyRift 013",
+      "tag": "ProxyRift 118",
       "tls": {
         "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
+        "server_name": "v7-e4v.pages.dev",
         "utls": {
           "enabled": true,
           "fingerprint": "chrome"
@@ -265,1002 +1930,18 @@
       },
       "transport": {
         "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
+          "Host": "v7-e4v.pages.dev"
         },
         "path": "/",
         "type": "ws"
       },
       "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.18.42.160",
-      "server_port": 2053,
-      "tag": "ProxyRift 014",
-      "tls": {
-        "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.26.15.138",
-      "server_port": 2053,
-      "tag": "ProxyRift 015",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp21.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp21.cc.cd"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "7b102311-43fd-4e8f-877e-8090623c101d"
-    },
-    {
-      "server": "8.35.211.43",
-      "server_port": 2053,
-      "tag": "ProxyRift 016",
-      "tls": {
-        "enabled": true,
-        "server_name": "go.iranfree.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "go.iranfree.de5.net"
-        },
-        "path": "/fp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
-    },
-    {
-      "server": "188.164.248.123",
-      "server_port": 8443,
-      "tag": "ProxyRift 017",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp21.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp21.cc.cd"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "7b102311-43fd-4e8f-877e-8090623c101d"
-    },
-    {
-      "server": "172.67.74.177",
-      "server_port": 2087,
-      "tag": "ProxyRift 018",
-      "tls": {
-        "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "172.64.229.116",
-      "server_port": 2053,
-      "tag": "ProxyRift 019",
-      "tls": {
-        "enabled": true,
-        "server_name": "kv.074167.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "random"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "kv.074167.xyz"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "24916ad0-847d-4522-9e17-f4347dee57fd"
-    },
-    {
-      "server": "172.67.163.79",
-      "server_port": 2087,
-      "tag": "ProxyRift 020",
-      "tls": {
-        "enabled": true,
-        "server_name": "ahmad99hoseini.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ahmad99hoseini.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.16.243.122",
-      "server_port": 2053,
-      "tag": "ProxyRift 021",
-      "tls": {
-        "enabled": true,
-        "server_name": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.17.112.90",
-      "server_port": 2053,
-      "tag": "ProxyRift 022",
-      "tls": {
-        "enabled": true,
-        "server_name": "vpn-1fj.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vpn-1fj.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b181a3a-c001-4145-845a-5d43a43837d5"
-    },
-    {
-      "server": "8.35.211.114",
-      "server_port": 2053,
-      "tag": "ProxyRift 023",
-      "tls": {
-        "enabled": true,
-        "server_name": "go.iranfree.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "go.iranfree.de5.net"
-        },
-        "path": "/fp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
-    },
-    {
-      "server": "104.17.16.93",
-      "server_port": 2087,
-      "tag": "ProxyRift 024",
-      "tls": {
-        "enabled": true,
-        "server_name": "edge-fef90023.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "edge-fef90023.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "fceb3200-2516-47d2-8e28-d04ecde9427a"
-    },
-    {
-      "server": "russia.com",
-      "server_port": 2087,
-      "tag": "ProxyRift 025",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "brazil.com",
-      "server_port": 2083,
-      "tag": "ProxyRift 026",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "alter_id": 0,
-      "network": "tcp",
-      "packet_encoding": "xudp",
-      "security": "auto",
-      "server": "84.17.41.2",
-      "server_port": 18000,
-      "tag": "ProxyRift 027",
-      "type": "vmess",
-      "uuid": "f8c8dc3d-0d37-46b0-8b34-a7232882fcfe"
-    },
-    {
-      "password": "GanNiNiangJiBai-Gun",
-      "server": "190.93.246.83",
-      "server_port": 443,
-      "tag": "ProxyRift 028",
-      "tls": {
-        "enabled": true,
-        "server_name": "ganniniang-hahaha.pages.dev"
-      },
-      "transport": {
-        "headers": {
-          "Host": "ganniniang-hahaha.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "trojan"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "169.40.42.90",
-      "server_port": 443,
-      "tag": "ProxyRift 029",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
-          "short_id": "c39cc7310a"
-        },
-        "server_name": "yahoo.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "type": "vless",
-      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
-    },
-    {
-      "alter_id": 0,
-      "network": "tcp",
-      "packet_encoding": "xudp",
-      "security": "auto",
-      "server": "avgobeat.org",
-      "server_port": 443,
-      "tag": "ProxyRift 030",
-      "tls": {
-        "enabled": true,
-        "server_name": "avgobeat.org"
-      },
-      "transport": {
-        "headers": {
-          "Host": "avgobeat.org"
-        },
-        "path": "/linkvws",
-        "type": "ws"
-      },
-      "type": "vmess",
-      "uuid": "ee716238-0808-4db5-a6be-145dab475114"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "185.95.231.156",
-      "server_port": 443,
-      "tag": "ProxyRift 031",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "8eXftARun6KH38UZhuqIfPR1VF2DLS9RMBZEnF5k6To",
-          "short_id": "a3a578ab"
-        },
-        "server_name": "www.apple.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "type": "vless",
-      "uuid": "1f8cf47a-b66a-4916-979f-26edfcf44eea"
-    },
-    {
-      "server": "191.217.163.123",
-      "server_port": 443,
-      "tag": "ProxyRift 032",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7e58a32143b.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "service_name": "85b7cba28c846356",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "server": "usah.fastdbn.com",
-      "server_port": 8443,
-      "tag": "ProxyRift 033",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "12UHjWCU_BNIkRmxt-6QKAuVuSIFzoS2jkN1BIMzGjM",
-          "short_id": ""
-        },
-        "server_name": "ftp.debian.org",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "service_name": "ftp.debian.org",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "e3b4183a-a631-4afa-ba34-e092ed662b6c"
-    },
-    {
-      "server": "77.232.140.7",
-      "server_port": 443,
-      "tag": "ProxyRift 034",
-      "tls": {
-        "enabled": true,
-        "server_name": "bbz1x6eau6gs.88bahpu62r.workers.dev"
-      },
-      "transport": {
-        "headers": {
-          "Host": "bbz1x6eau6gs.88bahpu62r.workers.dev"
-        },
-        "path": "/stream/PANEL_ZEUS/5a447647929f",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-5a447647929f"
-    },
-    {
-      "server": "162.159.228.255",
-      "server_port": 443,
-      "tag": "ProxyRift 035",
-      "tls": {
-        "enabled": true,
-        "server_name": "wjwkhoaftdgrt8qus.mp8pmwdgwf3sdapasouszjobjr57nrxxgtx9n.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "wjwkhoaftdgrt8qus.mp8pmwdgwf3sdapasouszjobjr57nrxxgtx9n.workers.dev"
-        },
-        "path": "/@Marisa_kristi",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "b135a1e0-ebdb-4d46-b3fa-bd1e78580244"
-    },
-    {
-      "server": "51.89.194.151",
-      "server_port": 2053,
-      "tag": "ProxyRift 036",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "OZR8SI6JUFl7nNcJHJb9gMFs_l9so3FRoYVHGNE9MFA",
-          "short_id": "c36042c276917a43"
-        },
-        "server_name": "www.apple.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "type": "vless",
-      "uuid": "7a321450-69a3-4fe5-b347-ad2169e5d284"
-    },
-    {
-      "server": "151.245.106.49",
-      "server_port": 2053,
-      "tag": "ProxyRift 037",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "x5_irOppHeO29eglqk9Nia4vHuYNEtzl6hSaSJlG_nY",
-          "short_id": "c78cf8492031bfb0"
-        },
-        "server_name": "www.cloudflare.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "type": "vless",
-      "uuid": "97b915bb-f536-4565-8044-8c11b6cf8fd7"
-    },
-    {
-      "server": "92.53.190.167",
-      "server_port": 443,
-      "tag": "ProxyRift 038",
-      "tls": {
-        "enabled": true,
-        "server_name": "fgzb39ezu86s.ycz7syeeu3is.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fgzb39ezu86s.ycz7syeeu3is.workers.dev"
-        },
-        "path": "/stream/PANEL_ZEUS/ccc0e8cd3a83fp=unsafe",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-ccc0e8cd3a83"
-    },
-    {
-      "method": "chacha20-ietf-poly1305",
-      "password": "ncIkubmoDGslAA",
-      "server": "leviko-ch0671.shopingggg.ir",
-      "server_port": 443,
-      "tag": "ProxyRift 039",
-      "type": "shadowsocks"
-    },
-    {
-      "password": "44e76f8c-7362-11ec-bb74-f23c9164ca5d",
-      "server": "64.32.13.230",
-      "server_port": 443,
-      "tag": "ProxyRift 040",
-      "tls": {
-        "enabled": true,
-        "server_name": "9507c324-tnhmo0-tohhws-zn8y.los.hyhuawei.com"
-      },
-      "type": "hysteria2"
-    },
-    {
-      "server": "104.24.181.93",
-      "server_port": 8443,
-      "tag": "ProxyRift 041",
-      "tls": {
-        "enabled": true,
-        "server_name": "swzwi9e2ucjs.ofkqzf-g24wjgkhd31.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "swzwi9e2ucjs.ofkqzf-g24wjgkhd31.workers.dev"
-        },
-        "path": "/stream/PANEL_ZEUS/02f655f579ee",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-02f655f579ee"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "78.17.215.141",
-      "server_port": 443,
-      "tag": "ProxyRift 042",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "FWitre1jinQR7qz5HQ0q2Q4Gg9xA9B0SyizCziN7Ch0",
-          "short_id": "457fab2ac885dbe0"
-        },
-        "server_name": "de15-r.bankai.party",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "a346c521-7a7f-452b-9356-a4893feb5982"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "191.44.118.152",
-      "server_port": 443,
-      "tag": "ProxyRift 043",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "9-1h5QIACA5yQlzJDGh5ag_n4cvNhH4n6Ca2y3HDBjc",
-          "short_id": "b07db271aacb7c23"
-        },
-        "server_name": "node-de.webstealing.cc",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "8c0676ea-ac9f-4de5-9c6f-b0de31e38704"
-    },
-    {
-      "server": "172.67.67.89",
-      "server_port": 2087,
-      "tag": "ProxyRift 044",
-      "tls": {
-        "enabled": true,
-        "server_name": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ns4t32a2zc38o0on-ghqgwsswrh4mqda.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.26.7.96",
-      "server_port": 8443,
-      "tag": "ProxyRift 045",
-      "tls": {
-        "enabled": true,
-        "server_name": "edgetunnel-pages-di9.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "edgetunnel-pages-di9.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "13.141.37.75",
-      "server_port": 443,
-      "tag": "ProxyRift 046",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "XlAgXmtfWd-q1ONGwuDdA4x7J3g_jHgqqPE1nK5f6D4",
-          "short_id": "12fc100d0217c44e"
-        },
-        "server_name": "9d8461g.nl18.h1clayd.click",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "service_name": "7dbc047fd74c",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "50.7.244.131",
-      "server_port": 8443,
-      "tag": "ProxyRift 047",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "iLtI3MZq_yv800TdWhYDV-33NUq6teuSQPE4utHpZl0",
-          "short_id": "36733490cb"
-        },
-        "server_name": "vetmo.sywl5.ink",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "type": "vless",
-      "uuid": "cd1ac04c-3dea-450b-b57b-2aa00f357353"
-    },
-    {
-      "server": "104.20.30.179",
-      "server_port": 2096,
-      "tag": "ProxyRift 048",
-      "tls": {
-        "enabled": true,
-        "server_name": "ahmad99hoseini.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ahmad99hoseini.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "leviko-de6079.shopingggg.ir",
-      "server_port": 443,
-      "tag": "ProxyRift 049",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "9-1h5QIACA5yQlzJDGh5ag_n4cvNhH4n6Ca2y3HDBjc",
-          "short_id": "b07db271aacb7c23"
-        },
-        "server_name": "node-de.webstealing.cc",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "8c0676ea-ac9f-4de5-9c6f-b0de31e38704"
-    },
-    {
-      "server": "8.35.211.188",
-      "server_port": 8443,
-      "tag": "ProxyRift 050",
-      "tls": {
-        "enabled": true,
-        "server_name": "vpn-1fj.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vpn-1fj.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b181a3a-c001-4145-845a-5d43a43837d5"
-    },
-    {
-      "server": "104.18.220.84",
-      "server_port": 8443,
-      "tag": "ProxyRift 051",
-      "tls": {
-        "enabled": true,
-        "server_name": "worker3.reviso4655.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "worker3.reviso4655.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "0d46fdf1-0dc5-4a71-8dfc-8f68ff6aab66"
-    },
-    {
-      "server": "185.18.250.2",
-      "server_port": 443,
-      "tag": "ProxyRift 052",
-      "tls": {
-        "enabled": true,
-        "server_name": "worker3.fotatoc62553.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "worker3.fotatoc62553.workers.dev"
-        },
-        "path": "/ZSwEHuFy9lC7zgDp",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "af3631e1-b5ca-430c-8d1c-bf6ea25041f4"
-    },
-    {
-      "server": "172.67.75.194",
-      "server_port": 8443,
-      "tag": "ProxyRift 053",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "8.35.211.36",
-      "server_port": 2087,
-      "tag": "ProxyRift 054",
-      "tls": {
-        "enabled": true,
-        "server_name": "go.iranfree.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "go.iranfree.de5.net"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
-    },
-    {
-      "server": "172.64.80.1",
-      "server_port": 2083,
-      "tag": "ProxyRift 055",
-      "tls": {
-        "enabled": true,
-        "server_name": "fans.liverpool.qzz.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiY0Y0cENQUmxsNyIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "server": "172.64.144.243",
-      "server_port": 8443,
-      "tag": "ProxyRift 056",
-      "tls": {
-        "enabled": true,
-        "server_name": "kv.074167.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "kv.074167.xyz"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "24916ad0-847d-4522-9e17-f4347dee57fd"
-    },
-    {
-      "server": "104.18.47.140",
-      "server_port": 2096,
-      "tag": "ProxyRift 057",
-      "tls": {
-        "enabled": true,
-        "server_name": "rainfall0705.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "rainfall0705.cc.cd"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "341832cc-ba98-425b-8225-b3db621a0da3"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "86.54.28.75",
-      "server_port": 443,
-      "tag": "ProxyRift 058",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "PryGoq51ilG0eLUPl9i0xCvmk1xpwkyFSr_tG4GNLlU",
-          "short_id": "1d86d17709852910"
-        },
-        "server_name": "www.apple.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "44ae52b9-76fc-444d-8e43-186b4384b80a"
-    },
-    {
-      "server": "104.18.33.12",
-      "server_port": 2083,
-      "tag": "ProxyRift 059",
-      "tls": {
-        "enabled": true,
-        "server_name": "alireza48596.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "alireza48596.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.17.20.55",
-      "server_port": 8443,
-      "tag": "ProxyRift 060",
-      "tls": {
-        "enabled": true,
-        "server_name": "cdn4.salamfox.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "cdn4.salamfox.ir"
-        },
-        "path": "/d027b485-4e11-4485-9d0f-2ef1f1129eff",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d027b485-4e11-4485-9d0f-2ef1f1129eff"
+      "uuid": "bf14dc50-e9f2-49fd-8642-620446edeafb"
     },
     {
       "server": "cloudflare.seeck.cn",
       "server_port": 443,
-      "tag": "ProxyRift 061",
+      "tag": "ProxyRift 119",
       "tls": {
         "enabled": true,
         "server_name": "senflarelink-node-xfcyh2.pages.dev",
@@ -1280,194 +1961,9 @@
       "uuid": "b69cf773-da16-486e-afce-a45b94f998b3"
     },
     {
-      "server": "104.18.45.236",
-      "server_port": 2096,
-      "tag": "ProxyRift 062",
-      "tls": {
-        "enabled": true,
-        "server_name": "mohammadhoseini4532.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "mohammadhoseini4532.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "fans.liverpool.qzz.io",
-      "server_port": 2083,
-      "tag": "ProxyRift 063",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "FANs.LIVeRPOol.QZz.IO",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "max_early_data": 2560,
-        "path": "/eyJqdW5rIjoiY0Y0cENQUmxsNyIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "31.77.9.66",
-      "server_port": 443,
-      "tag": "ProxyRift 064",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "Ab7oAUxKPnFWCtz_KKs1iUgAZyV8-AxbBo6ojcngQjM",
-          "short_id": "db0ba51484982eb2"
-        },
-        "server_name": "lesson36.schoolpizorbz.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "type": "vless",
-      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
-    },
-    {
-      "server": "104.17.165.248",
-      "server_port": 2087,
-      "tag": "ProxyRift 065",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp21.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp21.cc.cd"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "7b102311-43fd-4e8f-877e-8090623c101d"
-    },
-    {
-      "server": "104.17.156.160",
-      "server_port": 2096,
-      "tag": "ProxyRift 066",
-      "tls": {
-        "enabled": true,
-        "server_name": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "172.67.74.90",
-      "server_port": 443,
-      "tag": "ProxyRift 067",
-      "tls": {
-        "enabled": true,
-        "server_name": "cvhpyn.pages.dev"
-      },
-      "transport": {
-        "headers": {
-          "Host": "cvhpyn.pages.dev"
-        },
-        "path": "/fp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "a4a951b9-901d-4db8-8a7d-6df82c4b5c23"
-    },
-    {
-      "password": "900c8c92-1979-4c7c-8f2f-63e87d53d8fe",
-      "server": "128.254.186.113",
-      "server_port": 13337,
-      "tag": "ProxyRift 068",
-      "tls": {
-        "enabled": true,
-        "server_name": "mother-earth.fyi"
-      },
-      "type": "hysteria2"
-    },
-    {
-      "password": "reinz",
-      "server": "104.26.6.171",
-      "server_port": 443,
-      "tag": "ProxyRift 069",
-      "tls": {
-        "enabled": true,
-        "server_name": "tsg3.pages.dev"
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "tsg3.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "trojan"
-    },
-    {
-      "server": "45.135.235.255",
-      "server_port": 443,
-      "tag": "ProxyRift 070",
-      "tls": {
-        "enabled": true,
-        "server_name": "worker3.fivon81984.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "worker3.fivon81984.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "0b7337bf-dcff-432b-9ec6-b4fb6d22fc92"
-    },
-    {
-      "server": "8.35.211.87",
-      "server_port": 2096,
-      "tag": "ProxyRift 071",
+      "server": "8.35.211.43",
+      "server_port": 2053,
+      "tag": "ProxyRift 120",
       "tls": {
         "enabled": true,
         "server_name": "go.iranfree.de5.net",
@@ -1480,1447 +1976,27 @@
         "headers": {
           "Host": "go.iranfree.de5.net"
         },
-        "path": "/fp=firefox",
+        "path": "/fp=chrome",
         "type": "ws"
       },
       "type": "vless",
       "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
     },
     {
-      "method": "chacha20-ietf-poly1305",
-      "password": "SWBJ2eOCrLJkAAA",
-      "server": "leviko-de9126.shopingggg.ir",
-      "server_port": 443,
-      "tag": "ProxyRift 072",
-      "type": "shadowsocks"
-    },
-    {
-      "password": "900c8c92-1979-4c7c-8f2f-63e87d53d8fe",
-      "server": "128.254.186.38",
-      "server_port": 13337,
-      "tag": "ProxyRift 073",
-      "tls": {
-        "enabled": true,
-        "server_name": "mother-earth.fyi"
-      },
-      "type": "hysteria2"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "212.102.38.25",
-      "server_port": 443,
-      "tag": "ProxyRift 074",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "23cb4W9THzBKsrECsLh-A_FcKZfkAtUONoDze8-GnQE",
-          "short_id": "e90360ec7cc61b20"
-        },
-        "server_name": "udemy.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "b34a52cb-cd52-49a8-9362-b8e97c151d49"
-    },
-    {
-      "server": "154.197.64.252",
-      "server_port": 443,
-      "tag": "ProxyRift 075",
-      "tls": {
-        "enabled": true,
-        "server_name": "worker3.voxili9688.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "worker3.voxili9688.workers.dev"
-        },
-        "path": "/HGCmKaXbRNqpZqMv",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "a299e0aa-1613-476b-b488-8ee8337d9ae1"
-    },
-    {
-      "server": "104.21.74.214",
-      "server_port": 2096,
-      "tag": "ProxyRift 076",
-      "tls": {
-        "enabled": true,
-        "server_name": "levikoconfig.levikogjgfdd.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "levikoconfig.levikogjgfdd.ir"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
-    },
-    {
-      "server": "188.114.99.34",
-      "server_port": 2087,
-      "tag": "ProxyRift 077",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "EDGETUNNEL-PAGES-DI9.PAGES.DEV",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "EDGETUNNEL-PAGES-DI9.PAGES.DEV"
-        },
-        "path": "/ws/proxyip=proxyip.us.cmliussss.net:443,proxyip.nl.cmliussss.net:443,proxyip.tp1.090227.xyz:443,proxyip.fr.cmliussss.net:443,proxyip.kr.cmliussss.net:443",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "104.21.3.133",
-      "server_port": 2053,
-      "tag": "ProxyRift 078",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "FaNs.livErpoOl.qZZ.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiZXlpMnFWRURmWkp5ZCIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "server": "saas.sin.fan",
-      "server_port": 2053,
-      "tag": "ProxyRift 079",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp4.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp4.1145678.xyz"
-        },
-        "path": "/wenku/comics",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "188.114.97.6",
-      "server_port": 2053,
-      "tag": "ProxyRift 080",
-      "tls": {
-        "enabled": true,
-        "server_name": "levikoconfig.levikogjgfdd.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "levikoconfig.levikogjgfdd.ir"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
-    },
-    {
-      "server": "104.19.52.70",
-      "server_port": 8443,
-      "tag": "ProxyRift 081",
-      "tls": {
-        "enabled": true,
-        "server_name": "edge-fef90023.pages.dev"
-      },
-      "transport": {
-        "headers": {
-          "Host": "edge-fef90023.pages.dev"
-        },
-        "path": "/fp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "fceb3200-2516-47d2-8e28-d04ecde9427a"
-    },
-    {
-      "server": "104.21.3.133",
-      "server_port": 2083,
-      "tag": "ProxyRift 082",
-      "tls": {
-        "enabled": true,
-        "server_name": "fans.liverpool.qzz.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiY0Y0cENQUmxsNyIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "server": "104.19.46.30",
-      "server_port": 2083,
-      "tag": "ProxyRift 083",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "EDGETUNNEL-PAGES-DI9.PAGES.DEV",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "EDGETUNNEL-PAGES-DI9.PAGES.DEV"
-        },
-        "path": "/ws/proxyip=proxyip.us.cmliussss.net:443,proxyip.nl.cmliussss.net:443,proxyip.tp1.090227.xyz:443,proxyip.fr.cmliussss.net:443,proxyip.kr.cmliussss.net:443",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "saas.sin.fan",
-      "server_port": 2083,
-      "tag": "ProxyRift 084",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp25.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp25.1145678.xyz"
-        },
-        "path": "/comics/ads/threadfp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "104.16.205.65",
-      "server_port": 2083,
-      "tag": "ProxyRift 085",
-      "tls": {
-        "enabled": true,
-        "server_name": "ahmad99hoseini.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ahmad99hoseini.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "82.139.238.73",
-      "server_port": 443,
-      "tag": "ProxyRift 086",
-      "tls": {
-        "enabled": true,
-        "server_name": "vip.freevpn.cloudns.biz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "vip.freevpn.cloudns.biz"
-        },
-        "max_early_data": 2048,
-        "path": "/0bb8b560-b056-4245-8b9d-231a0a78c54b",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "0bb8b560-b056-4245-8b9d-231a0a78c54b"
-    },
-    {
-      "server": "87.232.116.102",
-      "server_port": 443,
-      "tag": "ProxyRift 087",
-      "tls": {
-        "enabled": true,
-        "server_name": "14tnpzjdll7nbio3vy53.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "service_name": "67h2o3erm0t9imsj",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "31.58.212.76",
-      "server_port": 8443,
-      "tag": "ProxyRift 088",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "wnFfa53eVYfaa1v98XRqL69tON4bzHRjTN0lA0w50BM",
-          "short_id": "8c5d1aac44870976"
-        },
-        "server_name": "frames.larchstatic.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "d6f86ea2-e932-4ee8-aa54-e5203d42c173"
-    },
-    {
-      "server": "104.17.169.7",
-      "server_port": 2096,
-      "tag": "ProxyRift 089",
-      "tls": {
-        "enabled": true,
-        "server_name": "alphefedo7865.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "alphefedo7865.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "91.199.147.41",
-      "server_port": 443,
-      "tag": "ProxyRift 090",
-      "tls": {
-        "enabled": true,
-        "server_name": "mhoX6Xz96zGe3qv5HISuFj9B.paGeS.DEV"
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "mhoX6Xz96zGe3qv5HISuFj9B.paGeS.DEV"
-        },
-        "max_early_data": 2560,
-        "path": "/vl/SaXqikbSPA3ImtmZKAFin",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "4d945644-69ab-47e0-98b3-d43a6313135d"
-    },
-    {
-      "server": "104.26.13.140",
-      "server_port": 8443,
-      "tag": "ProxyRift 091",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "172.67.163.208",
-      "server_port": 2053,
-      "tag": "ProxyRift 092",
-      "tls": {
-        "enabled": true,
-        "server_name": "vf3uymn6bu20313tqlfvws58mnqrhxxi.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vf3uymn6bu20313tqlfvws58mnqrhxxi.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.17.137.251",
-      "server_port": 2087,
-      "tag": "ProxyRift 093",
-      "tls": {
-        "enabled": true,
-        "server_name": "ahmad99hoseini.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "ahmad99hoseini.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "87.232.116.171",
-      "server_port": 443,
-      "tag": "ProxyRift 094",
-      "tls": {
-        "enabled": true,
-        "server_name": "cobalt-spark.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "service_name": "67h2o3erm0t9imsj",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "server": "104.21.93.170",
-      "server_port": 2087,
-      "tag": "ProxyRift 095",
-      "tls": {
-        "enabled": true,
-        "server_name": "worker3.daticah6555.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "worker3.daticah6555.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "9f3d27a0-df9a-468d-9889-5dcdcccea6f3"
-    },
-    {
-      "server": "87.232.116.187",
-      "server_port": 443,
-      "tag": "ProxyRift 096",
-      "tls": {
-        "enabled": true,
-        "server_name": "cobalt-spark.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "service_name": "67h2o3erm0t9imsj",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "server": "104.25.36.131",
-      "server_port": 443,
-      "tag": "ProxyRift 097",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "auto-scale-ad255b-gw.gdjbjfkbfbj.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "auto-scale-ad255b-gw.gdjbjfkbfbj.workers.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/80017fc82a762c4a",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "6620fbe6-2c8f-4e0a-ae1b-903b7f504862"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "196.240.125.19",
-      "server_port": 8443,
-      "tag": "ProxyRift 098",
-      "tls": {
-        "alpn": [
-          "h2"
-        ],
-        "enabled": true,
-        "server_name": "api-v1-6b0f7c62.vmagnum.win",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "type": "vless",
-      "uuid": "0155684b-86be-47cd-a90a-74d8d04b2eb8"
-    },
-    {
-      "server": "172.67.130.187",
-      "server_port": 2053,
-      "tag": "ProxyRift 099",
-      "tls": {
-        "enabled": true,
-        "server_name": "fans.liverpool.qzz.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiZXlpMnFWRURmWkp5ZCIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "server": "104.19.32.132",
-      "server_port": 8443,
-      "tag": "ProxyRift 100",
-      "tls": {
-        "enabled": true,
-        "server_name": "vpn-1fj.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vpn-1fj.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b181a3a-c001-4145-845a-5d43a43837d5"
-    },
-    {
-      "server": "saas.sin.fan",
-      "server_port": 2087,
-      "tag": "ProxyRift 101",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp3.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp3.1145678.xyz"
-        },
-        "path": "/new/comics",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "23.111.15.141",
-      "server_port": 443,
-      "tag": "ProxyRift 102",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp4.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp4.1145678.xyz"
-        },
-        "path": "/wenku/comics",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "85.155.226.213",
-      "server_port": 8443,
-      "tag": "ProxyRift 103",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "ooQGVwZ19JjKGZAmvKDLwNrzyImHlUQeXBSRYDWJYHU",
-          "short_id": "2603b75594eaedc4"
-        },
-        "server_name": "app.stiga.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "83e9fac4-bcc4-435e-90f1-75778c1aa1ca"
-    },
-    {
-      "server": "a2c.ir",
-      "server_port": 443,
-      "tag": "ProxyRift 104",
-      "tls": {
-        "enabled": true,
-        "server_name": "flow-turbo-727.deloy10120.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "flow-turbo-727.deloy10120.workers.dev"
-        },
-        "path": "/sync",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "bc591bd5-3fc9-9f3e-b194-939100000004"
-    },
-    {
-      "server": "188.225.38.82",
-      "server_port": 443,
-      "tag": "ProxyRift 105",
-      "tls": {
-        "enabled": true,
-        "server_name": "origin.dgmasterai.org",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "safari"
-        }
-      },
-      "transport": {
-        "service_name": "rpc.v2.ObjectService",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "774c9b17-929d-464a-bff6-08fa22cc5742"
-    },
-    {
-      "server": "104.21.108.4",
-      "server_port": 443,
-      "tag": "ProxyRift 106",
-      "tls": {
-        "enabled": true,
-        "server_name": "xo3ubk-c97eql-n2d4a9.shoameni17.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "xo3ubk-c97eql-n2d4a9.shoameni17.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "fa45096d-bed0-ad80-c773-23c300000018"
-    },
-    {
-      "server": "104.19.50.28",
-      "server_port": 443,
-      "tag": "ProxyRift 107",
-      "tls": {
-        "enabled": true,
-        "server_name": "vpn-1fj.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vpn-1fj.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b181a3a-c001-4145-845a-5d43a43837d5"
-    },
-    {
-      "server": "172.67.75.194",
-      "server_port": 2096,
-      "tag": "ProxyRift 108",
-      "tls": {
-        "enabled": true,
-        "server_name": "whitecreeper.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "whitecreeper.pages.dev"
-        },
-        "path": "/proxyip=ProxyIP.SG.CMLiussss.Net",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "099244b9-2168-4dbd-870e-cbbe9d6eb573"
-    },
-    {
-      "server": "188.114.96.243",
-      "server_port": 2083,
-      "tag": "ProxyRift 109",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "edgetunnel-pages-di9.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "edgetunnel-pages-di9.pages.dev"
-        },
-        "path": "/ws/proxyip=proxyip.nl.cmliussss.net:443,proxyip.de.cmliussss.net:443,proxyip.tp1.090227.xyz:443,proxyip.fr.cmliussss.net:443,proxyip.cmliussss.net:443",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "104.17.28.83",
-      "server_port": 2087,
-      "tag": "ProxyRift 110",
-      "tls": {
-        "enabled": true,
-        "server_name": "whitecreeper.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "whitecreeper.pages.dev"
-        },
-        "path": "/proxyip=ProxyIP.SG.CMLiussss.Net",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "099244b9-2168-4dbd-870e-cbbe9d6eb573"
-    },
-    {
-      "server": "tether.dev",
-      "server_port": 443,
-      "tag": "ProxyRift 111",
-      "tls": {
-        "enabled": true,
-        "server_name": "xtdp.akaram-5624-cba.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "xtdp.akaram-5624-cba.workers.dev"
-        },
-        "path": "/sync",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "dd2525ab-e5b7-58c4-a9b4-511100000000"
-    },
-    {
-      "server": "salamfox.ir",
-      "server_port": 443,
-      "tag": "ProxyRift 112",
-      "tls": {
-        "enabled": true,
-        "server_name": "salamfox.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "salamfox.ir"
-        },
-        "path": "/a5878c50-2cad-4fd3-8d06-49c40919fe32",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "a5878c50-2cad-4fd3-8d06-49c40919fe32"
-    },
-    {
-      "server": "redis.com",
-      "server_port": 443,
-      "tag": "ProxyRift 113",
-      "tls": {
-        "enabled": true,
-        "server_name": "wallweb-4ez.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "wallweb-4ez.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "e818a20d-9bcd-4744-9061-ca51b9c8aeea"
-    },
-    {
-      "server": "104.24.154.5",
-      "server_port": 8443,
-      "tag": "ProxyRift 114",
-      "tls": {
-        "enabled": true,
-        "server_name": "flow-turbo-727.deloy10120.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "flow-turbo-727.deloy10120.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "bc591bd5-3fc9-9f3e-b194-939100000004"
-    },
-    {
-      "server": "188.114.97.3",
-      "server_port": 2096,
-      "tag": "ProxyRift 115",
-      "tls": {
-        "enabled": true,
-        "server_name": "levikoconfig.levikogjgfdd.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "levikoconfig.levikogjgfdd.ir"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
-    },
-    {
-      "server": "46.243.205.192",
-      "server_port": 443,
-      "tag": "ProxyRift 116",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "clipdock.pro",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "clipdock.pro"
-        },
-        "path": "/cart/sync/f2k8IznDHuJ0",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "f01289b7-7d10-4239-838b-49fc0b564f1a"
-    },
-    {
-      "alter_id": 0,
-      "network": "tcp",
-      "packet_encoding": "xudp",
-      "security": "auto",
-      "server": "141.193.213.21",
-      "server_port": 8443,
-      "tag": "ProxyRift 117",
-      "tls": {
-        "enabled": true,
-        "server_name": "matrix.phonicsindia.mobi"
-      },
-      "transport": {
-        "headers": {
-          "Host": "matrix.phonicsindia.mobi"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vmess",
-      "uuid": "bd67fcd2-ec34-40a6-aac6-67731f2d7011"
-    },
-    {
-      "server": "japan.com",
-      "server_port": 2053,
-      "tag": "ProxyRift 118",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "109.69.218.75",
-      "server_port": 443,
-      "tag": "ProxyRift 119",
-      "tls": {
-        "enabled": true,
-        "server_name": "juniper-flats.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "service_name": "a66a7ab7623a8868",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "password": "5DBEA857D0AAD6AF2D056DC38500E67E",
-      "server": "12.217.32.106",
-      "server_port": 443,
-      "tag": "ProxyRift 120",
-      "tls": {
-        "enabled": true,
-        "server_name": "a7x2a06a22.boredgamings.xyz"
-      },
-      "type": "trojan"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "169.40.42.163",
+      "method": "aes-128-gcm",
+      "password": "shadowsocks",
+      "server": "156.146.38.170",
       "server_port": 443,
       "tag": "ProxyRift 121",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "e2RLf57Li_-MDZGE9ss1BWPgP54mqRb5PfXhW2jcVVg",
-          "short_id": "c39cc7310a"
-        },
-        "server_name": "yahoo.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "random"
-        }
-      },
-      "type": "vless",
-      "uuid": "d65cc14c-f53f-4fe2-b262-97856601319c"
-    },
-    {
-      "server": "fans.liverpool.qzz.io",
-      "server_port": 2053,
-      "tag": "ProxyRift 122",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "FaNs.livErpoOl.qZZ.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiZXlpMnFWRURmWkp5ZCIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "password": "d095ecc6-7b69-11eb-b77b-f23c913c8d2b",
-      "server": "13b1b45d-tmeqo0-tvk1qn-19les.sg7.hyhuawei.com",
-      "server_port": 443,
-      "tag": "ProxyRift 123",
-      "tls": {
-        "enabled": true,
-        "server_name": "13b1b45d-tmeqo0-tvk1qn-19les.sg7.hyhuawei.com"
-      },
-      "type": "hysteria2"
-    },
-    {
-      "server": "172.67.134.136",
-      "server_port": 443,
-      "tag": "ProxyRift 124",
-      "tls": {
-        "enabled": true,
-        "server_name": "xo3ubk-c97eql-n2d4a9.shoameni17.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "xo3ubk-c97eql-n2d4a9.shoameni17.workers.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "fa45096d-bed0-ad80-c773-23c300000003"
-    },
-    {
-      "server": "dry-snow-82af.xncncnxnnsnz.workers.dev",
-      "server_port": 8443,
-      "tag": "ProxyRift 125",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "dry-snow-82af.xncncnxnnsnz.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "dry-snow-82af.xncncnxnnsnz.workers.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "70bd7e36-518b-4ff7-a185-9085d220bdda"
-    },
-    {
-      "server": "188.114.98.152",
-      "server_port": 2087,
-      "tag": "ProxyRift 126",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "edgetunnel-pages-di9.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "edgetunnel-pages-di9.pages.dev"
-        },
-        "path": "/ws/proxyip=proxyip.nl.cmliussss.net:443,proxyip.de.cmliussss.net:443,proxyip.tp1.090227.xyz:443,proxyip.fr.cmliussss.net:443,proxyip.cmliussss.net:443",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "188.114.97.26",
-      "server_port": 2087,
-      "tag": "ProxyRift 127",
-      "tls": {
-        "enabled": true,
-        "server_name": "EDGETUNNEL-PAGES-DI9.PAGES.DEV"
-      },
-      "transport": {
-        "headers": {
-          "Host": "EDGETUNNEL-PAGES-DI9.PAGES.DEV"
-        },
-        "path": "/ws/proxyip=proxyip.us.cmliussss.net:443,proxyip.nl.cmliussss.net:443,proxyip.tp1.090227.xyz:443,proxyip.fr.cmliussss.net:443,proxyip.kr.cmliussss.net:443",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "d8a2ffbb-1c44-4e83-8a62-5e5fe79cc42a"
-    },
-    {
-      "server": "188.114.97.6",
-      "server_port": 2087,
-      "tag": "ProxyRift 128",
-      "tls": {
-        "enabled": true,
-        "server_name": "levikoconfig.levikogjgfdd.ir",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "levikoconfig.levikogjgfdd.ir"
-        },
-        "path": "/fp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-6f51879c0594"
-    },
-    {
-      "server": "104.18.190.52",
-      "server_port": 8443,
-      "tag": "ProxyRift 129",
-      "tls": {
-        "enabled": true,
-        "server_name": "wallweb-boi.pages.dev"
-      },
-      "transport": {
-        "headers": {
-          "Host": "wallweb-boi.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "8895be79-9817-4011-b81a-14a35a3d328e"
-    },
-    {
-      "server": "163.47.43.52",
-      "server_port": 8443,
-      "tag": "ProxyRift 130",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp4.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp4.1145678.xyz"
-        },
-        "path": "/wenku/comics",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "alter_id": 0,
-      "network": "tcp",
-      "packet_encoding": "xudp",
-      "security": "auto",
-      "server": "38.110.1.246",
-      "server_port": 18000,
-      "tag": "ProxyRift 131",
-      "type": "vmess",
-      "uuid": "f8c8dc3d-0d37-46b0-8b34-a7232882fcfe"
-    },
-    {
-      "server": "172.67.130.187",
-      "server_port": 2083,
-      "tag": "ProxyRift 132",
-      "tls": {
-        "enabled": true,
-        "server_name": "fans.liverpool.qzz.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "fans.liverpool.qzz.io"
-        },
-        "path": "/eyJqdW5rIjoiY0Y0cENQUmxsNyIsInByb3RvY29sIjoidmwiLCJtb2RlIjoicHJveHlpcCIsInBhbmVsSVBzIjpbXX0=",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b8738de-1af5-4267-b101-c05707769ed4"
-    },
-    {
-      "server": "162.159.135.234",
-      "server_port": 2053,
-      "tag": "ProxyRift 133",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp4.1145678.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp4.1145678.xyz"
-        },
-        "path": "/wenku/comics",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5d7b401c-78fa-4254-872e-6d42bf7e75ec"
-    },
-    {
-      "server": "lifehacker.com",
-      "server_port": 443,
-      "tag": "ProxyRift 134",
-      "tls": {
-        "enabled": true,
-        "server_name": "wallweb-4ez.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "wallweb-4ez.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "e818a20d-9bcd-4744-9061-ca51b9c8aeea"
-    },
-    {
-      "server": "38.107.234.57",
-      "server_port": 8443,
-      "tag": "ProxyRift 135",
-      "tls": {
-        "enabled": true,
-        "server_name": "3h-kazakhstan1.09vpn.com"
-      },
-      "transport": {
-        "path": "/vless/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2424febb-43cb-488d-bdd1-401e923c8e48"
-    },
-    {
-      "server": "147.139.189.225",
-      "server_port": 443,
-      "tag": "ProxyRift 136",
-      "tls": {
-        "enabled": true,
-        "server_name": "proxy-1cu.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "proxy-1cu.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "40af9131-d540-448a-bc56-5bba147a1dc3"
-    },
-    {
-      "method": "aes-256-gcm",
-      "password": "pKEW8JPByTVTLtM",
-      "server": "15.204.247.244",
-      "server_port": 443,
-      "tag": "ProxyRift 137",
       "type": "shadowsocks"
     },
     {
-      "server": "104.18.39.249",
-      "server_port": 2096,
-      "tag": "ProxyRift 138",
-      "tls": {
-        "enabled": true,
-        "server_name": "f2vgbo9r0alvijz562r7q7squz57xutf.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "f2vgbo9r0alvijz562r7q7squz57xutf.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "194.87.45.100",
+      "method": "aes-128-gcm",
+      "password": "shadowsocks",
+      "server": "37.19.198.236",
       "server_port": 443,
-      "tag": "ProxyRift 139",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "XNfikFybWtjJjWU7-QBGrr-D9YUW0uSK_sR7mDDUmRU",
-          "short_id": "6ba85179"
-        },
-        "server_name": "documentary-soundtrack-2022.poiskfilma.org",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "type": "vless",
-      "uuid": "ab92c3c2-8ffa-4818-a54b-d901b00e348b"
-    },
-    {
-      "server": "104.21.75.4",
-      "server_port": 443,
-      "tag": "ProxyRift 140",
-      "tls": {
-        "enabled": true,
-        "server_name": "rezblheru5ds.8cznx9eeukls.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "rezblheru5ds.8cznx9eeukls.workers.dev"
-        },
-        "path": "/stream/PANEL_ZEUS/3491f38fc8f6/loc-0",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "50414e45-4c5f-5a45-5553-3491f38fc8f6"
+      "tag": "ProxyRift 122",
+      "type": "shadowsocks"
     },
     {
       "alter_id": 0,
@@ -2929,7 +2005,7 @@
       "security": "auto",
       "server": "162.251.61.46",
       "server_port": 1270,
-      "tag": "ProxyRift 141",
+      "tag": "ProxyRift 123",
       "tls": {
         "enabled": true,
         "server_name": "xmfhlpy.com"
@@ -2938,732 +2014,28 @@
       "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
     },
     {
-      "server": "138.124.86.230",
-      "server_port": 48115,
-      "tag": "ProxyRift 142",
-      "tls": {
-        "enabled": true,
-        "server_name": "138-124-86-230.sslip.io",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "service_name": "138-124-86-230-sslip-io",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "b2fe1fa4-6a79-4938-a3f4-63b54ae7f16b"
-    },
-    {
-      "server": "104.26.12.140",
-      "server_port": 8443,
-      "tag": "ProxyRift 143",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "201.10.76.182",
-      "server_port": 443,
-      "tag": "ProxyRift 144",
-      "tls": {
-        "enabled": true,
-        "server_name": "7sc8q8kwlv0z9d5h.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "qq"
-        }
-      },
-      "transport": {
-        "service_name": "67h2o3erm0t9imsj",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "server": "201.10.76.172",
-      "server_port": 443,
-      "tag": "ProxyRift 145",
-      "tls": {
-        "enabled": true,
-        "server_name": "7sc8q8kwlv0z9d5h.cdn.cachefleet.com",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "service_name": "67h2o3erm0t9imsj",
-        "type": "grpc"
-      },
-      "type": "vless",
-      "uuid": "645710cd-317d-420b-bb07-db6620cc65d0"
-    },
-    {
-      "server": "104.19.44.174",
-      "server_port": 2083,
-      "tag": "ProxyRift 146",
-      "tls": {
-        "enabled": true,
-        "server_name": "go.iranfree.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "go.iranfree.de5.net"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
-    },
-    {
-      "server": "188.114.97.6",
-      "server_port": 443,
-      "tag": "ProxyRift 147",
-      "tls": {
-        "enabled": true,
-        "server_name": "dfsuporte.garena.com.ex33r.eu.cc"
-      },
-      "transport": {
-        "headers": {
-          "Host": "dfsuporte.garena.com.ex33r.eu.cc"
-        },
-        "path": "/id-amz",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "1043634e-8d9d-4736-83fa-f14ddc9d464c"
-    },
-    {
-      "server": "www.shopify.com",
-      "server_port": 2083,
-      "tag": "ProxyRift 148",
-      "tls": {
-        "enabled": true,
-        "server_name": "v2-eh2.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "v2-eh2.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "bf14dc50-e9f2-49fd-8642-620446edeafb"
-    },
-    {
-      "server": "172.66.137.96",
-      "server_port": 443,
-      "tag": "ProxyRift 149",
-      "tls": {
-        "enabled": true,
-        "server_name": "pmpmppm.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "randomized"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "pmpmppm.pages.dev"
-        },
-        "max_early_data": 2048,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "87c467e9-f0af-4b03-8fbd-65fd375d3a26"
-    },
-    {
-      "password": "e7TTceggMwUMg+aFN:F4",
-      "server": "172.66.47.18",
-      "server_port": 443,
-      "tag": "ProxyRift 150",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "APkD964o1oghlTghHt0L0Of.pAgeS.Dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "apkd964o1oghltghht0l0of.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/tr/SIeRkg2QvR2Zcpu0SeEMow",
-        "type": "ws"
-      },
-      "type": "trojan"
-    },
-    {
-      "method": "aes-128-gcm",
-      "password": "Bwlqh7GcFB",
-      "server": "jpa.123069.xyz",
-      "server_port": 53758,
-      "tag": "ProxyRift 151",
-      "type": "shadowsocks"
-    },
-    {
-      "server": "104.21.209.174",
-      "server_port": 443,
-      "tag": "ProxyRift 152",
-      "tls": {
-        "alpn": [
-          "http/1.1"
-        ],
-        "enabled": true,
-        "server_name": "auth-api-fbb93f-gw.dev-team-63276e.workers.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "auth-api-fbb93f-gw.dev-team-63276e.workers.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/0df6c30383d404f8",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "92720ee3-27b3-4204-ad2f-d5c8570a4404"
-    },
-    {
-      "server": "104.18.12.229",
-      "server_port": 8443,
-      "tag": "ProxyRift 153",
-      "tls": {
-        "enabled": true,
-        "server_name": "ydyg0908.mynameiszt.eu.org",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "random"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "ydyg0908.mynameiszt.eu.org"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "1753c03f-39c4-4bf2-ae83-38e90c847e8e"
-    },
-    {
-      "server": "45.138.100.248",
-      "server_port": 10443,
-      "tag": "ProxyRift 154",
-      "type": "vless",
-      "uuid": "ae908ff5-f749-402c-af25-e6e9aef4d6bb"
-    },
-    {
-      "server": "104.26.4.57",
-      "server_port": 2087,
-      "tag": "ProxyRift 155",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "172.66.148.229",
-      "server_port": 8443,
-      "tag": "ProxyRift 156",
-      "tls": {
-        "enabled": true,
-        "server_name": "c7dabe95.proxy-978.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "c7dabe95.proxy-978.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
-    },
-    {
-      "server": "172.66.1.12",
-      "server_port": 2053,
-      "tag": "ProxyRift 157",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp21.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp21.cc.cd"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "7b102311-43fd-4e8f-877e-8090623c101d"
-    },
-    {
-      "server": "172.64.147.85",
-      "server_port": 80,
-      "tag": "ProxyRift 158",
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "elenaaaaaaaaaa.cloudns.pro"
-        },
-        "max_early_data": 2560,
-        "path": "/ELiV2-RAY----ELiV2-RAY----ELiV2-RAY----ELiV2-RAY----ELiV2-RAY----ELiV2-RAY",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "0991a0c4-0ee5-4213-af89-7ad589f853f3"
-    },
-    {
-      "server": "104.16.250.204",
-      "server_port": 8443,
-      "tag": "ProxyRift 159",
-      "tls": {
-        "enabled": true,
-        "server_name": "alphefedo7865.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "alphefedo7865.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "45.92.143.2",
-      "server_port": 443,
-      "tag": "ProxyRift 160",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "tZoiwNSZeaVBoLJJcXe9A-GzCtbvU95fKkAJLc0vrgU",
-          "short_id": "6fddab1e1e358290"
-        },
-        "server_name": "f309e0t.fi24.h1clayd.shop",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "firefox"
-        }
-      },
-      "type": "vless",
-      "uuid": "e894c08a-fecc-46f5-bf03-c95d0274c79d"
-    },
-    {
-      "server": "104.18.35.86",
-      "server_port": 2083,
-      "tag": "ProxyRift 161",
-      "tls": {
-        "enabled": true,
-        "server_name": "vlsovip.1d.mom",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vlsovip.1d.mom"
-        },
-        "path": "/fp=unsafefp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "a1de0630-5786-48a0-84f6-dc6f2de10d6d"
-    },
-    {
-      "server": "789156.xyz",
-      "server_port": 443,
-      "tag": "ProxyRift 162",
-      "tls": {
-        "enabled": true,
-        "server_name": "789156.xyz"
-      },
-      "transport": {
-        "headers": {
-          "Host": "789156.xyz"
-        },
-        "path": "/fp=chromefp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "5f11c240-89df-494c-9c81-8b619023bb58"
-    },
-    {
-      "server": "196.245.52.187",
-      "server_port": 443,
-      "tag": "ProxyRift 163",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "UoS8qZ74hP_ECcncCz55lzvlcVss3R7VA0WYZE0YQCY",
-          "short_id": "ba2a3dce62b99092"
-        },
-        "server_name": "04535dt.us8.h1clayd.click",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "cda0862a-0f87-4be9-8ed8-1d0c9e382839"
-    },
-    {
-      "server": "104.19.47.188",
-      "server_port": 8443,
-      "tag": "ProxyRift 164",
-      "tls": {
-        "enabled": true,
-        "server_name": "go.iranfree.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "go.iranfree.de5.net"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
-    },
-    {
-      "server": "104.16.244.34",
-      "server_port": 2053,
-      "tag": "ProxyRift 165",
-      "tls": {
-        "enabled": true,
-        "server_name": "cffq.pages.dev"
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "cffq.pages.dev"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "97514cec-cf70-42b1-9743-3f89122adc8e"
-    },
-    {
-      "server": "104.17.148.111",
-      "server_port": 443,
-      "tag": "ProxyRift 166",
-      "tls": {
-        "enabled": true,
-        "server_name": "vpn-1fj.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vpn-1fj.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2b181a3a-c001-4145-845a-5d43a43837d5"
-    },
-    {
-      "server": "172.64.88.98",
-      "server_port": 443,
-      "tag": "ProxyRift 167",
-      "tls": {
-        "enabled": true,
-        "server_name": "1v5Vp5jsQ611A5dsm.PAges.dEV",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "1v5Vp5jsQ611A5dsm.PAges.dEV"
-        },
-        "max_early_data": 2560,
-        "path": "/vl/fbo164EXEqNcjQ9WdWcK",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "afa524de-2b93-4be9-b846-6bc88d8a2ce1"
-    },
-    {
-      "server": "104.20.50.255",
-      "server_port": 443,
-      "tag": "ProxyRift 168",
-      "tls": {
-        "enabled": true,
-        "server_name": "cf.zhahui.de5.net",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "cf.zhahui.de5.net"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "2d4b819d-6fa6-4db2-8434-61e7db0fe93c"
-    },
-    {
-      "server": "104.18.42.53",
-      "server_port": 2083,
-      "tag": "ProxyRift 169",
-      "tls": {
-        "enabled": true,
-        "server_name": "alireza48596.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "alireza48596.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.26.14.111",
-      "server_port": 443,
-      "tag": "ProxyRift 170",
-      "tls": {
-        "enabled": true,
-        "server_name": "vp58.cc.cd",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vp58.cc.cd"
-        },
-        "path": "/TelegramU0001F1E8U0001F1F3 @VPNine1fp=chromefp=chrome",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "7b102311-43fd-4e8f-877e-8090623c101d"
-    },
-    {
-      "server": "104.17.136.180",
-      "server_port": 2053,
-      "tag": "ProxyRift 171",
-      "tls": {
-        "enabled": true,
-        "server_name": "vf3uymn6bu20313tqlfvws58mnqrhxxi.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "edge"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "vf3uymn6bu20313tqlfvws58mnqrhxxi.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "104.17.138.173",
-      "server_port": 2096,
-      "tag": "ProxyRift 172",
-      "tls": {
-        "enabled": true,
-        "server_name": "sfsmzggh4hyy2i-0oy5s5dtmkjv2nam6.pages.dev",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "transport": {
-        "headers": {
-          "Host": "sfsmzggh4hyy2i-0oy5s5dtmkjv2nam6.pages.dev"
-        },
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
-    },
-    {
-      "server": "172.67.78.150",
-      "server_port": 2083,
-      "tag": "ProxyRift 173",
-      "tls": {
-        "enabled": true,
-        "server_name": "kv.074167.xyz",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "ios"
-        }
-      },
-      "transport": {
-        "early_data_header_name": "Sec-WebSocket-Protocol",
-        "headers": {
-          "Host": "kv.074167.xyz"
-        },
-        "max_early_data": 2560,
-        "path": "/",
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "24916ad0-847d-4522-9e17-f4347dee57fd"
-    },
-    {
-      "server": "185.193.29.123",
-      "server_port": 443,
-      "tag": "ProxyRift 174",
-      "tls": {
-        "enabled": true,
-        "server_name": "notls.lukongtou.eu.org"
-      },
-      "transport": {
-        "headers": {
-          "Host": "notls.lukongtou.eu.org"
-        },
-        "type": "ws"
-      },
-      "type": "vless",
-      "uuid": "1d16c6e0-1bbe-435b-b661-90043fee999c"
-    },
-    {
-      "method": "chacha20-ietf-poly1305",
-      "password": "LCvps-199-168-136-193-bak8443",
-      "server": "49.51.39.148",
-      "server_port": 443,
-      "tag": "ProxyRift 175",
-      "type": "shadowsocks"
-    },
-    {
-      "flow": "xtls-rprx-vision",
-      "server": "147.45.61.144",
-      "server_port": 443,
-      "tag": "ProxyRift 176",
-      "tls": {
-        "enabled": true,
-        "reality": {
-          "enabled": true,
-          "public_key": "tmiOsPsVgiWU7usQWetCpVdEp3ZTWl9tPY-r399JdCs",
-          "short_id": "b725584749527b07"
-        },
-        "server_name": "s2.frenchymyrsep.click",
-        "utls": {
-          "enabled": true,
-          "fingerprint": "chrome"
-        }
-      },
-      "type": "vless",
-      "uuid": "04812b68-47ad-48ee-b96d-ab9127679634"
-    },
-    {
-      "method": "aes-128-gcm",
-      "password": "shadowsocks",
-      "server": "156.146.38.168",
-      "server_port": 443,
-      "tag": "ProxyRift 177",
-      "type": "shadowsocks"
-    },
-    {
       "alter_id": 0,
       "network": "tcp",
       "packet_encoding": "xudp",
       "security": "auto",
       "server": "38.22.17.197",
       "server_port": 1270,
-      "tag": "ProxyRift 178",
+      "tag": "ProxyRift 124",
+      "tls": {
+        "enabled": true,
+        "server_name": "xmfhlpy.com"
+      },
+      "type": "vmess",
+      "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "172.111.36.244",
+      "server_port": 1270,
+      "tag": "ProxyRift 125",
       "tls": {
         "enabled": true,
         "server_name": "xmfhlpy.com"
@@ -3678,7 +2050,7 @@
       "security": "auto",
       "server": "167.88.63.37",
       "server_port": 1270,
-      "tag": "ProxyRift 179",
+      "tag": "ProxyRift 126",
       "tls": {
         "enabled": true,
         "server_name": "xmfhlpy.com"
@@ -3687,19 +2059,18 @@
       "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
     },
     {
+      "server": "45.138.100.248",
+      "server_port": 10443,
+      "tag": "ProxyRift 127",
+      "type": "vless",
+      "uuid": "ae908ff5-f749-402c-af25-e6e9aef4d6bb"
+    },
+    {
       "method": "aes-256-gcm",
       "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
       "server": "193.151.163.18",
       "server_port": 19999,
-      "tag": "ProxyRift 180",
-      "type": "shadowsocks"
-    },
-    {
-      "method": "aes-128-gcm",
-      "password": "shadowsocks",
-      "server": "37.19.198.236",
-      "server_port": 443,
-      "tag": "ProxyRift 181",
+      "tag": "ProxyRift 128",
       "type": "shadowsocks"
     },
     {
@@ -3707,30 +2078,7 @@
       "password": "DZRy4Q3QH0jUGfKFl2jDCZ",
       "server": "138.197.89.234",
       "server_port": 28960,
-      "tag": "ProxyRift 182",
-      "type": "shadowsocks"
-    },
-    {
-      "alter_id": 0,
-      "network": "tcp",
-      "packet_encoding": "xudp",
-      "security": "auto",
-      "server": "172.111.36.244",
-      "server_port": 1270,
-      "tag": "ProxyRift 183",
-      "tls": {
-        "enabled": true,
-        "server_name": "xmfhlpy.com"
-      },
-      "type": "vmess",
-      "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
-    },
-    {
-      "method": "aes-256-gcm",
-      "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
-      "server": "185.215.132.9",
-      "server_port": 19999,
-      "tag": "ProxyRift 184",
+      "tag": "ProxyRift 129",
       "type": "shadowsocks"
     },
     {
@@ -3738,7 +2086,45 @@
       "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
       "server": "185.215.132.18",
       "server_port": 19999,
-      "tag": "ProxyRift 185",
+      "tag": "ProxyRift 130",
+      "type": "shadowsocks"
+    },
+    {
+      "alter_id": 0,
+      "network": "tcp",
+      "packet_encoding": "xudp",
+      "security": "auto",
+      "server": "avgobeat.org",
+      "server_port": 443,
+      "tag": "ProxyRift 131",
+      "tls": {
+        "enabled": true,
+        "server_name": "avgobeat.org"
+      },
+      "transport": {
+        "headers": {
+          "Host": "avgobeat.org"
+        },
+        "path": "/linkvws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "ee716238-0808-4db5-a6be-145dab475114"
+    },
+    {
+      "method": "aes-256-gcm",
+      "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4=",
+      "server": "185.215.132.9",
+      "server_port": 19999,
+      "tag": "ProxyRift 132",
+      "type": "shadowsocks"
+    },
+    {
+      "method": "aes-128-gcm",
+      "password": "shadowsocks",
+      "server": "156.146.38.168",
+      "server_port": 443,
+      "tag": "ProxyRift 133",
       "type": "shadowsocks"
     },
     {
@@ -3748,24 +2134,13 @@
       "security": "auto",
       "server": "209.38.42.238",
       "server_port": 1270,
-      "tag": "ProxyRift 186",
+      "tag": "ProxyRift 134",
       "tls": {
         "enabled": true,
         "server_name": "xmfhlpy.com"
       },
       "type": "vmess",
       "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
-    },
-    {
-      "password": "d4ca9415f0eac7897472e1e5b86d2e96",
-      "server": "50.7.38.243",
-      "server_port": 443,
-      "tag": "ProxyRift 187",
-      "tls": {
-        "enabled": true,
-        "server_name": "promo.betust.net"
-      },
-      "type": "hysteria2"
     },
     {
       "alter_id": 0,
@@ -3774,7 +2149,7 @@
       "security": "auto",
       "server": "188.166.81.135",
       "server_port": 1270,
-      "tag": "ProxyRift 188",
+      "tag": "ProxyRift 135",
       "tls": {
         "enabled": true,
         "server_name": "xmfhlpy.com"
@@ -3783,41 +2158,149 @@
       "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735"
     },
     {
-      "flow": "xtls-rprx-vision",
-      "server": "150.251.143.228",
-      "server_port": 443,
-      "tag": "ProxyRift 189",
+      "server": "8.35.211.114",
+      "server_port": 2053,
+      "tag": "ProxyRift 136",
       "tls": {
         "enabled": true,
-        "reality": {
+        "server_name": "go.iranfree.de5.net",
+        "utls": {
           "enabled": true,
-          "public_key": "lkzqVlcJFHFeD8lWPCRPvQlUrsYHQjRzRfE3SwtT6SY",
-          "short_id": ""
+          "fingerprint": "edge"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "go.iranfree.de5.net"
         },
-        "server_name": "astranl.qaqulivp.xyz",
+        "path": "/fp=chrome",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "56e4896e-90a9-4fe0-8480-90d3d68b9928"
+    },
+    {
+      "server": "104.26.13.140",
+      "server_port": 8443,
+      "tag": "ProxyRift 137",
+      "tls": {
+        "enabled": true,
+        "server_name": "c7dabe95.proxy-978.pages.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "edge"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "c7dabe95.proxy-978.pages.dev"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
+    },
+    {
+      "server": "104.16.243.122",
+      "server_port": 2053,
+      "tag": "ProxyRift 138",
+      "tls": {
+        "enabled": true,
+        "server_name": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "edge"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "j4mr-d9oj1at9i-8kuayba9kocwx7uzn.pages.dev"
+        },
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "51a0af77-a60c-4d9b-81a4-f50e1b38d90b"
+    },
+    {
+      "password": "d4ca9415f0eac7897472e1e5b86d2e96",
+      "server": "50.7.38.243",
+      "server_port": 443,
+      "tag": "ProxyRift 139",
+      "tls": {
+        "enabled": true,
+        "server_name": "promo.betust.net"
+      },
+      "type": "hysteria2"
+    },
+    {
+      "server": "172.67.65.56",
+      "server_port": 2053,
+      "tag": "ProxyRift 140",
+      "tls": {
+        "enabled": true,
+        "server_name": "whitecreeper.pages.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "ios"
+        }
+      },
+      "transport": {
+        "headers": {
+          "Host": "whitecreeper.pages.dev"
+        },
+        "path": "/proxyip",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "099244b9-2168-4dbd-870e-cbbe9d6eb573"
+    },
+    {
+      "server": "104.26.4.57",
+      "server_port": 2087,
+      "tag": "ProxyRift 141",
+      "tls": {
+        "enabled": true,
+        "server_name": "c7dabe95.proxy-978.pages.dev",
         "utls": {
           "enabled": true,
           "fingerprint": "firefox"
         }
       },
+      "transport": {
+        "headers": {
+          "Host": "c7dabe95.proxy-978.pages.dev"
+        },
+        "path": "/",
+        "type": "ws"
+      },
       "type": "vless",
-      "uuid": "ce43f090-5f37-4fce-a14b-aa2652514d6e"
+      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
     },
     {
-      "method": "aes-128-gcm",
-      "password": "shadowsocks",
-      "server": "156.146.38.170",
-      "server_port": 443,
-      "tag": "ProxyRift 190",
-      "type": "shadowsocks"
-    },
-    {
-      "method": "chacha20-ietf-poly1305",
-      "password": "6yzcGxLalx0T",
-      "server": "108.181.88.2",
-      "server_port": 443,
-      "tag": "ProxyRift 191",
-      "type": "shadowsocks"
+      "server": "brazil.com",
+      "server_port": 2083,
+      "tag": "ProxyRift 142",
+      "tls": {
+        "enabled": true,
+        "server_name": "c7dabe95.proxy-978.pages.dev",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        }
+      },
+      "transport": {
+        "early_data_header_name": "Sec-WebSocket-Protocol",
+        "headers": {
+          "Host": "c7dabe95.proxy-978.pages.dev"
+        },
+        "max_early_data": 2560,
+        "path": "/",
+        "type": "ws"
+      },
+      "type": "vless",
+      "uuid": "767b6340-96dc-4aa0-8013-a8af7513d920"
     }
   ]
 }
