@@ -1,0 +1,150 @@
+name: Sign commits
+
+on:
+  push:
+    branches:
+      - "fix/**"
+      - "agent/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sign-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned Rust toolchain
+        if: github.ref_name == 'fix/update-config-lockfile'
+        id: rust-toolchain
+        run: python3 scripts/update/resolve_stable_rust.py
+
+      - name: Restore Rust toolchain cache
+        if: github.ref_name == 'fix/update-config-lockfile'
+        id: rust-toolchain-cache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.rustup/toolchains
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-toolchain-${{ steps.rust-toolchain.outputs.version }}
+
+      - name: Set up Rust
+        if: github.ref_name == 'fix/update-config-lockfile'
+        env:
+          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
+        run: bash scripts/update/setup_rust.sh
+
+      - name: Record Rust version
+        if: github.ref_name == 'fix/update-config-lockfile'
+        id: rust-version
+        env:
+          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
+        run: |
+          actual_version="$(rustc --version | awk '{print $2}')"
+          test "$actual_version" = "$RUST_TOOLCHAIN_VERSION"
+          echo "version=$actual_version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Rust registry cache
+        if: github.ref_name == 'fix/update-config-lockfile'
+        id: cargo-registry-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      - name: Restore Rust build cache
+        if: github.ref_name == 'fix/update-config-lockfile'
+        id: cargo-build-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Restore legacy x64 Rust build cache
+        if: github.ref_name == 'fix/update-config-lockfile' && runner.arch == 'X64' && steps.cargo-build-restore.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: target
+          key: ${{ runner.os }}-legacy-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Refresh and verify Cargo.lock
+        if: github.ref_name == 'fix/update-config-lockfile'
+        run: |
+          cargo metadata --format-version 1 > /dev/null
+          cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Save Rust toolchain cache
+        if: github.ref_name == 'fix/update-config-lockfile' && steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.rustup/toolchains
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-toolchain-${{ steps.rust-toolchain.outputs.version }}
+
+      - name: Save Rust registry cache
+        if: github.ref_name == 'fix/update-config-lockfile' && steps.cargo-registry-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+
+      - name: Save Rust build cache
+        if: github.ref_name == 'fix/update-config-lockfile' && steps.cargo-build-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
+
+      - name: Import GPG signing subkey
+        env:
+          GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
+          GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$GPG_SIGNING_SUBKEY"
+          test -n "$GPG_SIGNING_PASSPHRASE"
+          install -d -m 700 "$HOME/.gnupg"
+          printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import
+          printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$RUNNER_TEMP/gpg-passphrase"
+          chmod 600 "$RUNNER_TEMP/gpg-passphrase"
+          cat > "$RUNNER_TEMP/gpg-sign" <<'EOF'
+          #!/usr/bin/env bash
+          exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/gpg-passphrase" "$@"
+          EOF
+          chmod 700 "$RUNNER_TEMP/gpg-sign"
+          git config user.name "rekt0ro"
+          git config user.email "vultazhh@gmail.com"
+          git config user.signingkey "18ACCCA79BD18B77C880D03AE6F43FB9AC737E26!"
+          git config gpg.program "$RUNNER_TEMP/gpg-sign"
+          git config gpg.format openpgp
+          git config commit.gpgsign true
+
+      - name: Sign and push commit
+        env:
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF#refs/heads/}"
+          git add Cargo.lock
+          git commit --amend --no-edit --reset-author -S
+          git verify-commit HEAD
+          git push --force-with-lease="refs/heads/${branch}:${PUSHED_SHA}" origin "HEAD:refs/heads/${branch}"
+          rm -f "$RUNNER_TEMP/gpg-passphrase" "$RUNNER_TEMP/gpg-sign"
+          gpgconf --kill gpg-agent || true
