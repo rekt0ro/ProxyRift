@@ -53,15 +53,18 @@ runs:
         mkdir -p /tmp/proxyrift
         : > /tmp/proxyrift/compatibility-rejections.jsonl
   
-    - name: "Set up Python"
-      uses: actions/setup-python@v7.1.0
-      with:
-        python-version-file: .python-version
-
     - name: "Resolve pinned Rust toolchain"
       id: rust-toolchain
       shell: bash
-      run: python3 scripts/update/resolve_stable_rust.py
+      run: |
+        set -euo pipefail
+        version="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*(#.*)?$/\1/p' rust-toolchain.toml)"
+        if [[ ! "$version" =~ ^1\.[0-9]+\.[0-9]+$ ]]; then
+          echo "Expected exactly one pinned stable Rust toolchain version." >&2
+          exit 1
+        fi
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
     - name: "Restore Rust toolchain cache"
       id: rust-toolchain-cache-restore
       uses: actions/cache/restore@v6.1.0
@@ -69,34 +72,15 @@ runs:
         path: ~/.rustup/toolchains
         key: ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-rust-toolchain-${{ steps.rust-toolchain.outputs.version }}
   
-    - name: "Set up Rust"
-      env:
-        RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-      shell: bash
-      run: bash scripts/update/setup_rust.sh
-    - name: "Record Rust version"
+    - name: "Set up Rust and record version"
       id: rust-version
       env:
         RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
       shell: bash
-      run: bash scripts/update/record_rust_version.sh
-    - name: "Set up Ruby"
-      uses: ruby/setup-ruby@v1.348.0
-    - name: "Verify Ruby version pin"
-      shell: bash
       run: |
-        ruby --version
-        ruby -e 'abort "Ruby version does not match .ruby-version" unless RUBY_VERSION == File.read(".ruby-version").strip'
-    - name: "Verify dependency lock"
-      shell: bash
-      run: test -s Cargo.lock
-  
-    - name: "Install native LightGBM runtime"
-      env:
-        GH_TOKEN: ${{ inputs.github_token }}
-      shell: bash
-      run: python3 scripts/install_lightgbm.py
-  
+        bash scripts/update/setup_rust.sh
+        bash scripts/update/record_rust_version.sh
+
     - name: "Resolve pinned validation cores"
       id: validation-cores
       env:
@@ -164,20 +148,6 @@ runs:
         path: ~/.local/bin/xray
         key: ${{ steps.keys.outputs.xray }}
   
-    - name: "Install Xray (latest stable, checksum-verified)"
-      env:
-        XRAY_VERSION: ${{ steps.validation-cores.outputs.xray_version }}
-        XRAY_SHA256: ${{ steps.validation-cores.outputs.xray_sha256 }}
-        XRAY_ASSET: ${{ steps.validation-cores.outputs.xray_asset }}
-      shell: bash
-      run: bash scripts/update/install_xray.sh
-    - name: "Save Xray binary cache"
-      if: steps.xray-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
-      with:
-        path: ~/.local/bin/xray
-        key: ${{ steps.keys.outputs.xray }}
-  
     - name: "Restore sing-box binary cache"
       id: singbox-cache-restore
       uses: actions/cache/restore@v6.1.0
@@ -185,20 +155,6 @@ runs:
         path: ~/.local/bin/sing-box
         key: ${{ steps.keys.outputs.singbox }}
   
-    - name: "Install sing-box (latest stable, checksum-verified)"
-      env:
-        SINGBOX_VERSION: ${{ steps.validation-cores.outputs.singbox_version }}
-        SINGBOX_SHA256: ${{ steps.validation-cores.outputs.singbox_sha256 }}
-        SINGBOX_ASSET: ${{ steps.validation-cores.outputs.singbox_asset }}
-      shell: bash
-      run: bash scripts/update/install_singbox.sh
-    - name: "Save sing-box binary cache"
-      if: steps.singbox-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
-      with:
-        path: ~/.local/bin/sing-box
-        key: ${{ steps.keys.outputs.singbox }}
-
     - name: "Restore Mihomo binary cache"
       id: mihomo-cache-restore
       uses: actions/cache/restore@v6.1.0
@@ -206,14 +162,50 @@ runs:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
 
-    - name: "Install Mihomo (pinned, checksum-verified)"
+    - name: "Install native LightGBM runtime"
       env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      shell: bash
+      run: python3 scripts/install_lightgbm.py
+  
+    - name: "Install validation core binaries"
+      env:
+        XRAY_VERSION: ${{ steps.validation-cores.outputs.xray_version }}
+        XRAY_SHA256: ${{ steps.validation-cores.outputs.xray_sha256 }}
+        XRAY_ASSET: ${{ steps.validation-cores.outputs.xray_asset }}
+        SINGBOX_VERSION: ${{ steps.validation-cores.outputs.singbox_version }}
+        SINGBOX_SHA256: ${{ steps.validation-cores.outputs.singbox_sha256 }}
+        SINGBOX_ASSET: ${{ steps.validation-cores.outputs.singbox_asset }}
         MIHOMO_REPOSITORY: "MetaCubeX/mihomo"
         MIHOMO_VERSION: ${{ steps.validation-cores.outputs.mihomo_version }}
         MIHOMO_SHA256: ${{ steps.validation-cores.outputs.mihomo_sha256 }}
         MIHOMO_ASSET: ${{ steps.validation-cores.outputs.mihomo_asset }}
       shell: bash
-      run: bash scripts/update/install_mihomo.sh
+      run: |
+        bash scripts/update/install_xray.sh
+        bash scripts/update/install_singbox.sh
+        bash scripts/update/install_mihomo.sh
+
+    - name: "Validate and build Rust binaries"
+      shell: bash
+      run: |
+        cargo fmt --all -- --check
+        bash scripts/update/check_runner_network.sh
+        bash scripts/update/build_rust_binaries.sh
+
+    - name: "Save Xray binary cache"
+      if: steps.xray-cache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: ~/.local/bin/xray
+        key: ${{ steps.keys.outputs.xray }}
+  
+    - name: "Save sing-box binary cache"
+      if: steps.singbox-cache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: ~/.local/bin/sing-box
+        key: ${{ steps.keys.outputs.singbox }}
 
     - name: "Save Mihomo binary cache"
       if: steps.mihomo-cache-restore.outputs.cache-hit != 'true'
@@ -222,16 +214,6 @@ runs:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
   
-    - name: "Validate Rust formatting"
-      shell: bash
-      run: cargo fmt --all -- --check
-  
-    - name: "Check runner network"
-      shell: bash
-      run: bash scripts/update/check_runner_network.sh
-    - name: "Build Rust binaries"
-      shell: bash
-      run: bash scripts/update/build_rust_binaries.sh
     - name: "Save Rust toolchain cache"
       if: steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
@@ -256,3 +238,17 @@ runs:
       with:
         path: target
         key: ${{ steps.keys.outputs.build }}
+    - name: "Set up Ruby"
+      uses: ruby/setup-ruby@v1.348.0
+    - name: "Verify Ruby version and dependency lock"
+      shell: bash
+      run: |
+        ruby --version
+        ruby -e 'abort "Ruby version does not match .ruby-version" unless RUBY_VERSION == File.read(".ruby-version").strip'
+        test -s Cargo.lock
+
+    - name: "Set up Python"
+      uses: actions/setup-python@v7.1.0
+      with:
+        python-version-file: .python-version
+

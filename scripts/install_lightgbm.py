@@ -128,7 +128,6 @@ def main() -> int:
 
         existing_ld = os.environ.get("LD_LIBRARY_PATH", "")
         with Path(github_env).open("a", encoding="utf-8") as output:
-            output.write(f"LIGHTGBM_VERSION={version}\n")
             output.write(f"LIGHTGBM_LIB_DIR={install_dir}\n")
             output.write(f"LD_LIBRARY_PATH={install_dir}:{existing_ld}\n")
 
