@@ -27,6 +27,12 @@ jobs:
           RUST_TOOLCHAIN_VERSION: "1.100.1"
         run: bash scripts/update/setup_rust.sh
 
+      - name: Install native LightGBM runtime
+        if: github.ref_name == 'fix/update-config-lockfile'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/install_lightgbm.py
+
       - name: Refresh and build Rust binaries
         if: github.ref_name == 'fix/update-config-lockfile'
         run: cargo build --release --bins
