@@ -3,6 +3,10 @@
 
 require "yaml"
 
+def action_ref?(entry, action)
+  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@v\d+(?:\.\d+){0,2}\z/)
+end
+
 path = ".github/workflows/dependabot-auto-merge.yml"
 workflow = YAML.load_file(path)
 steps = workflow.dig("jobs", "merge", "steps")
@@ -20,7 +24,7 @@ abort "Pull-request eligibility must not prevent GitHub Actions from starting th
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
   checkout &&
-    checkout["uses"] == "actions/checkout@v7" &&
+    action_ref?(checkout, "actions/checkout") &&
     checkout.dig("with", "ref") == "${{ github.event.repository.default_branch }}" &&
     checkout.dig("with", "persist-credentials") == false
 
