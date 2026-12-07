@@ -77,7 +77,7 @@ abort "Core-pin PR labels must be synchronized to the exact calculated labels" u
   label_sync && label_sync["run"].is_a?(String) &&
     label_sync["if"] == "steps.cpr.outputs.pull-request-number != ''" &&
     label_sync.dig("env", "SELECTED_LABELS") == "${{ steps.labels.outputs.value }}" &&
-    label_sync["run"].include?("managed_labels=(dependencies toolchain python ruby rust xray sing-box mihomo)") &&
+    label_sync["run"].include?("managed_labels=(dependencies toolchain python ruby rust xray sing-box mihomo github-actions)") &&
     label_sync["run"].include?("--add-label") &&
     label_sync["run"].include?("--remove-label") &&
     label_sync["run"].include?("gh pr view")
@@ -95,6 +95,10 @@ abort "Core-pin updater must include the Ruby runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ".ruby-version" }
 abort "Core-pin updater must include the Rust runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == "rust-toolchain.toml" }
+abort "Core-pin updater must stage nested action.yml manifests" unless
+  create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ":(glob).github/actions/**/action.yml" }
+abort "Core-pin updater must stage nested action.yaml manifests" unless
+  create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ":(glob).github/actions/**/action.yaml" }
 
 dependabot_config = YAML.load_file(".github/dependabot.yml")
 dependabot_ecosystems = dependabot_config.fetch("updates").map { |entry| entry.fetch("package-ecosystem") }
