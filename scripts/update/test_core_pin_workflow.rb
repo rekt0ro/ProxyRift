@@ -55,11 +55,13 @@ abort "Legacy bot PR replacement must run before creating the new owner-authored
     legacy_replacement["run"].include?("github-actions[bot]") &&
     legacy_replacement["run"].include?("gh pr close") &&
     legacy_replacement["run"].include?("git/refs/heads/automation/update-core-pins") &&
-    legacy_replacement["run"].include?(".github/actions/prepare-update/action.yml|.python-version|.ruby-version|rust-toolchain.toml")
+    legacy_replacement["run"].include?(".github/actions/*)") &&
+    legacy_replacement["run"].include?("action.yml|action.yaml") &&
+    legacy_replacement["run"].include?(".python-version|.ruby-version|rust-toolchain.toml")
 label_setup = steps.find { |entry| entry["name"] == "Ensure selected update labels exist" }
 label_step = steps.find { |entry| entry["name"] == "Determine labels for changed pins" }
 label_sync = steps.find { |entry| entry["name"] == "Synchronize core-pin PR labels" }
-expected_labels = %w[dependencies toolchain python ruby xray sing-box mihomo]
+expected_labels = %w[dependencies toolchain python ruby rust xray sing-box mihomo github-actions]
 
 abort "Core-pin workflow must create only selected, recognized labels" unless
   label_setup && label_setup["run"].is_a?(String) &&
@@ -159,6 +161,13 @@ resolve_labels = lambda do |changes|
     File.write(File.join(directory, "rust-toolchain.toml"), "[toolchain]\nchannel = \"1.99.0\"\n")
     action_path = File.join(directory, ".github/actions/prepare-update/action.yml")
     File.write(action_path, baseline_action)
+    finalize_dir = File.join(directory, ".github/actions/finalize-update")
+    FileUtils.mkdir_p(finalize_dir)
+    finalize_action_path = File.join(finalize_dir, "action.yml")
+    File.write(
+      finalize_action_path,
+      "runs:\n  using: composite\n  steps:\n    - uses: actions/upload-artifact@v7.0.2\n"
+    )
 
     abort "Could not initialize temporary Git repo" unless
       system("git", "-C", directory, "init", "--quiet")
@@ -190,6 +199,7 @@ all_cores = baseline_action
   .sub('XRAY_VERSION_PIN: "1.0.0"', 'XRAY_VERSION_PIN: "1.0.1"')
   .sub('SINGBOX_VERSION_PIN: "1.0.0"', 'SINGBOX_VERSION_PIN: "1.0.1"')
   .sub('MIHOMO_VERSION_PIN: "1.0.0"', 'MIHOMO_VERSION_PIN: "1.0.1"')
+updated_finalize_action = "runs:\n  using: composite\n  steps:\n    - uses: actions/upload-artifact@v7.0.3\n"
 
 expected_scenarios = {
   "no changes" => [{}, []],
@@ -215,12 +225,41 @@ expected_scenarios = {
       ".github/actions/prepare-update/action.yml" => all_cores
     },
     %w[dependencies xray sing-box mihomo toolchain python ruby rust]
+  ],
+  "nested composite action reference" => [
+    { ".github/actions/finalize-update/action.yml" => updated_finalize_action },
+    %w[github-actions]
   ]
 }
 expected_scenarios.each do |name, (changes, expected)|
   actual = resolve_labels.call(changes)
   abort "Wrong labels for #{name}: expected #{expected.inspect}, got #{actual.inspect}" unless actual == expected
 end
+
+
+prepare_action = YAML.load_file(".github/actions/prepare-update/action.yml")
+prepare_steps = prepare_action.dig("runs", "steps")
+setup_python_index = prepare_steps.index { |entry| entry["name"] == "Set up Python" }
+setup_ruby_index = prepare_steps.index { |entry| entry["name"] == "Set up Ruby" }
+lightgbm_index = prepare_steps.index { |entry| entry["name"] == "Install native LightGBM runtime" }
+cache_restore_indices = prepare_steps.each_index.select do |index|
+  prepare_steps[index]["uses"].to_s.start_with?("actions/cache/restore@")
+end
+abort "Pinned Python setup must be the final composite step" unless setup_python_index == prepare_steps.length - 1
+abort "Python and Ruby setup must happen after all cache restores" unless
+  !cache_restore_indices.empty? && cache_restore_indices.all? { |index| index < setup_ruby_index } &&
+    setup_ruby_index < setup_python_index
+abort "LightGBM runtime must be installed before Python setup" unless
+  lightgbm_index && lightgbm_index < setup_python_index
+rust_resolver = prepare_steps.find { |entry| entry["name"] == "Resolve pinned Rust toolchain" }
+abort "Rust toolchain resolution must not require the pinned Python runtime" unless
+  rust_resolver && rust_resolver["run"].include?("sed -nE") &&
+    !rust_resolver["run"].include?("python3 scripts/update/resolve_stable_rust.py")
+
+updater_source = File.read("scripts/update/update_core_pins.py", encoding: "UTF-8")
+abort "Core-pin updater must discover nested action.yml and action.yaml manifests" unless
+  updater_source.include?('ROOT.glob(".github/actions/**/action.yml")') &&
+    updater_source.include?('ROOT.glob(".github/actions/**/action.yaml")')
 
 attributes = File.read(".gitattributes", encoding: "UTF-8")
 abort "Ruby Linguist override is missing" unless

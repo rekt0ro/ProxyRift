@@ -130,8 +130,10 @@ merge_retry_tokens = [
 abort "Auto-merge must re-check PR state after a concurrent merge attempt" unless
   merge_retry_tokens.all? { |token| body.include?(token) }
 
-abort "Core-pin updater must only modify its three managed pin files" unless
-  body.include?('.github/actions/prepare-update/action.yml|.python-version|.ruby-version|rust-toolchain.toml')
+abort "Core-pin updater must only modify composite-action manifests and managed runtime pins" unless
+  body.include?(".github/actions/*)") &&
+    body.include?("action.yml|action.yaml") &&
+    body.include?(".python-version|.ruby-version|rust-toolchain.toml")
 abort "Unconfigured requirements-file updates must not be auto-merged" if body.include?('requirements*.txt')
 gate_path = "scripts/update/verify_dependabot_auto_merge_checks.sh"
 gate = File.read(gate_path, encoding: "UTF-8")

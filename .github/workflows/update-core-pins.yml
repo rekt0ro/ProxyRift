@@ -110,6 +110,10 @@ jobs:
                 color="1f883d"
                 description="Updates to Mihomo release pins"
                 ;;
+              github-actions)
+                color="2088ff"
+                description="Updates to third-party GitHub Actions in composite actions"
+                ;;
               *)
                 echo "Refusing to create an unrecognized update label: $name" >&2
                 exit 1
@@ -160,7 +164,17 @@ jobs:
 
           for path in "${changed_files[@]}"; do
             case "$path" in
-              .github/actions/prepare-update/action.yml|.python-version|.ruby-version|rust-toolchain.toml)
+              .github/actions/*)
+                case "${path##*/}" in
+                  action.yml|action.yaml)
+                    ;;
+                  *)
+                    echo "Legacy core-pin PR #$legacy_pr changes an unapproved file: $path" >&2
+                    exit 1
+                    ;;
+                esac
+                ;;
+              .python-version|.ruby-version|rust-toolchain.toml)
                 ;;
               *)
                 echo "Legacy core-pin PR #$legacy_pr changes an unapproved file: $path" >&2
@@ -187,7 +201,8 @@ jobs:
           branch: automation/update-core-pins
           delete-branch: true
           add-paths: |
-            .github/actions/prepare-update/action.yml
+            :(glob).github/actions/**/action.yml
+            :(glob).github/actions/**/action.yaml
             .python-version
             .ruby-version
             rust-toolchain.toml
@@ -228,7 +243,7 @@ jobs:
             return 1
           }
 
-          managed_labels=(dependencies toolchain python ruby rust xray sing-box mihomo)
+          managed_labels=(dependencies toolchain python ruby rust xray sing-box mihomo github-actions)
           for label in "${managed_labels[@]}"; do
             if contains_label "$label" "${selected_labels[@]}"; then
               if ! contains_label "$label" "${current_labels[@]}"; then

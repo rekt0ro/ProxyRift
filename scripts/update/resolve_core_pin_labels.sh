@@ -3,6 +3,7 @@ set -euo pipefail
 
 core_labels=()
 toolchain_labels=()
+action_labels=()
 
 if ! git diff --quiet -- .python-version; then
   toolchain_labels+=("python")
@@ -25,12 +26,20 @@ if grep -Eq '^[+-][[:space:]]*MIHOMO_(VERSION|SHA256|ASSET)_PIN:' <<< "${pin_dif
   core_labels+=("mihomo")
 fi
 
+action_diff="$(git diff --unified=0 -- .github/actions)"
+if grep -Eq '^[+-][[:space:]]*uses:[[:space:]]+[^[:space:]]+@v[0-9]+' <<< "${action_diff}"; then
+  action_labels+=("github-actions")
+fi
+
 labels=()
 if ((${#core_labels[@]} > 0)); then
   labels+=("dependencies" "${core_labels[@]}")
 fi
 if ((${#toolchain_labels[@]} > 0)); then
   labels+=("toolchain" "${toolchain_labels[@]}")
+fi
+if ((${#action_labels[@]} > 0)); then
+  labels+=("${action_labels[@]}")
 fi
 
 printf '%s\n' "${labels[@]}"
