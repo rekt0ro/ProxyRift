@@ -47,10 +47,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v7.1.0
         with:
           python-version-file: .python-version
 
@@ -60,7 +60,7 @@ jobs:
           python -c 'import pathlib, sys; expected = pathlib.Path(".python-version").read_text().strip(); actual = ".".join(map(str, sys.version_info[:3])); assert actual == expected, f"Python {actual} does not match .python-version ({expected})"'
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@v1.348.0
 
       - name: Verify Ruby version pin
         run: |
@@ -87,7 +87,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
 
       - name: Record Rust version
         id: rust-version
@@ -100,7 +100,7 @@ jobs:
 
       - name: Restore Rust registry cache
         id: cargo-registry-restore
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -111,7 +111,7 @@ jobs:
 
       - name: Restore Rust build cache
         id: cargo-build-restore
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: target
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
@@ -121,7 +121,7 @@ jobs:
       - name: Restore legacy x64 Rust build cache
         id: cargo-build-legacy-restore
         if: runner.arch == 'X64' && steps.cargo-build-restore.outputs.cache-matched-key == ''
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: target
           key: ${{ runner.os }}-legacy-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -271,7 +271,7 @@ jobs:
 
       - name: Save Rust registry cache
         if: steps.cargo-registry-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v6.1.0
         continue-on-error: true
         with:
           path: |
@@ -281,7 +281,7 @@ jobs:
 
       - name: Save Rust build cache
         if: steps.cargo-build-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v6.1.0
         continue-on-error: true
         with:
           path: target
