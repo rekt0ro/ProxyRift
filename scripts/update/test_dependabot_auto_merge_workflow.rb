@@ -45,9 +45,10 @@ workflow_text = File.read(path, encoding: "UTF-8")
 abort "Auto-merge must not use the blocked pull_request_target event" if workflow_text.include?("pull_request_target")
 
 validate_text = File.read(".github/workflows/validate.yml", encoding: "UTF-8")
-pull_request_triggers = validate_text.split("  pull_request:\\n", 2)[1]&.split("  workflow_dispatch:", 2)&.first
-abort "CI must run when a draft PR becomes ready for review" unless
-  pull_request_triggers && pull_request_triggers.include?("      - ready_for_review\\n")
+pull_request_triggers = validate_text.split("  pull_request:", 2)[1]&.split("  workflow_dispatch:", 2)&.first
+expected_pull_request_events = %w[opened reopened synchronize ready_for_review]
+abort "CI must run for the standard PR updates and when a draft becomes ready for review" unless
+  pull_request_triggers && expected_pull_request_events.all? { |event| pull_request_triggers.lines.any? { |line| line.strip == "- #{event}" } }
 abort "Auto-merge must re-check PRs when CI finishes" unless
   workflow_text.include?("      - CI\n    types:")
 abort "CodeQL must not trigger or gate the auto-merge workflow" if
