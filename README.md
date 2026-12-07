@@ -3,7 +3,7 @@
 </p>
 
 ## Subscriptions
-
+[![Update Configs](https://github.com/rekt0ro/ProxyRift/actions/workflows/update.yml/badge.svg?branch=main)](https://github.com/rekt0ro/ProxyRift/actions/workflows/update.yml)
 ### Light
 
 Up to 200 configs that pass stricter validation, including transfer and sustained stream checks.
