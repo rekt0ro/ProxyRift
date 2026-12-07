@@ -128,6 +128,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
 
+      - name: Verify Cargo.lock
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: Shell syntax check
         run: |
           for script in scripts/*.sh scripts/update/*.sh; do
@@ -166,6 +169,12 @@ jobs:
 
       - name: Validate Dependabot auto-merge workflow
         run: ruby scripts/update/test_dependabot_auto_merge_workflow.rb
+
+      - name: Validate commit signing workflow
+        run: ruby scripts/update/test_sign_commits_workflow.rb
+
+      - name: Validate Update Configs status workflow
+        run: ruby scripts/update/test_update_configs_status_workflow.rb
       - name: Test Light validation timeout settings
         run: bash scripts/update/test_light_timeout_settings.sh
 
