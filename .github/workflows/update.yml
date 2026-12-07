@@ -29,7 +29,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-      checks: write
+      statuses: write
     outputs:
       rust_toolchain_key: ${{ steps.prepare.outputs.rust_toolchain_key }}
       registry_key: ${{ steps.prepare.outputs.registry_key }}
@@ -37,7 +37,7 @@ jobs:
       xray_key: ${{ steps.prepare.outputs.xray_key }}
       singbox_key: ${{ steps.prepare.outputs.singbox_key }}
       mihomo_key: ${{ steps.prepare.outputs.mihomo_key }}
-      update_check_run_ids: ${{ steps.latest-main-status.outputs.check_run_ids }}
+      update_status_shas: ${{ steps.latest-main-status.outputs.status_shas }}
 
     steps:
       - name: Start Update Configs status
@@ -47,22 +47,15 @@ jobs:
         with:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const { data: check } = await github.rest.checks.create({
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              name: "Update Configs",
-              head_sha: context.sha,
-              status: "in_progress",
-              started_at: new Date().toISOString(),
-              details_url: runUrl,
-              external_id: String(context.runId),
-              output: {
-                title: "Preparing update environment",
-                summary: `The configuration refresh has started on commit \`${context.sha.slice(0, 7)}\`.
-
-            [Open workflow run](${runUrl})`
-              }
+              sha: context.sha,
+              state: "pending",
+              target_url: runUrl,
+              description: "Preparing update environment",
+              context: "Update Configs"
             });
-            core.setOutput("check_run_id", String(check.id));
+            core.setOutput("status_sha", context.sha);
 
       - name: "Checkout source"
         id: checkout
@@ -72,11 +65,11 @@ jobs:
           show-progress: false
 
       - name: Update status after checkout
-        if: always() && steps.checkout.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.checkout.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.checkout.outcome }}
           CURRENT_STAGE: "Checkout source"
           NEXT_STAGE: "Preparing update environment"
@@ -84,18 +77,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Source checked out. ${process.env.NEXT_STAGE} is starting.
-
-            [Open workflow run](${runUrl})`
-              : `Checkout ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: Prepare update environment
@@ -109,11 +98,11 @@ jobs:
           github_token: ${{ github.token }}
 
       - name: Update status after preparation
-        if: always() && steps.prepare.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.prepare.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.prepare.outcome }}
           CURRENT_STAGE: "Prepare update environment"
           NEXT_STAGE: "Discovering GitHub subscription sources"
@@ -121,18 +110,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Update environment and validation dependencies are ready. Discovering sources now.
-
-            [Open workflow run](${runUrl})`
-              : `Preparation ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Discover GitHub subscription sources"
@@ -143,11 +128,11 @@ jobs:
           ./target/release/discover_sources
 
       - name: Update status after source discovery
-        if: always() && steps.discovery.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.discovery.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.discovery.outcome }}
           CURRENT_STAGE: "Discover GitHub subscription sources"
           NEXT_STAGE: "Collecting and transport-testing configs"
@@ -155,18 +140,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Source discovery completed. Collecting and testing candidate configurations.
-
-            [Open workflow run](${runUrl})`
-              : `Source discovery ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Collect & transport-test configs"
@@ -175,11 +156,11 @@ jobs:
           ./target/release/ProxyRift
 
       - name: Update status after config collection
-        if: always() && steps.collect_transport.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.collect_transport.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.collect_transport.outcome }}
           CURRENT_STAGE: "Collect & transport-test configs"
           NEXT_STAGE: "Building Light subscription"
@@ -187,18 +168,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Configuration collection and transport tests completed. Building the Light subscription.
-
-            [Open workflow run](${runUrl})`
-              : `Collection and transport tests ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Build Light subscription"
@@ -206,11 +183,11 @@ jobs:
         run: python3 scripts/update/build_light_subscription.py
 
       - name: Update status after Light subscription
-        if: always() && steps.build_light.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.build_light.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.build_light.outcome }}
           CURRENT_STAGE: "Build Light subscription"
           NEXT_STAGE: "Generating subscriptions"
@@ -218,18 +195,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Light subscription is ready. Generating encoded subscriptions and exports.
-
-            [Open workflow run](${runUrl})`
-              : `Light subscription build ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Generate subscriptions"
@@ -238,11 +211,11 @@ jobs:
           ./target/release/encode_subscriptions
 
       - name: Update status after subscription generation
-        if: always() && steps.generate_base64.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.generate_base64.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.generate_base64.outcome }}
           CURRENT_STAGE: "Generate subscriptions"
           NEXT_STAGE: "Preparing published outputs"
@@ -250,18 +223,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Subscription generation completed. Validating publishable output files.
-
-            [Open workflow run](${runUrl})`
-              : `Subscription generation ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Prepare published outputs"
@@ -269,11 +238,11 @@ jobs:
         run: python3 scripts/update/prepare_published_outputs.py
 
       - name: Update status after output validation
-        if: always() && steps.prepare_outputs.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.prepare_outputs.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.prepare_outputs.outcome }}
           CURRENT_STAGE: "Prepare published outputs"
           NEXT_STAGE: "Publishing generated changes"
@@ -281,18 +250,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Publication checks passed. Publishing the validated configuration files.
-
-            [Open workflow run](${runUrl})`
-              : `Output preparation ended with ${process.env.STEP_OUTCOME}. The workflow may still persist Light learning state.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: "Publish generated changes"
@@ -300,11 +265,11 @@ jobs:
         run: python3 scripts/update/publish_generated_changes.py
 
       - name: Update status after publishing
-        if: always() && steps.publish.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.publish.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.publish.outcome }}
           CURRENT_STAGE: "Publish generated changes"
           NEXT_STAGE: "Finalizing update results"
@@ -312,18 +277,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Generated configurations have been published. Finalizing reports and diagnostics.
-
-            [Open workflow run](${runUrl})`
-              : `Publishing ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: Persist Light learning state
@@ -334,11 +295,11 @@ jobs:
         run: python3 scripts/update/publish_light_state.py
 
       - name: Update status after Light state persistence
-        if: always() && steps.persist_light_state.outcome != 'skipped' && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.persist_light_state.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.persist_light_state.outcome }}
           CURRENT_STAGE: "Persist Light learning state"
           NEXT_STAGE: "Finalizing update results"
@@ -346,18 +307,14 @@ jobs:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const success = process.env.STEP_OUTCOME === "success";
-            const title = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            const summary = success
-              ? `Light learning state has been persisted. Finalizing reports and diagnostics.
-
-            [Open workflow run](${runUrl})`
-              : `Light learning-state persistence ended with ${process.env.STEP_OUTCOME}.
-
-            [Open workflow run](${runUrl})`;
-            await github.rest.checks.update({
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id: Number(process.env.CHECK_RUN_ID),
-              output: { title, summary }
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             });
 
       - name: Resolve latest main commit
@@ -371,56 +328,28 @@ jobs:
 
       - name: Attach Update Configs status to latest commit
         id: latest-main-status
-        if: always() && steps.update-check.outputs.check_run_id != ''
+        if: always() && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_ID: ${{ steps.update-check.outputs.check_run_id }}
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           LATEST_MAIN_SHA: ${{ steps.latest-main.outputs.sha }}
         with:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const initialId = Number(process.env.CHECK_RUN_ID);
             const latestSha = process.env.LATEST_MAIN_SHA || context.sha;
-            const summary = `The configuration refresh is finishing on latest main commit \`${latestSha.slice(0, 7)}\`.
+            const statusShas = [...new Set([context.sha, latestSha])];
 
-            [Open workflow run](${runUrl})`;
-            let checkRunIds = [initialId];
-            let latestCheckRunId = initialId;
-            core.setOutput("check_run_ids", String(initialId));
-            core.setOutput("latest_check_run_id", String(initialId));
+            await Promise.all(statusShas.map(sha => github.rest.repos.createCommitStatus({
+              ...context.repo,
+              sha,
+              state: "pending",
+              target_url: runUrl,
+              description: "Finalizing update results",
+              context: "Update Configs"
+            })));
 
-            if (latestSha !== context.sha) {
-              const { data: check } = await github.rest.checks.create({
-                ...context.repo,
-                name: "Update Configs",
-                head_sha: latestSha,
-                status: "in_progress",
-                started_at: new Date().toISOString(),
-                details_url: runUrl,
-                external_id: `${context.runId}:${latestSha}`,
-                output: {
-                  title: "Finalizing update results",
-                  summary
-                }
-              });
-              checkRunIds.push(check.id);
-              latestCheckRunId = check.id;
-              core.setOutput("check_run_ids", checkRunIds.join(","));
-              core.setOutput("latest_check_run_id", String(latestCheckRunId));
-            } else {
-              await github.rest.checks.update({
-                ...context.repo,
-                check_run_id: initialId,
-                output: {
-                  title: "Finalizing update results",
-                  summary
-                }
-              });
-            }
-
-            core.setOutput("check_run_ids", checkRunIds.join(","));
-            core.setOutput("latest_check_run_id", String(latestCheckRunId));
+            core.setOutput("status_shas", statusShas.join(","));
 
       - name: Write run summary and archive reports
         if: always()
@@ -478,48 +407,37 @@ jobs:
       - cleanup
     runs-on: ubuntu-latest
     permissions:
-      checks: write
+      statuses: write
 
     steps:
       - name: Complete Update Configs status
-        if: always() && needs.collect.outputs.update_check_run_ids != ''
+        if: always() && needs.collect.outputs.update_status_shas != ''
         continue-on-error: true
         uses: actions/github-script@v7
         env:
-          CHECK_RUN_IDS: ${{ needs.collect.outputs.update_check_run_ids }}
+          STATUS_SHAS: ${{ needs.collect.outputs.update_status_shas }}
           COLLECT_RESULT: ${{ needs.collect.result }}
           CLEANUP_RESULT: ${{ needs.cleanup.result }}
         with:
           script: |
             const results = [process.env.COLLECT_RESULT, process.env.CLEANUP_RESULT];
-            const conclusion = results.includes("cancelled")
-              ? "cancelled"
+            const state = results.includes("cancelled")
+              ? "error"
               : results.every(result => result === "success")
                 ? "success"
                 : "failure";
-            const title = conclusion === "success"
+            const description = state === "success"
               ? "Update Configs completed"
-              : conclusion === "cancelled"
+              : state === "error"
                 ? "Update Configs cancelled"
                 : "Update Configs failed";
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const summary = [
-              `**Result:** ${conclusion}`,
-              "",
-              "| Stage | Result |",
-              "| --- | --- |",
-              `| Collect & Validate | ${process.env.COLLECT_RESULT} |`,
-              `| Cleanup Caches | ${process.env.CLEANUP_RESULT} |`,
-              "",
-              `[Open workflow run and logs](${runUrl})`
-            ].join("\n");
-
-            const checkRunIds = process.env.CHECK_RUN_IDS.split(",").filter(Boolean).map(Number);
-            await Promise.all(checkRunIds.map(check_run_id => github.rest.checks.update({
+            const shas = process.env.STATUS_SHAS.split(",").filter(Boolean);
+            await Promise.all(shas.map(sha => github.rest.repos.createCommitStatus({
               ...context.repo,
-              check_run_id,
-              status: "completed",
-              conclusion,
-              completed_at: new Date().toISOString(),
-              output: { title, summary }
+              sha,
+              state,
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
             })));
