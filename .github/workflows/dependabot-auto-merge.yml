@@ -1,12 +1,6 @@
 name: Auto-merge Dependabot
 
 on:
-  pull_request_target:
-    types:
-      - opened
-      - ready_for_review
-      - reopened
-      - synchronize
   workflow_run:
     workflows:
       - CI
@@ -24,24 +18,6 @@ permissions:
 
 jobs:
   merge:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      (
-        (
-          github.event.pull_request.user.login == 'dependabot[bot]' &&
-          (
-            startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/') ||
-            startsWith(github.event.pull_request.head.ref, 'dependabot/cargo/')
-          )
-        ) ||
-        (
-          (
-            github.event.pull_request.user.login == 'github-actions[bot]' ||
-            github.event.pull_request.user.login == 'rekt0ro'
-          ) &&
-          github.event.pull_request.head.ref == 'automation/update-core-pins'
-        )
-      )
     runs-on: ubuntu-latest
 
     steps:

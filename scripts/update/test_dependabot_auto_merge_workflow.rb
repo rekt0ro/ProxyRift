@@ -14,15 +14,8 @@ abort "Auto-merge workflow must serialize invocations that scan the same open PR
     concurrency["cancel-in-progress"] == false
 
 merge_job_condition = workflow.dig("jobs", "merge", "if")
-abort "PR-triggered auto-merge must ignore unrelated human PRs" unless
-  merge_job_condition.is_a?(String) &&
-    merge_job_condition.include?("github.event_name != 'pull_request_target'") &&
-    merge_job_condition.include?("dependabot[bot]") &&
-    merge_job_condition.include?("dependabot/github_actions/") &&
-    merge_job_condition.include?("dependabot/cargo/") &&
-    merge_job_condition.include?("automation/update-core-pins") &&
-    merge_job_condition.include?("github-actions[bot]") &&
-    merge_job_condition.include?("rekt0ro")
+abort "Pull-request eligibility must not prevent GitHub Actions from starting the merge job" unless
+  merge_job_condition.nil?
 
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
@@ -49,7 +42,13 @@ abort "Auto-merge workflow must call the tested status gate" unless
   merge["run"].include?("bash scripts/update/verify_dependabot_auto_merge_checks.sh")
 
 workflow_text = File.read(path, encoding: "UTF-8")
-abort "Auto-merge must re-check PRs when a draft becomes ready for review" unless workflow_text.include?("      - ready_for_review\n")
+abort "Auto-merge must not use the blocked pull_request_target event" if workflow_text.include?("pull_request_target")
+
+validate_text = File.read(".github/workflows/validate.yml", encoding: "UTF-8")
+pull_request_triggers = validate_text.split("  pull_request:", 2)[1]&.split("  workflow_dispatch:", 2)&.first
+expected_pull_request_events = %w[opened reopened synchronize ready_for_review]
+abort "CI must run for the standard PR updates and when a draft becomes ready for review" unless
+  pull_request_triggers && expected_pull_request_events.all? { |event| pull_request_triggers.lines.any? { |line| line.strip == "- #{event}" } }
 abort "Auto-merge must re-check PRs when CI finishes" unless
   workflow_text.include?("      - CI\n    types:")
 abort "CodeQL must not trigger or gate the auto-merge workflow" if
