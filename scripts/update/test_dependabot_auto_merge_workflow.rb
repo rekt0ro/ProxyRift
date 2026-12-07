@@ -14,15 +14,21 @@ abort "Auto-merge workflow must serialize invocations that scan the same open PR
     concurrency["cancel-in-progress"] == false
 
 merge_job_condition = workflow.dig("jobs", "merge", "if")
-abort "PR-triggered auto-merge must ignore unrelated human PRs" unless
-  merge_job_condition.is_a?(String) &&
-    merge_job_condition.include?("github.event_name != 'pull_request_target'") &&
-    merge_job_condition.include?("dependabot[bot]") &&
-    merge_job_condition.include?("dependabot/github_actions/") &&
-    merge_job_condition.include?("dependabot/cargo/") &&
-    merge_job_condition.include?("automation/update-core-pins") &&
-    merge_job_condition.include?("github-actions[bot]") &&
-    merge_job_condition.include?("rekt0ro")
+abort "Pull-request eligibility must not prevent GitHub Actions from starting the merge job" unless
+  merge_job_condition.nil?
+
+eligibility = steps.find { |step| step["name"] == "Check pull request eligibility" }
+abort "Auto-merge must check pull-request eligibility in a normal runner step" unless
+  eligibility &&
+    eligibility["id"] == "eligibility" &&
+    eligibility["if"] == "github.event_name == 'pull_request_target'" &&
+    eligibility["shell"] == "bash" &&
+    eligibility.dig("env", "PR_AUTHOR") == "${{ github.event.pull_request.user.login }}" &&
+    eligibility.dig("env", "PR_HEAD_REF") == "${{ github.event.pull_request.head.ref }}" &&
+    eligibility["run"].include?('dependabot/github_actions/*|dependabot/cargo/*') &&
+    eligibility["run"].include?('github-actions[bot]') &&
+    eligibility["run"].include?('automation/update-core-pins') &&
+    eligibility["run"].include?('printf 'eligible=%s\\n' "$eligible"')
 
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
@@ -30,9 +36,11 @@ abort "Auto-merge workflow must checkout trusted scripts from the default branch
     checkout["uses"] == "actions/checkout@v7" &&
     checkout.dig("with", "ref") == "${{ github.event.repository.default_branch }}" &&
     checkout.dig("with", "persist-credentials") == false
+abort "Trusted scripts must only be checked out for eligible PR events" unless checkout["if"] == "github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'"
 
 merge = steps.find { |step| step["name"] == "Merge ready automated dependency and core-pin updates" }
 abort "Auto-merge workflow step is missing" unless merge && merge["run"].is_a?(String)
+abort "Merge logic must only run for eligible PR events" unless merge["if"] == "github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'"
 abort "Legacy bot PRs must use a successful workflow_dispatch run for the exact PR head SHA" unless
   merge["run"].include?("--event workflow_dispatch") &&
     merge["run"].include?("--json headSha,status,conclusion") &&
