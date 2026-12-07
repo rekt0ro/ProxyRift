@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout trusted merge-gate scripts
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -123,7 +123,17 @@ jobs:
                 esac
               elif [[ ( "${pr_author}" == "github-actions[bot]" || "${pr_author}" == "rekt0ro" ) && "${head_ref}" == "automation/update-core-pins" ]]; then
                 case "${path}" in
-                  .github/actions/prepare-update/action.yml|.python-version|.ruby-version|rust-toolchain.toml)
+                  .github/actions/*)
+                    case "${path##*/}" in
+                      action.yml|action.yaml)
+                        ;;
+                      *)
+                        valid=false
+                        echo "PR #${pr} changes a file outside the composite-action manifest allowlist: ${path}"
+                        ;;
+                    esac
+                    ;;
+                  .python-version|.ruby-version|rust-toolchain.toml)
                     ;;
                   *)
                     valid=false

@@ -12,6 +12,7 @@ from unittest.mock import patch
 import update_core_pins
 
 from update_core_pins import (
+    action_references,
     asset_sha256,
     build_pr_description,
     build_updates,
@@ -21,6 +22,7 @@ from update_core_pins import (
     replace_pins,
     replace_rust_channel,
     stable_version,
+    update_composite_action_references,
     write_atomically,
 )
 
@@ -338,6 +340,71 @@ class CorePinUpdaterTests(unittest.TestCase):
             build_updates(releases, "3.15.1rc1", "4.0.7", "1.99.1")
         with self.assertRaises(ValueError):
             build_updates(releases, "3.15.1", "4.1.0-preview1", "1.99.1")
+
+
+    def test_updates_latest_stable_releases_in_composite_action_references(self):
+        source = (
+            "runs:\n"
+            "  steps:\n"
+            "    - uses: actions/cache/restore@v6.1.0\n"
+            "    - uses: actions/cache/save@v6\n"
+            "    - uses: actions/setup-python@v7.1.0\n"
+            "    - uses: ./local-action\n"
+            "    - uses: owner/action@main\n"
+        )
+        updated = update_composite_action_references(
+            source,
+            {
+                "actions/cache": "v6.2.0",
+                "actions/setup-python": "v7.2.0",
+            },
+            ".github/actions/example/action.yml",
+        )
+
+        self.assertIn("actions/cache/restore@v6.2.0", updated)
+        self.assertIn("actions/cache/save@v6.2.0", updated)
+        self.assertIn("actions/setup-python@v7.2.0", updated)
+        self.assertIn("./local-action", updated)
+        self.assertIn("owner/action@main", updated)
+        references = action_references(updated, ".github/actions/example/action.yml")
+        self.assertEqual(references["actions/cache/restore"]["version"], "v6.2.0")
+        self.assertEqual(references["actions/cache/save"]["version"], "v6.2.0")
+
+    def test_action_pr_description_lists_release_and_compare_links(self):
+        previous = {
+            "Python": "3.15.1",
+            "Ruby": "4.0.7",
+            "Rust": "1.99.1",
+            "Xray-core": "26.11.9",
+            "sing-box": "1.14.8",
+            "Mihomo": "1.19.34",
+        }
+        action_changes = [
+            {
+                "action": "actions/cache/restore",
+                "repository": "actions/cache",
+                "previous": "v6.1.0",
+                "current": "v6.2.0",
+            }
+        ]
+
+        title, body = build_pr_description(
+            previous,
+            previous,
+            {},
+            action_changes,
+        )
+
+        self.assertEqual(title, "Bump the GitHub Actions group with 1 update")
+        self.assertIn("| actions/cache/restore |", body)
+        self.assertIn(
+            "https://github.com/actions/cache/releases/tag/v6.2.0",
+            body,
+        )
+        self.assertIn(
+            "https://github.com/actions/cache/compare/v6.1.0...v6.2.0",
+            body,
+        )
 
     def test_atomic_write_preserves_file_permissions(self):
         with tempfile.TemporaryDirectory() as directory:

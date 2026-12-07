@@ -3,6 +3,10 @@
 
 require "yaml"
 
+def action_ref?(entry, action)
+  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@v\d+(?:\.\d+){0,2}\z/)
+end
+
 path = ".github/workflows/dependabot-auto-merge.yml"
 workflow = YAML.load_file(path)
 steps = workflow.dig("jobs", "merge", "steps")
@@ -20,7 +24,7 @@ abort "Pull-request eligibility must not prevent GitHub Actions from starting th
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
   checkout &&
-    checkout["uses"] == "actions/checkout@v7" &&
+    action_ref?(checkout, "actions/checkout") &&
     checkout.dig("with", "ref") == "${{ github.event.repository.default_branch }}" &&
     checkout.dig("with", "persist-credentials") == false
 
@@ -126,8 +130,10 @@ merge_retry_tokens = [
 abort "Auto-merge must re-check PR state after a concurrent merge attempt" unless
   merge_retry_tokens.all? { |token| body.include?(token) }
 
-abort "Core-pin updater must only modify its three managed pin files" unless
-  body.include?('.github/actions/prepare-update/action.yml|.python-version|.ruby-version|rust-toolchain.toml')
+abort "Core-pin updater must only modify composite-action manifests and managed runtime pins" unless
+  body.include?(".github/actions/*)") &&
+    body.include?("action.yml|action.yaml") &&
+    body.include?(".python-version|.ruby-version|rust-toolchain.toml")
 abort "Unconfigured requirements-file updates must not be auto-merged" if body.include?('requirements*.txt')
 gate_path = "scripts/update/verify_dependabot_auto_merge_checks.sh"
 gate = File.read(gate_path, encoding: "UTF-8")

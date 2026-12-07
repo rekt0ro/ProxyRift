@@ -27,6 +27,8 @@ DIGEST_PATTERN = re.compile(r"sha256:([0-9a-fA-F]{64})\Z")
 PYTHON_DOWNLOADS_URL = "https://www.python.org/downloads/"
 PYTHON_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
 RUBY_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/ruby/setup-ruby/master/ruby-builder-versions.json"
+ACTION_USES_LINE_PATTERN = re.compile(r"(?m)^(?P<prefix>[ \t]*(?:-[ \t]*)?uses:[ \t]*)(?P<reference>[^\s#]+)(?P<suffix>[ \t]*(?:#.*)?)$")
+ACTION_REFERENCE_PATTERN = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@(?P<version>v[0-9]+(?:\.[0-9]+){0,2})\Z")
 
 
 class PythonReleasePageParser(HTMLParser):
@@ -354,6 +356,54 @@ def fetch_release(repository, token):
     raise AssertionError("Retry loop exited unexpectedly")
 
 
+
+def parse_action_reference(reference):
+    match = ACTION_REFERENCE_PATTERN.fullmatch(reference)
+    if match is None:
+        return None
+    action = match.group("action")
+    repository = "/".join(action.split("/")[:2])
+    return {
+        "action": action,
+        "repository": repository,
+        "version": match.group("version"),
+    }
+
+
+def action_references(content, path):
+    references = {}
+    for match in ACTION_USES_LINE_PATTERN.finditer(content):
+        parsed = parse_action_reference(match.group("reference"))
+        if parsed is None:
+            continue
+        previous = references.get(parsed["action"])
+        if previous is not None and previous["version"] != parsed["version"]:
+            raise ValueError(
+                f"Conflicting versions for {parsed['action']} in {path}: "
+                f"{previous['version']} and {parsed['version']}"
+            )
+        references[parsed["action"]] = parsed
+    return references
+
+
+def update_composite_action_references(content, release_versions, path):
+    def replace_reference(match):
+        parsed = parse_action_reference(match.group("reference"))
+        if parsed is None:
+            return match.group(0)
+        latest_version = release_versions.get(parsed["repository"])
+        if latest_version is None:
+            raise ValueError(
+                f"Missing latest stable release for {parsed['repository']} in {path}"
+            )
+        return (
+            f"{match.group('prefix')}{parsed['action']}@{latest_version}"
+            f"{match.group('suffix')}"
+        )
+
+    return ACTION_USES_LINE_PATTERN.sub(replace_reference, content)
+
+
 def stable_version(release, project):
     tag = release.get("tag_name")
     match = VERSION_PATTERN.fullmatch(tag) if isinstance(tag, str) else None
@@ -462,7 +512,7 @@ def release_note_excerpt(body, limit=2400):
     return body[:cutoff].rstrip() + suffix
 
 
-def build_pr_description(previous_versions, current_versions, release_metadata):
+def build_pr_description(previous_versions, current_versions, release_metadata, action_changes=()):
     components = ("Python", "Ruby", "Rust", "Xray-core", "sing-box", "Mihomo")
     changed = [
         (name, previous_versions[name], current_versions[name])
@@ -496,6 +546,16 @@ def build_pr_description(previous_versions, current_versions, release_metadata):
     else:
         title = "Bump core/runtime pins"
 
+    if action_changes:
+        action_count = len(action_changes)
+        update_word = "update" if action_count == 1 else "updates"
+        if changed:
+            total_count = len(changed) + action_count
+            total_word = "update" if total_count == 1 else "updates"
+            title = f"Bump the core/runtime and GitHub Actions groups with {total_count} {total_word}"
+        else:
+            title = f"Bump the GitHub Actions group with {action_count} {update_word}"
+
     mark = chr(96)
     lines = [
         "## Updates",
@@ -522,9 +582,30 @@ def build_pr_description(previous_versions, current_versions, release_metadata):
             f"| {name} | {mark}{old}{mark} | {mark}{new}{mark} | {changelog} |"
         )
 
-    if not changed:
+    if action_changes:
+        lines.extend(
+            [
+                "",
+                "## Composite action updates",
+                "",
+                "| Action | Previous | Updated | Release and changelog |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for item in action_changes:
+            repository = item["repository"]
+            previous = item["previous"]
+            current = item["current"]
+            release_url = f"https://github.com/{repository}/releases/tag/{current}"
+            compare_url = f"https://github.com/{repository}/compare/{previous}...{current}"
+            lines.append(
+                f"| {item['action']} | {mark}{previous}{mark} | "
+                f"{mark}{current}{mark} | [Release]({release_url}) · [Changelog]({compare_url}) |"
+            )
+
+    if not changed and not action_changes:
         lines.extend(["", "No pinned versions changed."])
-    else:
+    elif changed:
         lines.extend(["", "## Release notes"])
         for name, old, new in changed:
             release = release_metadata.get(name, {})
@@ -678,6 +759,52 @@ def main():
 
     action_source = action_path.read_text(encoding="utf-8")
     action_content = replace_pins(action_source, action_values, action_path)
+    action_manifest_paths = sorted(
+        set(ROOT.glob(".github/actions/**/action.yml"))
+        | set(ROOT.glob(".github/actions/**/action.yaml"))
+    )
+    action_sources = {
+        path: path.read_text(encoding="utf-8")
+        for path in action_manifest_paths
+    }
+    action_repositories = sorted({
+        reference["repository"]
+        for path, source in action_sources.items()
+        for reference in action_references(source, path).values()
+    })
+    action_releases = {
+        repository: fetch_release(repository, token)
+        for repository in action_repositories
+    }
+    action_release_versions = {
+        repository: f"v{stable_version(release, f'GitHub Action {repository}')}"
+        for repository, release in action_releases.items()
+    }
+    action_contents = {}
+    action_changes_by_reference = {}
+    for path, source in action_sources.items():
+        current_source = action_content if path == action_path else source
+        updated = update_composite_action_references(
+            current_source,
+            action_release_versions,
+            path,
+        )
+        action_contents[path] = updated
+        previous_references = action_references(source, path)
+        updated_references = action_references(updated, path)
+        for action, previous in previous_references.items():
+            current = updated_references[action]["version"]
+            if current != previous["version"]:
+                action_changes_by_reference[action] = {
+                    "action": action,
+                    "repository": previous["repository"],
+                    "previous": previous["version"],
+                    "current": current,
+                }
+    action_changes = sorted(
+        action_changes_by_reference.values(),
+        key=lambda item: item["action"],
+    )
     rust_source = rust_path.read_text(encoding="utf-8")
     rust_content = replace_rust_channel(rust_source, rust_version, rust_path)
     current_python = python_path.read_text(encoding="utf-8")
@@ -713,7 +840,10 @@ def main():
             "ruby/ruby", f"v{ruby_version}", token
         )
     pr_title, pr_body = build_pr_description(
-        previous_versions, current_versions, release_metadata
+        previous_versions,
+        current_versions,
+        release_metadata,
+        action_changes,
     )
 
     pin_environment = os.environ.copy()
@@ -728,7 +858,9 @@ def main():
         env=pin_environment,
         check=True,
     )
-    write_atomically(action_path, action_content)
+    for path, updated in action_contents.items():
+        if updated != action_sources[path]:
+            write_atomically(path, updated)
     write_atomically(python_path, f"{python_version}\n")
     write_atomically(rust_path, rust_content)
     write_pr_metadata(pr_title, pr_body)
@@ -738,6 +870,7 @@ def main():
         f"Xray {action_values['XRAY_VERSION_PIN']}, "
         f"sing-box {action_values['SINGBOX_VERSION_PIN']}, "
         f"and Mihomo {action_values['MIHOMO_VERSION_PIN']}; "
+        f"updated {len(action_changes)} composite GitHub Action references; "
         "required release asset SHA-256 digests were verified."
     )
 
