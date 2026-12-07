@@ -1,12 +1,6 @@
 name: Auto-merge Dependabot
 
 on:
-  pull_request_target:
-    types:
-      - opened
-      - ready_for_review
-      - reopened
-      - synchronize
   workflow_run:
     workflows:
       - CI
@@ -27,43 +21,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check pull request eligibility
-        id: eligibility
-        if: github.event_name == 'pull_request_target'
-        env:
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          eligible=false
-
-          if [[ "$PR_AUTHOR" == "dependabot[bot]" ]]; then
-            case "$PR_HEAD_REF" in
-              dependabot/github_actions/*|dependabot/cargo/*)
-                eligible=true
-                ;;
-            esac
-          elif [[ "$PR_AUTHOR" == "github-actions[bot]" || "$PR_AUTHOR" == "rekt0ro" ]]; then
-            if [[ "$PR_HEAD_REF" == "automation/update-core-pins" ]]; then
-              eligible=true
-            fi
-          fi
-
-          printf 'eligible=%s\n' "$eligible" >> "$GITHUB_OUTPUT"
-          if [[ "$eligible" != "true" ]]; then
-            echo "Skipping unrelated pull request: author=$PR_AUTHOR, head=$PR_HEAD_REF"
-          fi
-
       - name: Checkout trusted merge-gate scripts
-        if: github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Merge ready automated dependency and core-pin updates
-        if: github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash

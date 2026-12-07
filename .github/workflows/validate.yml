@@ -18,6 +18,11 @@ on:
       - "rust-toolchain.toml"
       - "scripts/**"
   pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
     paths:
       - "Cargo.toml"
       - "Cargo.lock"

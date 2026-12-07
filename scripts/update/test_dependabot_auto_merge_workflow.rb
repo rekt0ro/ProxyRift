@@ -17,31 +17,15 @@ merge_job_condition = workflow.dig("jobs", "merge", "if")
 abort "Pull-request eligibility must not prevent GitHub Actions from starting the merge job" unless
   merge_job_condition.nil?
 
-eligibility = steps.find { |step| step["name"] == "Check pull request eligibility" }
-abort "Auto-merge must check pull-request eligibility in a normal runner step" unless
-  eligibility &&
-    eligibility["id"] == "eligibility" &&
-    eligibility["if"] == "github.event_name == 'pull_request_target'" &&
-    eligibility["shell"] == "bash" &&
-    eligibility.dig("env", "PR_AUTHOR") == "${{ github.event.pull_request.user.login }}" &&
-    eligibility.dig("env", "PR_HEAD_REF") == "${{ github.event.pull_request.head.ref }}" &&
-    eligibility["run"].include?('dependabot/github_actions/*|dependabot/cargo/*') &&
-    eligibility["run"].include?('github-actions[bot]') &&
-    eligibility["run"].include?('automation/update-core-pins') &&
-    eligibility["run"].include?("GITHUB_OUTPUT") &&
-    eligibility["run"].include?("eligible=%s")
-
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
   checkout &&
     checkout["uses"] == "actions/checkout@v7" &&
     checkout.dig("with", "ref") == "${{ github.event.repository.default_branch }}" &&
     checkout.dig("with", "persist-credentials") == false
-abort "Trusted scripts must only be checked out for eligible PR events" unless checkout["if"] == "github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'"
 
 merge = steps.find { |step| step["name"] == "Merge ready automated dependency and core-pin updates" }
 abort "Auto-merge workflow step is missing" unless merge && merge["run"].is_a?(String)
-abort "Merge logic must only run for eligible PR events" unless merge["if"] == "github.event_name != 'pull_request_target' || steps.eligibility.outputs.eligible == 'true'"
 abort "Legacy bot PRs must use a successful workflow_dispatch run for the exact PR head SHA" unless
   merge["run"].include?("--event workflow_dispatch") &&
     merge["run"].include?("--json headSha,status,conclusion") &&
@@ -58,7 +42,12 @@ abort "Auto-merge workflow must call the tested status gate" unless
   merge["run"].include?("bash scripts/update/verify_dependabot_auto_merge_checks.sh")
 
 workflow_text = File.read(path, encoding: "UTF-8")
-abort "Auto-merge must re-check PRs when a draft becomes ready for review" unless workflow_text.include?("      - ready_for_review\n")
+abort "Auto-merge must not use the blocked pull_request_target event" if workflow_text.include?("pull_request_target")
+
+validate_text = File.read(".github/workflows/validate.yml", encoding: "UTF-8")
+pull_request_triggers = validate_text.split("  pull_request:\\n", 2)[1]&.split("  workflow_dispatch:", 2)&.first
+abort "CI must run when a draft PR becomes ready for review" unless
+  pull_request_triggers && pull_request_triggers.include?("      - ready_for_review\\n")
 abort "Auto-merge must re-check PRs when CI finishes" unless
   workflow_text.include?("      - CI\n    types:")
 abort "CodeQL must not trigger or gate the auto-merge workflow" if
