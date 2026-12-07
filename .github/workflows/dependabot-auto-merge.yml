@@ -50,7 +50,7 @@ jobs:
             fi
           fi
 
-          printf 'eligible=%s\\n' "$eligible" >> "$GITHUB_OUTPUT"
+          printf 'eligible=%s\n' "$eligible" >> "$GITHUB_OUTPUT"
           if [[ "$eligible" != "true" ]]; then
             echo "Skipping unrelated pull request: author=$PR_AUTHOR, head=$PR_HEAD_REF"
           fi

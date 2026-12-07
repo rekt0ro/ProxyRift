@@ -28,7 +28,8 @@ abort "Auto-merge must check pull-request eligibility in a normal runner step" u
     eligibility["run"].include?('dependabot/github_actions/*|dependabot/cargo/*') &&
     eligibility["run"].include?('github-actions[bot]') &&
     eligibility["run"].include?('automation/update-core-pins') &&
-    eligibility["run"].include?('printf 'eligible=%s\\n' "$eligible"')
+    eligibility["run"].include?("GITHUB_OUTPUT") &&
+    eligibility["run"].include?("eligible=%s")
 
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
