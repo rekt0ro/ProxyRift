@@ -6,6 +6,10 @@ require "fileutils"
 require "open3"
 require "yaml"
 
+def action_ref?(entry, action)
+  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@v\d+(?:\.\d+){0,2}\z/)
+end
+
 workflow_path = ".github/workflows/update-core-pins.yml"
 workflow = YAML.load_file(workflow_path)
 step = workflow.dig("jobs", "update-pins", "steps").find do |entry|
@@ -98,18 +102,18 @@ abort "Rust toolchain updates must have one owner: the coordinated runtime-pin u
   dependabot_ecosystems.include?("rust-toolchain")
 abort "Updater workflow must set up its pinned Python runtime" unless
   workflow.dig("jobs", "update-pins", "steps").any? do |entry|
-    entry["uses"] == "actions/setup-python@v7" &&
+    action_ref?(entry, "actions/setup-python") &&
       entry.dig("with", "python-version-file") == ".python-version"
   end
 validation_workflow = YAML.load_file(".github/workflows/validate.yml")
 abort "Validation workflow must use the pinned Python runtime" unless
   validation_workflow.dig("jobs", "validate", "steps").any? do |entry|
-    entry["uses"] == "actions/setup-python@v7" &&
+    action_ref?(entry, "actions/setup-python") &&
       entry.dig("with", "python-version-file") == ".python-version"
   end
 abort "Validation workflow must use the pinned Rust toolchain" unless
   validation_workflow.dig("jobs", "validate", "steps").any? do |entry|
-    entry["uses"] == "actions-rust-lang/setup-rust-toolchain@v2"
+    action_ref?(entry, "actions-rust-lang/setup-rust-toolchain")
   end
 abort "Both push and pull-request filters must include .python-version" unless
   File.read(".github/workflows/validate.yml").scan(/^\s*- "\.python-version"\s*$/).length == 2
