@@ -122,6 +122,11 @@ jobs:
           test -n "$GPG_SIGNING_PASSPHRASE"
           install -d -m 700 "$HOME/.gnupg"
           printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import
+          signing_fingerprint="F61E5FF3A1D709539CC524DAC405DE2E2C21A0AD"
+          printf '%s:6:\n' "$signing_fingerprint" | gpg --batch --import-ownertrust
+          gpg --batch --check-trustdb
+          ownertrust="$(gpg --batch --with-colons --list-keys "$signing_fingerprint" | awk -F: '$1 == "pub" { print $9; exit }')"
+          test "$ownertrust" = "u"
           printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$RUNNER_TEMP/gpg-passphrase"
           chmod 600 "$RUNNER_TEMP/gpg-passphrase"
           cat > "$RUNNER_TEMP/gpg-sign" <<'EOF'
@@ -144,7 +149,13 @@ jobs:
           branch="${GITHUB_REF#refs/heads/}"
           git add Cargo.lock
           git commit --amend --no-edit --reset-author -S
-          git verify-commit HEAD
+          verification="$(git verify-commit HEAD 2>&1)"
+          printf '%s\n' "$verification"
+          grep -Fq ' [ultimate]' <<< "$verification"
+          if grep -Fq 'WARNING: This key is not certified with a trusted signature!' <<< "$verification"; then
+            echo "GPG verification unexpectedly reported an untrusted signing key." >&2
+            exit 1
+          fi
           git push --force-with-lease="refs/heads/${branch}:${PUSHED_SHA}" origin "HEAD:refs/heads/${branch}"
           rm -f "$RUNNER_TEMP/gpg-passphrase" "$RUNNER_TEMP/gpg-sign"
           gpgconf --kill gpg-agent || true
