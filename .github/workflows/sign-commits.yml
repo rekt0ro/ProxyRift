@@ -1,0 +1,70 @@
+name: Sign commits
+
+on:
+  push:
+    branches:
+      - "fix/**"
+      - "agent/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sign-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust
+        if: github.ref_name == 'fix/update-config-lockfile'
+        env:
+          RUST_TOOLCHAIN_VERSION: "1.100.1"
+        run: bash scripts/update/setup_rust.sh
+
+      - name: Refresh and build Rust binaries
+        if: github.ref_name == 'fix/update-config-lockfile'
+        run: cargo build --release --bins
+
+      - name: Import GPG signing subkey
+        env:
+          GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
+          GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$GPG_SIGNING_SUBKEY"
+          test -n "$GPG_SIGNING_PASSPHRASE"
+          install -d -m 700 "$HOME/.gnupg"
+          printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import
+          printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$RUNNER_TEMP/gpg-passphrase"
+          chmod 600 "$RUNNER_TEMP/gpg-passphrase"
+          cat > "$RUNNER_TEMP/gpg-sign" <<'EOF'
+          #!/usr/bin/env bash
+          exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/gpg-passphrase" "$@"
+          EOF
+          chmod 700 "$RUNNER_TEMP/gpg-sign"
+          git config user.name "rekt0ro"
+          git config user.email "vultazhh@gmail.com"
+          git config user.signingkey "18ACCCA79BD18B77C880D03AE6F43FB9AC737E26!"
+          git config gpg.program "$RUNNER_TEMP/gpg-sign"
+          git config gpg.format openpgp
+          git config commit.gpgsign true
+
+      - name: Sign and push commit
+        env:
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF#refs/heads/}"
+          git add Cargo.lock
+          git commit --amend --no-edit --reset-author -S
+          git verify-commit HEAD
+          test "$(git log -1 --format=%G?)" = "G"
+          git push --force-with-lease="refs/heads/${branch}:${PUSHED_SHA}" origin "HEAD:refs/heads/${branch}"
+          rm -f "$RUNNER_TEMP/gpg-passphrase" "$RUNNER_TEMP/gpg-sign"
+          gpgconf --kill gpg-agent || true
