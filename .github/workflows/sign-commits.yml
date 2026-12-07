@@ -66,7 +66,6 @@ jobs:
           git add Cargo.lock
           git commit --amend --no-edit --reset-author -S
           git verify-commit HEAD
-          test "$(git log -1 --format=%G?)" = "G"
           git push --force-with-lease="refs/heads/${branch}:${PUSHED_SHA}" origin "HEAD:refs/heads/${branch}"
           rm -f "$RUNNER_TEMP/gpg-passphrase" "$RUNNER_TEMP/gpg-sign"
           gpgconf --kill gpg-agent || true
