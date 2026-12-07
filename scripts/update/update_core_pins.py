@@ -27,7 +27,7 @@ DIGEST_PATTERN = re.compile(r"sha256:([0-9a-fA-F]{64})\Z")
 PYTHON_DOWNLOADS_URL = "https://www.python.org/downloads/"
 PYTHON_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
 RUBY_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/ruby/setup-ruby/master/ruby-builder-versions.json"
-ACTION_USES_LINE_PATTERN = re.compile(r"(?m)^(?P<prefix>[ \t]*uses:[ \t]*)(?P<reference>[^\s#]+)(?P<suffix>[ \t]*(?:#.*)?)$")
+ACTION_USES_LINE_PATTERN = re.compile(r"(?m)^(?P<prefix>[ \t]*(?:-[ \t]*)?uses:[ \t]*)(?P<reference>[^\s#]+)(?P<suffix>[ \t]*(?:#.*)?)$")
 ACTION_REFERENCE_PATTERN = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@(?P<version>v[0-9]+(?:\.[0-9]+){0,2})\Z")
 
 

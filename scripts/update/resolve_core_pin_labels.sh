@@ -27,7 +27,7 @@ if grep -Eq '^[+-][[:space:]]*MIHOMO_(VERSION|SHA256|ASSET)_PIN:' <<< "${pin_dif
 fi
 
 action_diff="$(git diff --unified=0 -- .github/actions)"
-if grep -Eq '^[+-][[:space:]]*uses:[[:space:]]+[^[:space:]]+@v[0-9]+' <<< "${action_diff}"; then
+if grep -Eq '^[+-][[:space:]]*(-[[:space:]]*)?uses:[[:space:]]+[^[:space:]]+@v[0-9]+' <<< "${action_diff}"; then
   action_labels+=("github-actions")
 fi
 
