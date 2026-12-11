@@ -95,10 +95,31 @@ abort "Core-pin updater must include the Ruby runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ".ruby-version" }
 abort "Core-pin updater must include the Rust runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == "rust-toolchain.toml" }
-abort "Core-pin updater must stage nested action.yml manifests" unless
-  create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ":(glob).github/actions/**/action.yml" }
-abort "Core-pin updater must stage nested action.yaml manifests" unless
-  create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ":(glob).github/actions/**/action.yaml" }
+action_manifest_pathspec = create_pr.dig("with", "add-paths").lines.map(&:strip).find do |line|
+  line == ":(glob).github/actions/**/action.y*ml"
+end
+abort "Core-pin updater must stage both nested action manifest extensions" unless action_manifest_pathspec
+
+["action.yml", "action.yaml"].each do |filename|
+  Dir.mktmpdir("core-pin-action-pathspec") do |directory|
+    relative_path = ".github/actions/nested/#{filename}"
+    full_path = File.join(directory, relative_path)
+    FileUtils.mkdir_p(File.dirname(full_path))
+    File.write(full_path, "name: test\n")
+    abort "Could not initialize action manifest pathspec test repository" unless
+      system("git", "-C", directory, "init", "--quiet")
+    _, stderr, status = Open3.capture3(
+      "git", "-C", directory, "add", "--", action_manifest_pathspec
+    )
+    abort "Could not stage #{relative_path}: #{stderr}" unless status.success?
+    staged, stderr, status = Open3.capture3(
+      "git", "-C", directory, "diff", "--cached", "--name-only"
+    )
+    abort "Could not inspect staged action manifests: #{stderr}" unless status.success?
+    abort "Core-pin updater did not stage #{relative_path}" unless
+      staged.lines.map(&:strip) == [relative_path]
+  end
+end
 
 dependabot_config = YAML.load_file(".github/dependabot.yml")
 dependabot_ecosystems = dependabot_config.fetch("updates").map { |entry| entry.fetch("package-ecosystem") }
