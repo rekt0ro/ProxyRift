@@ -35,6 +35,17 @@ abort "Signing workflow must only sign the checked-out commit" unless
     sign_script.include?("git push --force-with-lease") &&
     !sign_script.include?("git add Cargo.lock")
 
+signature_check = steps.find { |step| step["name"] == "Check whether commit is already signed" }
+abort "Signing workflow must detect an existing trusted signature before amending a commit" unless
+  signature_check &&
+    signature_check["id"] == "signature" &&
+    signature_check["run"].include?("git verify-commit HEAD") &&
+    signature_check["run"].include?("[ultimate]") &&
+    signature_check["run"].include?('already-signed=true') &&
+    signature_check["run"].include?('already-signed=false') &&
+    steps.index(signature_check) < steps.index(sign_step) &&
+    sign_step["if"] == "steps.signature.outputs.already-signed != 'true'
+
 abort "Signing workflow must retain GPG verification" unless
   sign_script.include?("git verify-commit HEAD") &&
     sign_script.include?("[ultimate]")
