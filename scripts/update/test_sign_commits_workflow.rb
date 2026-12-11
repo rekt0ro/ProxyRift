@@ -44,7 +44,7 @@ abort "Signing workflow must detect an existing trusted signature before amendin
     signature_check["run"].include?('already-signed=true') &&
     signature_check["run"].include?('already-signed=false') &&
     steps.index(signature_check) < steps.index(sign_step) &&
-    sign_step["if"] == "steps.signature.outputs.already-signed != 'true'
+    sign_step["if"] == "steps.signature.outputs.already-signed != 'true'"
 
 abort "Signing workflow must retain GPG verification" unless
   sign_script.include?("git verify-commit HEAD") &&
