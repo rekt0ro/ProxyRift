@@ -15,11 +15,20 @@ concurrency:
 
 jobs:
   sign:
+    if: ${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}
     runs-on: ubuntu-latest
     steps:
+      - name: Require the owner token for automation branches
+        if: startsWith(github.ref, 'refs/heads/automation/')
+        env:
+          CORE_PIN_UPDATE_TOKEN: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
+        run: test -n "$CORE_PIN_UPDATE_TOKEN"
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: true
+          token: ${{ startsWith(github.ref, 'refs/heads/automation/') && secrets.CORE_PIN_UPDATE_TOKEN || github.token }}
 
       - name: Import GPG signing subkey
         env:
@@ -50,7 +59,21 @@ jobs:
           git config gpg.format openpgp
           git config commit.gpgsign true
 
+      - name: Check whether commit is already signed
+        id: signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          if verification="$(git verify-commit HEAD 2>&1)" &&
+            grep -Fq ' [ultimate]' <<< "$verification" &&
+            ! grep -Fq 'WARNING: This key is not certified with a trusted signature!' <<< "$verification"; then
+            echo "already-signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already-signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Sign and push commit
+        if: steps.signature.outputs.already-signed != 'true'
         env:
           PUSHED_SHA: ${{ github.sha }}
         run: |

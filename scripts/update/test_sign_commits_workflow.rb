@@ -1,7 +1,6 @@
 require "yaml"
 
 workflow_path = ".github/workflows/sign-commits.yml"
-workflow_text = File.read(workflow_path, encoding: "UTF-8")
 workflow = YAML.load_file(workflow_path)
 triggers = workflow["on"] || workflow[true]
 branches = triggers&.dig("push", "branches")
@@ -9,21 +8,46 @@ steps = workflow.dig("jobs", "sign", "steps") || []
 sign_step = steps.find { |step| step["name"] == "Sign and push commit" }
 sign_script = sign_step&.dig("run").to_s
 
-abort "Commit signing must run on every non-main branch" unless
+abort "Commit signing push trigger must include all non-main branches" unless
   branches == ["**", "!main"]
 
-abort "Signing workflow must not contain branch-specific execution conditions" if
-  steps.any? { |step| step.key?("if") } ||
-    workflow_text.include?("github.ref_name") ||
-    workflow_text.include?("fix/update-config-lockfile")
+job_condition = workflow.dig("jobs", "sign", "if")
+abort "Signing workflow must skip Dependabot branches because their events cannot access Actions secrets or write tokens" unless
+  job_condition == "${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}"
+
+checkout = steps.find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+expected_checkout_token = "${{ startsWith(github.ref, 'refs/heads/automation/') && secrets.CORE_PIN_UPDATE_TOKEN || github.token }}"
+abort "Automation branches must use the owner token so signing does not create approval-required PR CI runs" unless
+  checkout &&
+    checkout.dig("with", "token") == expected_checkout_token &&
+    checkout.dig("with", "persist-credentials") == true
+
+token_guard = steps.find { |step| step["name"] == "Require the owner token for automation branches" }
+abort "Automation branch signing must fail clearly if the owner token is unavailable" unless
+  token_guard &&
+    token_guard["if"] == "startsWith(github.ref, 'refs/heads/automation/')" &&
+    token_guard.dig("env", "CORE_PIN_UPDATE_TOKEN") == "${{ secrets.CORE_PIN_UPDATE_TOKEN }}" &&
+    token_guard["run"] == 'test -n "$CORE_PIN_UPDATE_TOKEN"' &&
+    steps.index(token_guard) < steps.index(checkout)
 
 abort "Signing workflow must only sign the checked-out commit" unless
   sign_script.include?("git commit --amend --no-edit --reset-author -S") &&
     sign_script.include?("git push --force-with-lease") &&
     !sign_script.include?("git add Cargo.lock")
 
+signature_check = steps.find { |step| step["name"] == "Check whether commit is already signed" }
+abort "Signing workflow must detect an existing trusted signature before amending a commit" unless
+  signature_check &&
+    signature_check["id"] == "signature" &&
+    signature_check["run"].include?("git verify-commit HEAD") &&
+    signature_check["run"].include?("[ultimate]") &&
+    signature_check["run"].include?('already-signed=true') &&
+    signature_check["run"].include?('already-signed=false') &&
+    steps.index(signature_check) < steps.index(sign_step) &&
+    sign_step["if"] == "steps.signature.outputs.already-signed != 'true'"
+
 abort "Signing workflow must retain GPG verification" unless
   sign_script.include?("git verify-commit HEAD") &&
     sign_script.include?("[ultimate]")
 
-puts "Commit signing covers all non-main branches without branch-specific steps."
+puts "Commit signing uses owner credentials for automation branches and skips Dependabot."
