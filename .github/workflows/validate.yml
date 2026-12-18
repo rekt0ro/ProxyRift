@@ -249,6 +249,9 @@ jobs:
       - name: Test generated subscription publishing retries
         run: bash scripts/update/test_publish_generated_changes.sh
 
+      - name: Test runner network retry handling
+        run: bash scripts/update/test_curl_with_retry.sh
+
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 

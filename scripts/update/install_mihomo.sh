@@ -10,7 +10,7 @@ if [ ! -x "$HOME/.local/bin/mihomo" ]; then
   fi
 
   asset_url="https://github.com/${MIHOMO_REPOSITORY}/releases/download/v${MIHOMO_VERSION}/${MIHOMO_ASSET}"
-  curl -fsSL --retry 5 --retry-delay 2 --retry-max-time 45 --retry-connrefused "$asset_url" -o /tmp/mihomo-download/mihomo.gz
+  bash scripts/update/curl_with_retry.sh "Mihomo" "$asset_url" /tmp/mihomo-download/mihomo.gz
   echo "${MIHOMO_SHA256}  /tmp/mihomo-download/mihomo.gz" | sha256sum -c -
   gzip -dc /tmp/mihomo-download/mihomo.gz > /tmp/mihomo-download/mihomo
   install -m 0755 /tmp/mihomo-download/mihomo "$HOME/.local/bin/mihomo"

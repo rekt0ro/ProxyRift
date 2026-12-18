@@ -60,13 +60,22 @@ if [[ "${1:-}" == "fetch" && "${2:-}" == "origin" && "${3:-}" == "main" && ! -e 
   printf "fatal: unable to access 'https://github.com/test/repo.git/': Could not resolve host: github.com\n" >&2
   exit 128
 fi
+if [[ "${1:-}" == "push" && "${2:-}" == "origin" && "${3:-}" == "HEAD:main" && ! -e "${GIT_PUSH_FAIL_STATE:?}" ]]; then
+  : > "$GIT_PUSH_FAIL_STATE"
+  printf "fatal: unable to access 'https://github.com/test/repo.git/': Connection timed out after 300007 milliseconds\\n" >&2
+  exit 128
+fi
+if [[ "${1:-}" == "push" && "${GIT_PUSH_AUTH_FAIL:-0}" == "1" ]]; then
+  printf "remote: Permission to test/repo.git denied to test\\nfatal: unable to access 'https://github.com/test/repo.git/': The requested URL returned error: 403\\n" >&2
+  exit 128
+fi
 exec "$REAL_GIT" "$@"
 GIT
 chmod +x "$fetch_bin/git"
 
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" python3 scripts/update/publish_generated_changes.py
+  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-first.log" 2>&1 || {
   cat "$tmp/publish-first.log" >&2
   printf '[ERROR] Generated subscription publishing failed.\n' >&2
@@ -77,7 +86,7 @@ git -C "$work" log -1 --format=%s | grep -Fxq "Update subscriptions and validati
 printf 'state-only-update\n' > "$work/subscriptions/source-registry.json"
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" python3 scripts/update/publish_generated_changes.py
+  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-state-only.log" 2>&1 || {
   cat "$tmp/publish-state-only.log" >&2
   printf '[ERROR] Source-state-only publishing failed.\n' >&2
@@ -95,7 +104,7 @@ cat > "$work/subscriptions/.publication-manifest.json" <<'JSON'
 JSON
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" python3 scripts/update/publish_generated_changes.py
+  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-without-clash.log" 2>&1 || {
   cat "$tmp/publish-without-clash.log" >&2
   printf '[ERROR] Publishing non-Clash outputs failed when Clash validation was skipped.\n' >&2
@@ -114,8 +123,25 @@ for file in all-clash.yaml light-clash.yaml; do
   fi
 done
 grep -Fxq "state-only-update" "$verify/subscriptions/source-registry.json"
-grep -Fq "[WARN] [Publish] Fetch failed on attempt 1/5; retrying in 2s" "$tmp/publish-first.log"
+grep -Fq "[WARN] [Publish] Fetch failed on attempt 1/5; retrying in 5s" "$tmp/publish-first.log"
+grep -Fq "[WARN] [Publish] Transient Git/network failure | Retrying in 5s" "$tmp/publish-first.log"
+grep -Fq "[INFO] [Publish] Attempt 3/5" "$tmp/publish-first.log"
 grep -Fq "[INFO] [Publish] Subscription update published" "$tmp/publish-first.log"
+
+printf 'auth-failure-state\\n' > "$work/subscriptions/source-registry.json"
+if (
+  cd "$work"
+  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" GIT_PUSH_AUTH_FAIL=1 python3 scripts/update/publish_generated_changes.py
+) > "$tmp/publish-auth-failure.log" 2>&1; then
+  cat "$tmp/publish-auth-failure.log" >&2
+  printf '[ERROR] Authentication failure was incorrectly treated as retryable.\\n' >&2
+  exit 1
+fi
+grep -Fq "[ERROR] [Publish] Push failed for a non-race reason" "$tmp/publish-auth-failure.log"
+if grep -Fq "[INFO] [Publish] Attempt 2/5" "$tmp/publish-auth-failure.log"; then
+  printf '[ERROR] Authentication failure was retried.\\n' >&2
+  exit 1
+fi
 grep -Fq "[WARN] [Publish] Skipping clash outputs; retaining last published versions" "$tmp/publish-without-clash.log"
 git -C "$verify" log -1 --format=%s | grep -Fxq "Update subscriptions"
 

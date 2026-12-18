@@ -8,13 +8,8 @@ check_endpoint() {
 
     echo "[INFO] [Network] Checking $name"
 
-    if curl -fsS \
-        --connect-timeout 5 \
-        --max-time 20 \
-        --retry 2 \
-        --retry-delay 2 \
-        --retry-connrefused \
-        "$url" -o /dev/null; then
+    if PROXYRIFT_CURL_CONNECT_TIMEOUT=5 PROXYRIFT_CURL_MAX_TIME=20 \
+        bash scripts/update/curl_with_retry.sh "$name" "$url" /dev/null; then
         echo "[INFO] [Network] $name reachable"
     else
         status=$?

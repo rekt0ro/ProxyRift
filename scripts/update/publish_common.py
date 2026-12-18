@@ -25,18 +25,21 @@ STATE_FILES = (
     "light-history.json", "light-training.jsonl", "light-training-stats.json",
     "light-candidate-ledger.json", "source-registry.json",
 )
-TRANSIENT_FETCH = re.compile(
-    r"could not resolve host|temporary failure in name resolution|failed to connect|could not connect|"
-    r"connection refused|operation timed out|connection timed out|connection reset|network is unreachable|"
-    r"remote end hung up unexpectedly|http/2.*(500|502|503|504)| (500|502|503|504) |"
-    r"temporarily unavailable|service unavailable|bad gateway|gateway timeout|tls handshake timeout",
+TRANSIENT_GIT = re.compile(
+    r"could not resolve proxy|could not resolve host|temporary failure in name resolution|"
+    r"name or service not known|failed to connect|could not connect|connection refused|"
+    r"operation timed out|connection timed out|timed out|connection reset|network is unreachable|"
+    r"remote end hung up unexpectedly|broken pipe|early eof|"
+    r"gnutls.*(?:recv error|handshake)|ssl_connect.*(?:timed out|error syscall)|"
+    r"curl (?:5|6|7|16|18|28|35|52|55|56|92|97)(?:[^0-9]|$)|"
+    r"http/2.*(?:500|502|503|504|internal_error|stream error)|"
+    r"internal server error|returned error: (?:500|502|503|504)(?:[^0-9]|$)|"
+    r" (?:500|502|503|504)(?: |$)|temporarily unavailable|service unavailable|"
+    r"bad gateway|gateway timeout|tls handshake timeout",
     re.IGNORECASE,
 )
-TRANSIENT_PUSH = re.compile(
-    r"internal server error|http/2.*(500|502|503|504)| (500|502|503|504) |"
-    r"temporarily unavailable|service unavailable|bad gateway|gateway timeout",
-    re.IGNORECASE,
-)
+TRANSIENT_FETCH = TRANSIENT_GIT
+TRANSIENT_PUSH = TRANSIENT_GIT
 NON_FAST_FORWARD = re.compile(
     r"non-fast-forward|fetch first|tip of your current branch is behind|updates were rejected because the tip",
     re.IGNORECASE,
@@ -59,6 +62,10 @@ def copy_snapshot(snapshot: Path, root: Path, names: list[str]) -> None:
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+
+
+def retry_delay_seconds(attempt: int) -> int:
+    return min(5 * (2 ** (attempt - 1)), 40)
 
 
 def publish(mode: str) -> int:
@@ -154,7 +161,7 @@ def publish(mode: str) -> int:
             if fetch.returncode:
                 emit(fetch, stderr=True)
                 if TRANSIENT_FETCH.search(fetch.stdout or "") and attempt < 5:
-                    delay = attempt * 2
+                    delay = retry_delay_seconds(attempt)
                     print(f"[WARN] [{log_prefix}] Fetch failed on attempt {attempt}/5; retrying in {delay}s", file=sys.stderr)
                     time.sleep(delay)
                     continue
@@ -225,15 +232,15 @@ def publish(mode: str) -> int:
                 continue
             if TRANSIENT_PUSH.search(message):
                 if attempt < 5:
-                    delay = attempt * 2
-                    print(f"[WARN] [{log_prefix}] Transient GitHub server error | Retrying in {delay}s")
+                    delay = retry_delay_seconds(attempt)
+                    print(f"[WARN] [{log_prefix}] Transient Git/network failure | Retrying in {delay}s")
                     reset = run(["git", "reset", "--hard"])
                     if reset.returncode:
                         emit(reset, stderr=True)
                         return reset.returncode
                     time.sleep(delay)
                     continue
-                print(f"[ERROR] [{log_prefix}] GitHub server error persisted after 5 attempts", file=sys.stderr)
+                print(f"[ERROR] [{log_prefix}] Transient Git/network failure persisted after 5 attempts", file=sys.stderr)
                 return push.returncode
             print(f"[ERROR] [{log_prefix}] Push failed for a non-race reason", file=sys.stderr)
             return push.returncode
