@@ -136,7 +136,7 @@ for file in all-clash.yaml light-clash.yaml; do
 done
 grep -Fxq "state-only-update" "$verify/subscriptions/source-registry.json"
 grep -Fq "[WARN] [Publish] Fetch failed on attempt 1/5; retrying in 5s" "$tmp/publish-first.log"
-grep -Fq "[WARN] [Publish] Transient Git/network failure | Retrying in 5s" "$tmp/publish-first.log"
+grep -Fq "[WARN] [Publish] Transient Git/network failure | Retrying in 10s" "$tmp/publish-first.log"
 grep -Fq "[INFO] [Publish] Attempt 3/5" "$tmp/publish-first.log"
 grep -Fq "[INFO] [Publish] Subscription update published" "$tmp/publish-first.log"
 
