@@ -71,7 +71,7 @@ for file in "${state_files[@]}"; do
 done
 grep -Fxq "old-light-output" "$verify/subscriptions/light.txt"
 grep -Fxq "old-all-output" "$verify/subscriptions/all.txt"
-grep -Fq "[WARN] [Light state] Fetch failed on attempt 1/5; retrying in 2s" "$tmp/publish.log"
+grep -Fq "[WARN] [Light state] Fetch failed on attempt 1/5; retrying in 5s" "$tmp/publish.log"
 
 actual="$(git -C "$verify" diff --name-only HEAD^ HEAD | sort)"
 expected="$(printf '%s\n' \
