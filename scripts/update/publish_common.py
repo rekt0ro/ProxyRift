@@ -32,9 +32,9 @@ TRANSIENT_GIT = re.compile(
     r"remote end hung up unexpectedly|broken pipe|early eof|"
     r"gnutls.*(?:recv error|handshake)|ssl_connect.*(?:timed out|error syscall)|"
     r"curl (?:5|6|7|16|18|28|35|52|55|56|92|97)(?:[^0-9]|$)|"
-    r"http/2.*(?:500|502|503|504|internal_error|stream error)|"
-    r"internal server error|returned error: (?:500|502|503|504)(?:[^0-9]|$)|"
-    r" (?:500|502|503|504)(?: |$)|temporarily unavailable|service unavailable|"
+    r"http/2.*(?:408|425|429|500|502|503|504|internal_error|stream error)|"
+    r"internal server error|returned error: (?:408|425|429|500|502|503|504)(?:[^0-9]|$)|"
+    r" (?:408|425|429|500|502|503|504)(?: |$)|temporarily unavailable|service unavailable|"
     r"bad gateway|gateway timeout|tls handshake timeout",
     re.IGNORECASE,
 )

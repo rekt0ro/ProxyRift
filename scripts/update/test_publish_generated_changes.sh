@@ -3,7 +3,19 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+cleanup() {
+  status=$?
+  if (( status != 0 )); then
+    echo "[DEBUG] Publisher test failed; captured logs follow." >&2
+    for log in "$tmp"/*.log; do
+      [[ -f "$log" ]] || continue
+      echo "--- ${log##*/} ---" >&2
+      cat "$log" >&2
+    done
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
 remote="$tmp/remote.git"
 seed="$tmp/seed"
 work="$tmp/work"
@@ -62,11 +74,11 @@ if [[ "${1:-}" == "fetch" && "${2:-}" == "origin" && "${3:-}" == "main" && ! -e 
 fi
 if [[ "${1:-}" == "push" && "${2:-}" == "origin" && "${3:-}" == "HEAD:main" && ! -e "${GIT_PUSH_FAIL_STATE:?}" ]]; then
   : > "$GIT_PUSH_FAIL_STATE"
-  printf "fatal: unable to access 'https://github.com/test/repo.git/': Connection timed out after 300007 milliseconds\\n" >&2
+  printf "fatal: unable to access 'https://github.com/test/repo.git/': Connection timed out after 300007 milliseconds\n" >&2
   exit 128
 fi
 if [[ "${1:-}" == "push" && "${GIT_PUSH_AUTH_FAIL:-0}" == "1" ]]; then
-  printf "remote: Permission to test/repo.git denied to test\\nfatal: unable to access 'https://github.com/test/repo.git/': The requested URL returned error: 403\\n" >&2
+  printf "remote: Permission to test/repo.git denied to test\nfatal: unable to access 'https://github.com/test/repo.git/': The requested URL returned error: 403\n" >&2
   exit 128
 fi
 exec "$REAL_GIT" "$@"
@@ -128,7 +140,7 @@ grep -Fq "[WARN] [Publish] Transient Git/network failure | Retrying in 5s" "$tmp
 grep -Fq "[INFO] [Publish] Attempt 3/5" "$tmp/publish-first.log"
 grep -Fq "[INFO] [Publish] Subscription update published" "$tmp/publish-first.log"
 
-printf 'auth-failure-state\\n' > "$work/subscriptions/source-registry.json"
+printf 'auth-failure-state\n' > "$work/subscriptions/source-registry.json"
 if (
   cd "$work"
   PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" GIT_PUSH_AUTH_FAIL=1 python3 scripts/update/publish_generated_changes.py
