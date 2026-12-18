@@ -10,7 +10,7 @@ if [ ! -x "$HOME/.local/bin/sing-box" ]; then
   fi
 
   asset_url="https://github.com/${SINGBOX_REPOSITORY}/releases/download/v${SINGBOX_VERSION}/${SINGBOX_ASSET}"
-  curl -fsSL "$asset_url" -o /tmp/singbox-download/sing-box.tar.gz
+  bash scripts/update/curl_with_retry.sh "sing-box" "$asset_url" /tmp/singbox-download/sing-box.tar.gz
   echo "${SINGBOX_SHA256}  /tmp/singbox-download/sing-box.tar.gz" | sha256sum -c -
   tar -xzf /tmp/singbox-download/sing-box.tar.gz -C /tmp/singbox-download
   install -m 0755 "/tmp/singbox-download/sing-box-${SINGBOX_VERSION}-linux-amd64/sing-box" "$HOME/.local/bin/sing-box"
