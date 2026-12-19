@@ -16,16 +16,16 @@ abort "Signing workflow must skip Dependabot branches because their events canno
   job_condition == "${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}"
 
 checkout = steps.find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
-expected_checkout_token = "${{ startsWith(github.ref, 'refs/heads/automation/') && secrets.CORE_PIN_UPDATE_TOKEN || github.token }}"
-abort "Automation branches must use the owner token so signing does not create approval-required PR CI runs" unless
+expected_checkout_token = "${{ secrets.CORE_PIN_UPDATE_TOKEN }}"
+abort "All non-Dependabot branches must use the owner token so signing does not create approval-required PR CI runs" unless
   checkout &&
     checkout.dig("with", "token") == expected_checkout_token &&
     checkout.dig("with", "persist-credentials") == true
 
-token_guard = steps.find { |step| step["name"] == "Require the owner token for automation branches" }
-abort "Automation branch signing must fail clearly if the owner token is unavailable" unless
+token_guard = steps.find { |step| step["name"] == "Require the owner token for approval-free signing" }
+abort "Signing must fail clearly if the owner token required for approval-free CI is unavailable" unless
   token_guard &&
-    token_guard["if"] == "startsWith(github.ref, 'refs/heads/automation/')" &&
+    token_guard["if"].nil? &&
     token_guard.dig("env", "CORE_PIN_UPDATE_TOKEN") == "${{ secrets.CORE_PIN_UPDATE_TOKEN }}" &&
     token_guard["run"] == 'test -n "$CORE_PIN_UPDATE_TOKEN"' &&
     steps.index(token_guard) < steps.index(checkout)
@@ -50,4 +50,4 @@ abort "Signing workflow must retain GPG verification" unless
   sign_script.include?("git verify-commit HEAD") &&
     sign_script.include?("[ultimate]")
 
-puts "Commit signing uses owner credentials for automation branches and skips Dependabot."
+puts "Commit signing uses owner credentials for all non-Dependabot branches and skips Dependabot."

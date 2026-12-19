@@ -18,8 +18,7 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require the owner token for automation branches
-        if: startsWith(github.ref, 'refs/heads/automation/')
+      - name: Require the owner token for approval-free signing
         env:
           CORE_PIN_UPDATE_TOKEN: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
         run: test -n "$CORE_PIN_UPDATE_TOKEN"
@@ -28,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
-          token: ${{ startsWith(github.ref, 'refs/heads/automation/') && secrets.CORE_PIN_UPDATE_TOKEN || github.token }}
+          token: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
 
       - name: Import GPG signing subkey
         env:
