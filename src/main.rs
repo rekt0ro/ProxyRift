@@ -3,7 +3,8 @@ use base64::Engine;
 use blake2::{digest::consts::U32, Blake2b, Digest};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
-use proxyrift::light_gbm::{backend_for_config, LightGbmScores};
+use proxyrift::backend::backend_for_config;
+use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
 };
