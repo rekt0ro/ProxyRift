@@ -1,6 +1,7 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use proxyrift::light_gbm::{backend_for_config, LightGbmScores};
+use proxyrift::backend::backend_for_config;
+use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::light_training::{
     persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
 };

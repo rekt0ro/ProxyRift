@@ -1,3 +1,4 @@
+use proxyrift::backend::backend_for_config;
 use proxyrift::singbox::validate_candidates_with_target as validate_singbox_candidates;
 use proxyrift::validator::{
     read_lines, validate_candidates, write_lines, write_metadata, ProxyMetrics, MAX_LATENCY_MS,
@@ -23,13 +24,28 @@ fn required(args: &[String], name: &str) -> Result<String, String> {
     }
 }
 
-fn requires_singbox(config: &str) -> bool {
-    config.split_once("://").is_some_and(|(scheme, _)| {
-        matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "hysteria" | "socks4" | "socks4a" | "tuic"
-        )
-    })
+#[derive(Default)]
+struct CandidateGroups {
+    xray: Vec<String>,
+    singbox: Vec<String>,
+    fallback: Vec<String>,
+}
+
+fn partition_candidates(candidates: Vec<String>) -> CandidateGroups {
+    let mut groups = CandidateGroups::default();
+
+    for config in candidates {
+        match backend_for_config(&config) {
+            "xray" => groups.xray.push(config),
+            "fallback" => {
+                groups.singbox.push(config.clone());
+                groups.fallback.push(config);
+            }
+            _ => groups.singbox.push(config),
+        }
+    }
+
+    groups
 }
 
 fn ranked(metadata: &std::collections::HashMap<String, ProxyMetrics>) -> Vec<String> {
@@ -76,48 +92,49 @@ async fn main() -> Result<(), String> {
         return Err("invalid --timeout: must be a positive finite number".to_string());
     }
     let target = value(&args, "--target", PRIMARY_TARGET);
-    let xray = value(&args, "--xray", "xray");
-    let singbox = value(&args, "--singbox", "sing-box");
+    let xray_binary = value(&args, "--xray", "xray");
+    let singbox_binary = value(&args, "--singbox", "sing-box");
 
     let candidates = read_lines(&input)?;
 
-    let mut xray_candidates = Vec::new();
-    let mut singbox_candidates = Vec::new();
+    let CandidateGroups {
+        xray: mut xray_candidates,
+        singbox: singbox_candidates,
+        fallback: fallback_candidates,
+    } = partition_candidates(candidates);
 
-    for config in candidates {
-        if requires_singbox(&config) {
-            singbox_candidates.push(config);
-        } else {
-            xray_candidates.push(config);
-        }
-    }
+    let singbox_metadata = if !singbox_candidates.is_empty() {
+        validate_singbox_candidates(
+            &singbox_binary,
+            &singbox_candidates,
+            &target,
+            workers,
+            Duration::try_from_secs_f64(timeout)
+                .map_err(|_| "invalid --timeout: value overflows Duration".to_string())?,
+            MAX_LATENCY_MS,
+        )
+        .await?
+    } else {
+        HashMap::<String, ProxyMetrics>::new()
+    };
 
-    let mut metadata = HashMap::<String, ProxyMetrics>::new();
+    xray_candidates.extend(
+        fallback_candidates
+            .into_iter()
+            .filter(|config| !singbox_metadata.contains_key(config)),
+    );
+
+    let mut metadata = singbox_metadata;
 
     if !xray_candidates.is_empty() {
         metadata.extend(
             validate_candidates(
-                &xray,
+                &xray_binary,
                 &xray_candidates,
                 &target,
                 workers,
                 batch_size,
                 timeout,
-            )
-            .await?,
-        );
-    }
-
-    if !singbox_candidates.is_empty() {
-        metadata.extend(
-            validate_singbox_candidates(
-                &singbox,
-                &singbox_candidates,
-                &target,
-                workers,
-                Duration::try_from_secs_f64(timeout)
-                    .map_err(|_| "invalid --timeout: value overflows Duration".to_string())?,
-                MAX_LATENCY_MS,
             )
             .await?,
         );
@@ -134,21 +151,72 @@ async fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::requires_singbox;
+    use super::partition_candidates;
 
     #[test]
-    fn routes_singbox_only_protocols_correctly() {
-        assert!(requires_singbox(
-            "hysteria://example.com:443?upmbps=100&downmbps=100"
-        ));
-        assert!(requires_singbox("socks4://example.com:1080"));
-        assert!(requires_singbox("socks4a://example.com:1080"));
-        assert!(requires_singbox(
-            "tuic://00000000-0000-0000-0000-000000000001:secret@example.com:443"
-        ));
-        assert!(!requires_singbox("socks5://example.com:1080"));
-        assert!(!requires_singbox(
-            "vless://uuid@example.com:443?security=tls"
-        ));
+    fn routes_hysteria2_aliases_and_keeps_pinned_variants_on_xray() {
+        let candidates = [
+            "hysteria2://example.com:443",
+            "hy2://example.com:443",
+            "hysteria2://example.com:443?pinSHA256=abc",
+            "hy2://example.com:443?pinSHA256=abc",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        let groups = partition_candidates(candidates);
+
+        assert_eq!(
+            groups.singbox,
+            vec![
+                "hysteria2://example.com:443".to_string(),
+                "hy2://example.com:443".to_string(),
+            ]
+        );
+        assert_eq!(
+            groups.xray,
+            vec![
+                "hysteria2://example.com:443?pinSHA256=abc".to_string(),
+                "hy2://example.com:443?pinSHA256=abc".to_string(),
+            ]
+        );
+        assert!(groups.fallback.is_empty());
+    }
+
+    #[test]
+    fn routes_fallback_candidates_through_singbox_and_xray() {
+        let config = "vless://uuid@example.com:443?security=reality".to_string();
+        let groups = partition_candidates(vec![config.clone()]);
+
+        assert_eq!(groups.singbox, vec![config.clone()]);
+        assert_eq!(groups.fallback, vec![config]);
+        assert!(groups.xray.is_empty());
+    }
+
+    #[test]
+    fn preserves_existing_protocol_backend_choices() {
+        let candidates = [
+            "socks4://example.com:1080",
+            "socks4a://example.com:1080",
+            "tuic://example.com:443",
+            "socks5://example.com:1080",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        let groups = partition_candidates(candidates);
+
+        assert_eq!(
+            groups.singbox,
+            vec![
+                "socks4://example.com:1080".to_string(),
+                "socks4a://example.com:1080".to_string(),
+                "tuic://example.com:443".to_string(),
+            ]
+        );
+        assert_eq!(groups.xray, vec!["socks5://example.com:1080".to_string()]);
+        assert!(groups.fallback.is_empty());
     }
 }
