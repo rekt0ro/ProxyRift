@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - "main"
-      - "test"
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -38,6 +37,10 @@ on:
       - "rust-toolchain.toml"
       - "scripts/**"
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -173,6 +176,8 @@ jobs:
 
       - name: Validate commit signing workflow
         run: ruby scripts/update/test_sign_commits_workflow.rb
+      - name: Validate CI trigger policy
+        run: ruby scripts/update/test_ci_trigger_policy.rb
 
       - name: Validate Update Configs status workflow
         run: ruby scripts/update/test_update_configs_status_workflow.rb

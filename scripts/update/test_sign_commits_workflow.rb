@@ -11,6 +11,10 @@ sign_script = sign_step&.dig("run").to_s
 abort "Commit signing push trigger must include all non-main branches" unless
   branches == ["**", "!main"]
 
+push_paths = triggers&.dig("push", "paths")
+abort "Signing must ignore signature-only pushes to avoid retriggering itself" unless
+  push_paths == ["**"]
+
 job_condition = workflow.dig("jobs", "sign", "if")
 abort "Signing workflow must skip Dependabot branches because their events cannot access Actions secrets or write tokens" unless
   job_condition == "${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}"
