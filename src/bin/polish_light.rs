@@ -6924,14 +6924,19 @@ mod tests {
                 && record.successes == 0
                 && record.target_fingerprint.is_none()
         }));
-        assert!(stored.iter().filter(|record| {
-            matches!(
-                record.stage,
-                ObservationStage::LightPrecheck
-                    | ObservationStage::Stability1MiB
-                    | ObservationStage::SustainedStream9MiB
-            ) && record.outcome == ObservationOutcome::Pass
-        }).all(|record| record.target_fingerprint.is_some()));
+        assert!(
+            stored
+                .iter()
+                .filter(|record| {
+                    matches!(
+                        record.stage,
+                        ObservationStage::LightPrecheck
+                            | ObservationStage::Stability1MiB
+                            | ObservationStage::SustainedStream9MiB
+                    ) && record.outcome == ObservationOutcome::Pass
+                })
+                .all(|record| record.target_fingerprint.is_some())
+        );
         assert!(stored.iter().any(|record| {
             record.outcome == ObservationOutcome::NotTested
                 && record.target_health == TargetHealth::NotEvaluated
