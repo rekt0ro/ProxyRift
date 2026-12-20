@@ -114,6 +114,7 @@ pub enum FailureCategory {
     UnsupportedProtocol,
     ConsumerIncompatible,
     SelectionPolicyRejected,
+    HardValidationFailed,
     DnsFailure,
     ConnectionRefused,
     ConnectionTimeout,
@@ -735,7 +736,8 @@ impl ObservationRecord {
                     | FailureCategory::UpstreamBlocked
                     | FailureCategory::ProxyReset
                     | FailureCategory::MalformedResponse
-                    | FailureCategory::MeasurementIncomplete => {
+                    | FailureCategory::MeasurementIncomplete
+                    | FailureCategory::HardValidationFailed => {
                         self.target_health == TargetHealth::Healthy
                     }
                     FailureCategory::TargetRateLimited
@@ -746,9 +748,6 @@ impl ObservationRecord {
                 };
                 if self.attempts == 0
                     || self.successes != 0
-                    || self
-                        .target_success_count
-                        .is_some_and(|successes| successes > 0)
                     || !target_health_matches
                 {
                     return Err(
@@ -783,6 +782,8 @@ impl ObservationRecord {
             }
             ObservationOutcome::TargetUnavailable => {
                 if self.target_health != TargetHealth::Unavailable
+                    || self.target_count.is_none_or(|count| count == 0)
+                    || self.target_success_count != Some(0)
                     || self.successes != 0
                     || self
                         .target_success_count
@@ -864,6 +865,7 @@ impl FailureCategory {
             Self::UnsupportedProtocol => "unsupported_protocol",
             Self::ConsumerIncompatible => "consumer_incompatible",
             Self::SelectionPolicyRejected => "selection_policy_rejected",
+            Self::HardValidationFailed => "hard_validation_failed",
             Self::DnsFailure => "dns_failure",
             Self::ConnectionRefused => "connection_refused",
             Self::ConnectionTimeout => "connection_timeout",
@@ -1171,7 +1173,7 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
     for observations in groups.values_mut() {
         observations.sort_by_key(|record| (record.observed_at, record.stage.order()));
         let mut previous_stage = None;
-        let mut previous_stage_failed = false;
+        let mut previous_stage_blocked = false;
         for record in observations.iter() {
             let stage = record.stage.order();
             if previous_stage.is_some_and(|previous| stage < previous) {
@@ -1180,12 +1182,12 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
                 );
             }
             if previous_stage.is_some_and(|previous| stage > previous) {
-                if previous_stage_failed {
-                    return Err("candidate advanced after a hard validation failure".to_string());
+                if previous_stage_blocked && record.outcome != ObservationOutcome::NotTested {
+                    return Err("candidate advanced after a non-pass validation outcome".to_string());
                 }
-                previous_stage_failed = record.outcome == ObservationOutcome::Fail;
+                previous_stage_blocked |= record.outcome != ObservationOutcome::Pass;
             } else {
-                previous_stage_failed |= record.outcome == ObservationOutcome::Fail;
+                previous_stage_blocked |= record.outcome != ObservationOutcome::Pass;
             }
             previous_stage = Some(stage);
         }

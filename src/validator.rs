@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use crate::observation_v2::TargetHealth;
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use reqwest::Client;
@@ -4696,6 +4697,132 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
     requested.max(1).min(worker_scaled).min(total).max(1)
 }
 
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TargetHealthEvidence {
+    pub health: TargetHealth,
+    pub target_count: usize,
+    pub target_success_count: usize,
+    pub unavailable_count: usize,
+    pub unknown_count: usize,
+    pub rate_limited_count: usize,
+}
+
+impl TargetHealthEvidence {
+    fn from_counts(
+        target_count: usize,
+        target_success_count: usize,
+        unavailable_count: usize,
+        unknown_count: usize,
+        rate_limited_count: usize,
+    ) -> Self {
+        let health = if target_success_count > 0 {
+            TargetHealth::Healthy
+        } else if target_count > 0 && unavailable_count == target_count && unknown_count == 0 {
+            TargetHealth::Unavailable
+        } else {
+            TargetHealth::Unknown
+        };
+        Self {
+            health,
+            target_count,
+            target_success_count,
+            unavailable_count,
+            unknown_count,
+            rate_limited_count,
+        }
+    }
+}
+
+pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
+    let mut urls = Vec::new();
+    let mut seen = HashSet::new();
+    let mut target_count = 0usize;
+    let mut unknown_count = 0usize;
+
+    for target in targets {
+        let target = target.trim();
+        if target.is_empty() || !seen.insert(target.to_string()) {
+            continue;
+        }
+        target_count = target_count.saturating_add(1);
+        match Url::parse(target) {
+            Ok(url) => urls.push(url),
+            Err(_) => unknown_count = unknown_count.saturating_add(1),
+        }
+    }
+
+    if target_count == 0 {
+        return TargetHealthEvidence::from_counts(0, 0, 0, 0, 0);
+    }
+
+    let client = match Client::builder()
+        .timeout(TARGET_HEALTH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("ProxyRift-TargetHealth/1.0")
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return TargetHealthEvidence::from_counts(
+                target_count,
+                0,
+                0,
+                target_count,
+                0,
+            );
+        }
+    };
+
+    let results = stream::iter(urls)
+        .map(|target| {
+            let client = client.clone();
+            async move {
+                match client.get(target.as_str()).send().await {
+                    Ok(response) => {
+                        let status = response.status().as_u16();
+                        if target_status_is_healthy(status) {
+                            (true, false, false)
+                        } else {
+                            if status == 429 {
+                                record_target_rate_limit(target.as_str());
+                            }
+                            (false, true, status == 429)
+                        }
+                    }
+                    Err(_) => (false, false, false),
+                }
+            }
+        })
+        .buffer_unordered(8)
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut target_success_count = 0usize;
+    let mut unavailable_count = 0usize;
+    let mut rate_limited_count = 0usize;
+    for (healthy, unavailable, rate_limited) in results {
+        if healthy {
+            target_success_count = target_success_count.saturating_add(1);
+        } else if unavailable {
+            unavailable_count = unavailable_count.saturating_add(1);
+        } else {
+            unknown_count = unknown_count.saturating_add(1);
+        }
+        if rate_limited {
+            rate_limited_count = rate_limited_count.saturating_add(1);
+        }
+    }
+
+    TargetHealthEvidence::from_counts(
+        target_count,
+        target_success_count,
+        unavailable_count,
+        unknown_count,
+        rate_limited_count,
+    )
+}
+
 fn target_status_is_healthy(status: u16) -> bool {
     (200..300).contains(&status) && status != 429
 }
@@ -6088,6 +6215,66 @@ mod tests {
         assert!(!target_status_is_healthy(429));
         assert!(!target_status_is_healthy(500));
         assert!(!target_status_is_healthy(404));
+    }
+
+
+    async fn serve_target_status(status: u16) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            let reason = match status {
+                204 => "No Content",
+                429 => "Too Many Requests",
+                503 => "Service Unavailable",
+                _ => "Test Response",
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        (format!("http://{address}/"), task)
+    }
+
+    #[tokio::test]
+    async fn direct_target_health_keeps_healthy_unavailable_and_unknown_distinct() {
+        let (healthy_url, healthy_task) = serve_target_status(204).await;
+        let (unavailable_url, unavailable_task) = serve_target_status(503).await;
+        let (rate_limited_url, rate_limited_task) = serve_target_status(429).await;
+        let mixed = inspect_target_health(&[
+            healthy_url.as_str(),
+            unavailable_url.as_str(),
+            rate_limited_url.as_str(),
+        ])
+        .await;
+        assert_eq!(mixed.health, crate::observation_v2::TargetHealth::Healthy);
+        assert_eq!(mixed.target_count, 3);
+        assert_eq!(mixed.target_success_count, 1);
+        assert_eq!(mixed.unavailable_count, 2);
+        assert_eq!(mixed.rate_limited_count, 1);
+
+        let unavailable = inspect_target_health(&[unavailable_url.as_str()]).await;
+        assert_eq!(unavailable.health, crate::observation_v2::TargetHealth::Unavailable);
+        assert_eq!(unavailable.target_count, 1);
+        assert_eq!(unavailable.target_success_count, 0);
+        assert_eq!(unavailable.unavailable_count, 1);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let unreachable = format!("http://{address}/");
+        let unknown = inspect_target_health(&[unreachable.as_str()]).await;
+        assert_eq!(unknown.health, crate::observation_v2::TargetHealth::Unknown);
+        assert_eq!(unknown.target_count, 1);
+        assert_eq!(unknown.unknown_count, 1);
+        assert_eq!(unknown.unavailable_count, 0);
+
+        healthy_task.await.unwrap();
+        unavailable_task.await.unwrap();
+        rate_limited_task.await.unwrap();
     }
 
     #[test]

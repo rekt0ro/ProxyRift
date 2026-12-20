@@ -17,12 +17,14 @@ use proxyrift::singbox::{
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
 };
 use proxyrift::validator::{
-    endpoint, is_light_consumer_compatible, read_lines, target_is_rate_limited,
-    target_rate_limit_events, validate_candidates_with_ordered_target_pool_once_with_minimum_body,
+    endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
+    target_is_rate_limited, target_rate_limit_events,
+    validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream, write_lines, ProxyMetrics,
-    LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
-    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    STRICT_THROUGHPUT_TARGETS,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -603,6 +605,7 @@ fn create_light_observation_record(
     outcome: ObservationOutcome,
     evidence_kind: Option<EvidenceKind>,
     metrics: Option<&ProxyMetrics>,
+    target_health_evidence: Option<&TargetHealthEvidence>,
     failure_category: Option<FailureCategory>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
@@ -667,6 +670,28 @@ fn create_light_observation_record(
             None,
             None,
         ),
+        (ObservationOutcome::Fail, None)
+            if failure_category == Some(FailureCategory::HardValidationFailed) =>
+        {
+            let evidence = target_health_evidence
+                .filter(|value| value.health == TargetHealth::Healthy)
+                .ok_or_else(|| "hard validation failure requires healthy target evidence".to_string())?;
+            if evidence.target_success_count == 0 || evidence.target_count == 0 {
+                return Err("hard validation failure is missing successful target-health samples".to_string());
+            }
+            (
+                TargetHealth::Healthy,
+                1,
+                0,
+                Some(observation_metric_count(evidence.target_count)),
+                Some(observation_metric_count(evidence.target_success_count)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
         (ObservationOutcome::Fail, None) => (
             TargetHealth::NotEvaluated,
             1,
@@ -679,6 +704,47 @@ fn create_light_observation_record(
             None,
             None,
         ),
+        (ObservationOutcome::TargetUnavailable, None) => {
+            let evidence = target_health_evidence
+                .filter(|value| value.health == TargetHealth::Unavailable)
+                .ok_or_else(|| "target-unavailable outcome requires independent outage evidence".to_string())?;
+            if evidence.target_count == 0 || evidence.target_success_count != 0 {
+                return Err("target-unavailable outcome has inconsistent target samples".to_string());
+            }
+            (
+                TargetHealth::Unavailable,
+                0,
+                0,
+                Some(observation_metric_count(evidence.target_count)),
+                Some(0),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        (ObservationOutcome::Unknown, None)
+            if failure_category == Some(FailureCategory::MeasurementError) =>
+        {
+            let evidence = target_health_evidence
+                .filter(|value| value.health == TargetHealth::Unknown)
+                .ok_or_else(|| "unknown outcome requires unresolved target-health evidence".to_string())?;
+            (
+                TargetHealth::Unknown,
+                1,
+                0,
+                (evidence.target_count > 0)
+                    .then(|| observation_metric_count(evidence.target_count)),
+                (evidence.target_count > 0)
+                    .then(|| observation_metric_count(evidence.target_success_count)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
         (ObservationOutcome::Unknown, None) => (
             TargetHealth::Unknown,
             0,
@@ -750,8 +816,57 @@ fn create_light_observation_record(
     )
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct LightStageOutcome {
+    outcome: ObservationOutcome,
+    failure_category: Option<FailureCategory>,
+    evidence_kind: Option<EvidenceKind>,
+}
+
+fn classify_light_stage(
+    tested: bool,
+    passed: bool,
+    target_health: &TargetHealthEvidence,
+) -> LightStageOutcome {
+    if passed {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Pass,
+            failure_category: None,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    if !tested {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::NotTested,
+            failure_category: None,
+            evidence_kind: None,
+        };
+    }
+    match target_health.health {
+        TargetHealth::Healthy => LightStageOutcome {
+            outcome: ObservationOutcome::Fail,
+            failure_category: Some(FailureCategory::HardValidationFailed),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+        TargetHealth::Unavailable => LightStageOutcome {
+            outcome: ObservationOutcome::TargetUnavailable,
+            failure_category: Some(if target_health.rate_limited_count > 0 {
+                FailureCategory::TargetRateLimited
+            } else {
+                FailureCategory::TargetUnavailable
+            }),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+        TargetHealth::Unknown | TargetHealth::NotEvaluated => LightStageOutcome {
+            outcome: ObservationOutcome::Unknown,
+            failure_category: Some(FailureCategory::MeasurementError),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn write_observation_v2_and_adapt_rows(
+async fn write_observation_v2_and_adapt_rows(
     discovery_candidates: &[String],
     selected: &[String],
     history: &HashMap<String, HistoryEntry>,
@@ -801,6 +916,13 @@ fn write_observation_v2_and_adapt_rows(
         })
         .unwrap_or_else(|| format!("local_{}_{}", observed_at, std::process::id()));
 
+    let precheck_targets = [PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
+    let (precheck_target_health, stability_target_health, stream_target_health) = tokio::join!(
+        inspect_target_health(&precheck_targets),
+        inspect_target_health(LIGHT_TRANSFER_STABILITY_TARGETS),
+        inspect_target_health(STRICT_THROUGHPUT_TARGETS),
+    );
+
     let mut candidate_order = Vec::new();
     let mut seen_candidates = HashSet::new();
     for config in discovery_candidates
@@ -830,19 +952,19 @@ fn write_observation_v2_and_adapt_rows(
         let backend = observation_backend(config);
         let precheck_metrics = global_metadata.get(config);
         let precheck_was_tested = precheck_tested.contains(config) || precheck_metrics.is_some();
-        let precheck_outcome = match (precheck_metrics, precheck_was_tested) {
-            (Some(_), _) => ObservationOutcome::Pass,
-            (None, true) => ObservationOutcome::Unknown,
-            (None, false) => ObservationOutcome::NotTested,
-        };
-        let precheck_evidence = match precheck_outcome {
-            ObservationOutcome::Pass if precheck_reused.contains(config) => {
-                Some(EvidenceKind::ReusedPrecheck)
-            }
-            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
-                Some(EvidenceKind::DirectProbe)
-            }
-            _ => None,
+        let precheck_stage = classify_light_stage(
+            precheck_was_tested,
+            precheck_metrics.is_some(),
+            &precheck_target_health,
+        );
+        let precheck_outcome = precheck_stage.outcome;
+        let precheck_failure_category = precheck_stage.failure_category;
+        let precheck_evidence = if precheck_reused.contains(config)
+            && precheck_outcome == ObservationOutcome::Pass
+        {
+            Some(EvidenceKind::ReusedPrecheck)
+        } else {
+            precheck_stage.evidence_kind
         };
         let precheck_target_profile = match precheck_metrics {
             Some(metrics)
@@ -871,7 +993,8 @@ fn write_observation_v2_and_adapt_rows(
             precheck_outcome,
             precheck_evidence,
             precheck_metrics,
-            None,
+            Some(&precheck_target_health),
+            precheck_failure_category,
             precheck_vantage,
         ) {
             Ok(record) => record,
@@ -884,17 +1007,14 @@ fn write_observation_v2_and_adapt_rows(
 
         let stability_metrics = stability_verified.get(config);
         let stability_was_tested = stability_tested.contains(config);
-        let stability_outcome = match (stability_metrics, stability_was_tested) {
-            (Some(_), _) => ObservationOutcome::Pass,
-            (None, true) => ObservationOutcome::Unknown,
-            (None, false) => ObservationOutcome::NotTested,
-        };
-        let stability_evidence = match stability_outcome {
-            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
-                Some(EvidenceKind::DirectProbe)
-            }
-            _ => None,
-        };
+        let stability_stage = classify_light_stage(
+            stability_was_tested,
+            stability_metrics.is_some(),
+            &stability_target_health,
+        );
+        let stability_outcome = stability_stage.outcome;
+        let stability_failure_category = stability_stage.failure_category;
+        let stability_evidence = stability_stage.evidence_kind;
         let stability_vantage = (stability_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
@@ -910,7 +1030,8 @@ fn write_observation_v2_and_adapt_rows(
             stability_outcome,
             stability_evidence,
             stability_metrics,
-            None,
+            Some(&stability_target_health),
+            stability_failure_category,
             stability_vantage,
         ) {
             Ok(record) => record,
@@ -923,17 +1044,14 @@ fn write_observation_v2_and_adapt_rows(
 
         let stream_metrics = stream_verified.get(config);
         let stream_was_tested = stream_tested.contains(config);
-        let stream_outcome = match (stream_metrics, stream_was_tested) {
-            (Some(_), _) => ObservationOutcome::Pass,
-            (None, true) => ObservationOutcome::Unknown,
-            (None, false) => ObservationOutcome::NotTested,
-        };
-        let stream_evidence = match stream_outcome {
-            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
-                Some(EvidenceKind::DirectProbe)
-            }
-            _ => None,
-        };
+        let stream_stage = classify_light_stage(
+            stream_was_tested,
+            stream_metrics.is_some(),
+            &stream_target_health,
+        );
+        let stream_outcome = stream_stage.outcome;
+        let stream_failure_category = stream_stage.failure_category;
+        let stream_evidence = stream_stage.evidence_kind;
         let stream_vantage = (stream_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
@@ -949,7 +1067,8 @@ fn write_observation_v2_and_adapt_rows(
             stream_outcome,
             stream_evidence,
             stream_metrics,
-            None,
+            Some(&stream_target_health),
+            stream_failure_category,
             stream_vantage,
         ) {
             Ok(record) => record,
@@ -982,6 +1101,7 @@ fn write_observation_v2_and_adapt_rows(
                 None,
                 selected_outcome,
                 Some(EvidenceKind::DerivedSelection),
+                None,
                 None,
                 failure_category,
                 None,
@@ -1062,7 +1182,7 @@ fn write_observation_v2_and_adapt_rows(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn persist_light_result(
+async fn persist_light_result(
     output: &str,
     selected: &[String],
     discovery_candidates: &[String],
@@ -1093,7 +1213,8 @@ fn persist_light_result(
         stability_verified,
         stream_tested,
         stream_verified,
-    );
+    )
+    .await;
     persist_light_training_data(
         history,
         final_attempts,
@@ -5178,7 +5299,8 @@ async fn main() -> Result<(), String> {
         &transfer_verified,
         &stream_tested,
         &stream_verified,
-    )?;
+    )
+    .await?;
     let mut fully_validated = HashSet::new();
     for config in stream_verified.keys() {
         if final_metadata.contains_key(config) && stability_verified.contains_key(config) {
@@ -6727,6 +6849,68 @@ mod tests {
             vec![configs[0].clone(), configs[2].clone(), configs[3].clone()]
         );
     }
+
+    #[test]
+    fn light_stage_outcomes_keep_all_five_states_distinct() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 1,
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 1,
+            unknown_count: 1,
+            rate_limited_count: 0,
+        };
+
+        assert_eq!(
+            super::classify_light_stage(true, true, &healthy).outcome,
+            ObservationOutcome::Pass
+        );
+        assert_eq!(
+            super::classify_light_stage(true, false, &healthy),
+            super::LightStageOutcome {
+                outcome: ObservationOutcome::Fail,
+                failure_category: Some(FailureCategory::HardValidationFailed),
+                evidence_kind: Some(EvidenceKind::DirectProbe),
+            }
+        );
+        assert_eq!(
+            super::classify_light_stage(false, false, &healthy).outcome,
+            ObservationOutcome::NotTested
+        );
+        assert_eq!(
+            super::classify_light_stage(true, false, &unknown),
+            super::LightStageOutcome {
+                outcome: ObservationOutcome::Unknown,
+                failure_category: Some(FailureCategory::MeasurementError),
+                evidence_kind: Some(EvidenceKind::DirectProbe),
+            }
+        );
+        assert_eq!(
+            super::classify_light_stage(true, false, &unavailable),
+            super::LightStageOutcome {
+                outcome: ObservationOutcome::TargetUnavailable,
+                failure_category: Some(FailureCategory::TargetRateLimited),
+                evidence_kind: Some(EvidenceKind::DirectProbe),
+            }
+        );
+    }
+
     #[test]
     fn observation_v2_light_records_are_redacted_and_adapt_selection_evidence() {
         use proxyrift::observation_v2::{
@@ -6798,6 +6982,7 @@ mod tests {
                 Some(&precheck_metrics),
                 None,
                 None,
+                None,
             )
             .unwrap(),
             super::create_light_observation_record(
@@ -6814,6 +6999,7 @@ mod tests {
                 Some(&stability_metrics),
                 None,
                 None,
+                None,
             )
             .unwrap(),
             super::create_light_observation_record(
@@ -6828,6 +7014,7 @@ mod tests {
                 ObservationOutcome::Pass,
                 Some(EvidenceKind::DirectProbe),
                 Some(&stream_metrics),
+                None,
                 None,
                 None,
             )
@@ -6865,6 +7052,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         let not_tested = super::create_light_observation_record(
@@ -6877,6 +7065,7 @@ mod tests {
             TargetProfile::TransferStabilityPool,
             Some(ProbeProfile::Stability1MiB),
             ObservationOutcome::NotTested,
+            None,
             None,
             None,
             None,
