@@ -338,19 +338,19 @@ fn create_transport_observation_record(
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
     let (outcome, attempts, successes, median_latency_ms, failure_category) = match probe_result {
-            TransportProbeResult::Pass(latency) => {
-                (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None)
-            }
-            TransportProbeResult::Fail(category) => {
-                (ObservationOutcome::Fail, 1, 0, None, Some(category))
-            }
-            TransportProbeResult::NotTested => {
-                (ObservationOutcome::NotTested, 0, 0, None, None)
-            }
-            TransportProbeResult::Unknown(category) => {
-                (ObservationOutcome::Unknown, 1, 0, None, Some(category))
-            }
-        };
+        TransportProbeResult::Pass(latency) => {
+            (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None)
+        }
+        TransportProbeResult::Fail(category) => {
+            (ObservationOutcome::Fail, 1, 0, None, Some(category))
+        }
+        TransportProbeResult::NotTested => {
+            (ObservationOutcome::NotTested, 0, 0, None, None)
+        }
+        TransportProbeResult::Unknown(category) => {
+            (ObservationOutcome::Unknown, 1, 0, None, Some(category))
+        }
+    };
     let evidence_kind = if outcome == ObservationOutcome::NotTested {
         None
     } else {
