@@ -588,7 +588,6 @@ fn observation_backend(config: &str) -> ObservationBackend {
     }
 }
 
-
 fn load_light_source_identities(path: &Path) -> HashMap<String, String> {
     let Ok(contents) = std::fs::read_to_string(path) else {
         return HashMap::new();
@@ -797,7 +796,7 @@ fn create_light_observation_record_with_source(
                 })?;
             if evidence.target_count == 0 || evidence.target_success_count != 0 {
                 return Err(
-                    "target-unavailable outcome has inconsistent target samples".to_string(),
+                    "target-unavailable outcome has inconsistent target samples".to_string()
                 );
             }
             (
