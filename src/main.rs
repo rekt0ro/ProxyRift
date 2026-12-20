@@ -156,7 +156,6 @@ impl RuntimeObservationEvent {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct HttpHandshakeObservation {
     outcome: ObservationOutcome,
@@ -1475,9 +1474,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut eligibility_events =
         Vec::with_capacity(configs.len().min(MAX_MAIN_OBSERVATION_CANDIDATES));
-    for (config, transport_result) in configs.iter().zip(transport_results.iter()).take(
-        MAX_MAIN_OBSERVATION_CANDIDATES,
-    ) {
+    for (config, transport_result) in configs
+        .iter()
+        .zip(transport_results.iter())
+        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+    {
         let eligible = matches!(transport_result, TransportProbeResult::Pass(_));
         let event = RuntimeObservationEvent::new(
             config,
@@ -1529,8 +1530,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let metrics = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
                 });
-                let classification =
-                    classify_http_handshake_observation(true, metrics.is_some(), &http_target_health);
+                let classification = classify_http_handshake_observation(
+                    true,
+                    metrics.is_some(),
+                    &http_target_health,
+                );
                 let mut event = RuntimeObservationEvent::new(
                     config,
                     named_config_sources.get(config),
@@ -1563,8 +1567,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     event.median_latency_ms = (metrics.median_ms.is_finite()
                         && metrics.median_ms >= 0.0)
                         .then_some(metrics.median_ms);
-                    event.jitter_ms = (metrics.jitter_ms.is_finite()
-                        && metrics.jitter_ms >= 0.0)
+                    event.jitter_ms = (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
                         .then_some(metrics.jitter_ms);
                 }
                 events.push(event);
@@ -1666,7 +1669,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let light_candidates = light_candidate_configs(&ranked_working_configs);
 
-    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();
+    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();
     deferred_transport_candidates.retain(|config| selected_light_candidates.contains(config));
 
     let mut light_source_map = serde_json::Map::new();
@@ -5568,8 +5571,8 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_transport_observations, classify_http_handshake_observation,
-        tcp_latency_addresses, FailureCategory, HttpHandshakeObservation, TransportProbeResult,
+        append_transport_observations, classify_http_handshake_observation, tcp_latency_addresses,
+        FailureCategory, HttpHandshakeObservation, TransportProbeResult,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,

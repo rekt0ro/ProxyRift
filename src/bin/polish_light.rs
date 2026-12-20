@@ -1039,14 +1039,7 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
     {
-        let was_tested = precheck_tested.contains(config)
-            || global_metadata.contains_key(config)
-            || stability_tested.contains(config)
-            || stability_verified.contains_key(config)
-            || stream_tested.contains(config)
-            || stream_verified.contains_key(config)
-            || final_attempts.contains_key(config);
-        if was_tested && seen_candidates.insert(config.clone()) {
+        if seen_candidates.insert(config.clone()) {
             candidate_order.push(config.clone());
             if candidate_order.len() >= MAX_OBSERVATION_CANDIDATES {
                 break;
@@ -1059,14 +1052,13 @@ async fn write_observation_v2_and_adapt_rows(
         candidate_order
             .len()
             .saturating_mul(6)
-            .saturating_add(consumer_compatibility_results.len()),
+            .saturating_add(consumer_compatibility_results.len().min(MAX_OBSERVATION_CANDIDATES)),
     );
     for (config, compatible) in consumer_compatibility_results
         .iter()
         .take(MAX_OBSERVATION_CANDIDATES)
     {
-        let failure_category =
-            (!compatible).then_some(FailureCategory::ConsumerIncompatible);
+        let failure_category = (!compatible).then_some(FailureCategory::ConsumerIncompatible);
         let record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -1301,8 +1293,7 @@ async fn write_observation_v2_and_adapt_rows(
         } else {
             (ObservationOutcome::NotTested, None, None)
         };
-        let (publication_outcome, publication_failure, publication_evidence) =
-            publication_decision;
+        let (publication_outcome, publication_failure, publication_evidence) = publication_decision;
         let publication_record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -5571,10 +5562,10 @@ mod tests {
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
-        adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
-        final_publication_limit, has_disabled_tls_verification, history_fingerprint,
-        initial_transfer_target_states, interleave_repeat_candidates, light_backend,
-        light_training_features, light_validation_report_configuration,
+        adjust_discovery_batch_for_yield, adjust_transfer_workers, classify_light_stage,
+        discovery_downstream_progressed, final_publication_limit, has_disabled_tls_verification,
+        history_fingerprint, initial_transfer_target_states, interleave_repeat_candidates,
+        light_backend, light_training_features, light_validation_report_configuration,
         mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
         persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
         select_current_publication, select_recheck_candidates, select_stability_test_batch,
@@ -5582,7 +5573,6 @@ mod tests {
         select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
         selection_additional_potential_count, selection_eligible_count, selection_potential_count,
         selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
-        classify_light_stage,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
