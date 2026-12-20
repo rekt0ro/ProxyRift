@@ -3842,6 +3842,7 @@ fn start_xray(
 }
 
 fn xray_log_tail(log_path: &std::path::Path) -> String {
+    static XRAY_URI_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
     static XRAY_UUID_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
     static XRAY_SECRET_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
 
@@ -3874,7 +3875,12 @@ fn xray_log_tail(log_path: &std::path::Path) -> String {
         )
         .expect("valid Xray secret redaction pattern")
     });
-    let redacted_ids = uuid_pattern.replace_all(&compact, "<redacted-id>");
+    let uri_pattern = XRAY_URI_PATTERN.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+"#)
+            .expect("valid Xray URI redaction pattern")
+    });
+    let redacted_uris = uri_pattern.replace_all(&compact, "<redacted-uri>");
+    let redacted_ids = uuid_pattern.replace_all(redacted_uris.as_ref(), "<redacted-id>");
     secret_pattern
         .replace_all(redacted_ids.as_ref(), "$1=<redacted>")
         .into_owned()
@@ -4504,15 +4510,7 @@ async fn check_batch(
                 pending_batches.push(batch_entries[..mid].to_vec());
                 pending_batches.push(batch_entries[mid..].to_vec());
             } else {
-                let tail = fs::read_to_string(&log_path)
-                    .unwrap_or_default()
-                    .chars()
-                    .rev()
-                    .take(700)
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect::<String>();
+                let tail = xray_log_tail(&log_path);
 
                 crate::emit_log_if!(!crate::compact_logs_enabled();
                     "[INFO] [Xray] Rejected | {} | Core could not start for this candidate",
@@ -5301,15 +5299,7 @@ async fn check_batch_targets(
                 pending_batches.push(batch_entries[..mid].to_vec());
                 pending_batches.push(batch_entries[mid..].to_vec());
             } else {
-                let tail = fs::read_to_string(&log_path)
-                    .unwrap_or_default()
-                    .chars()
-                    .rev()
-                    .take(700)
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect::<String>();
+                let tail = xray_log_tail(&log_path);
 
                 crate::emit_log_if!(!crate::compact_logs_enabled();
                     "[INFO] [Xray] Rejected | {} | Core could not start for this candidate",
@@ -8079,4 +8069,41 @@ mod tests {
             "xtls-rprx-vision"
         );
     }
+
+    #[test]
+    fn xray_log_tail_redacts_proxy_uris_and_secret_fields() {
+        let path = std::env::temp_dir().join(format!(
+            "proxyrift-xray-log-redaction-{}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let diagnostics = concat!(
+            "core error vless://user-id:proxy-secret@proxy.example.invalid:443?token=query-secret\n",
+            "core error vmess://encoded-secret\n",
+            "core error password=standalone-secret\n",
+            "core error uuid=00000000-0000-0000-0000-000000000001\n"
+        );
+        std::fs::write(&path, diagnostics).unwrap();
+        let redacted = xray_log_tail(&path);
+        std::fs::remove_file(&path).unwrap();
+
+        for secret in [
+            "user-id",
+            "proxy-secret",
+            "proxy.example.invalid",
+            "query-secret",
+            "encoded-secret",
+            "standalone-secret",
+            "00000000-0000-0000-0000-000000000001",
+        ] {
+            assert!(!redacted.contains(secret));
+        }
+        assert!(redacted.contains("<redacted-uri>"));
+        assert!(redacted.contains("password=<redacted>"));
+        assert!(redacted.contains("uuid=<redacted>"));
+    }
+
 }
