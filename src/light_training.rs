@@ -522,7 +522,9 @@ pub fn adapt_observation_v2_speed_row(
     else {
         return Ok(None);
     };
-    if sustained.bytes_transferred.is_none_or(|bytes| bytes < 9 * 1_048_576)
+    if strict.observed_at > stability.observed_at
+        || stability.observed_at > sustained.observed_at
+        || sustained.bytes_transferred.is_none_or(|bytes| bytes < 9 * 1_048_576)
         || sustained.observed_at > SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| error.to_string())?
@@ -753,14 +755,19 @@ mod tests {
         stage: super::ObservationStage,
         outcome: super::ObservationOutcome,
     ) -> super::ObservationRecord {
-        let target_profile = match stage {
-            super::ObservationStage::StrictValidation => {
-                super::observation_v2::TargetProfile::HttpHandshakePrimary
-            }
-            super::ObservationStage::Stability1MiB => {
-                super::observation_v2::TargetProfile::TransferStabilityPool
-            }
-            _ => super::observation_v2::TargetProfile::SustainedStreamTargetPool,
+        let (target_profile, target_identity) = match stage {
+            super::ObservationStage::StrictValidation => (
+                super::observation_v2::TargetProfile::HttpHandshakePrimary,
+                "https://target.example/strict",
+            ),
+            super::ObservationStage::Stability1MiB => (
+                super::observation_v2::TargetProfile::TransferStabilityPool,
+                "https://target.example/stability",
+            ),
+            _ => (
+                super::observation_v2::TargetProfile::SustainedStreamTargetPool,
+                "https://target.example/sustained",
+            ),
         };
         let (attempts, successes, target_health, failure_category, target_count, target_success_count) =
             match outcome {
@@ -811,7 +818,7 @@ mod tests {
             super::observation_v2::ObservationInput {
                 config,
                 source_identity: Some("source-identity"),
-                target_identity: None,
+                target_identity: Some(target_identity),
                 pipeline_version: Some("pipeline-1"),
                 validator_version: Some("validator-1"),
                 model_version: None,
@@ -962,6 +969,29 @@ mod tests {
             let result = super::adapt_observation_v2_speed_row(&key, &records, features.clone());
             assert!(result.map(|row| row.is_none()).unwrap_or(true));
         }
+    }
+
+    #[test]
+    fn observation_v2_adapter_rejects_out_of_order_stages_across_targets() {
+        let key = super::ObservationKey::from_secret(&"o".repeat(48)).unwrap();
+        let config = "socks5://node.example:1080";
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let features = row("out-of-order", now).features;
+        let mut records =
+            successful_observation_records(&key, config, "test-run-order", now);
+        records[0] = observation_record(
+            &key,
+            config,
+            "test-run-order",
+            now + 3,
+            super::ObservationStage::StrictValidation,
+            super::ObservationOutcome::Pass,
+        );
+        assert!(
+            super::adapt_observation_v2_speed_row(&key, &records, features)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
