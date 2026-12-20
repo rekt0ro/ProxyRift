@@ -193,9 +193,7 @@ pub struct ProbeVantage {
 
 impl ProbeVantage {
     pub fn from_env() -> Result<Option<Self>, String> {
-        if !std::env::var(VANTAGE_OPT_IN_ENV)
-            .is_ok_and(|value| value.eq_ignore_ascii_case("true"))
-        {
+        if !std::env::var(VANTAGE_OPT_IN_ENV).is_ok_and(|value| value.eq_ignore_ascii_case("true")) {
             return Ok(None);
         }
 
@@ -528,14 +526,7 @@ impl ObservationRecord {
             || self.validator_version.is_some()
             || self.model_version.is_some()
             || self.target_version.is_some()
-            || self.probe_profile.is_some()
-            || self.probe_vantage.is_some()
-            || self.evidence_kind.is_some()
-            || self.transport_profile.is_some()
-            || self.security_profile.is_some()
-            || self.port_bucket.is_some()
-            || self.target_count.is_some()
-            || self.target_success_count.is_some();
+            || self.probe_profile.is_some();
         if has_provenance {
             append_optional_str(&mut identity, self.source_fingerprint.as_deref());
             append_optional_str(&mut identity, self.target_fingerprint.as_deref());
@@ -544,10 +535,18 @@ impl ObservationRecord {
             append_optional_str(&mut identity, self.model_version.as_deref());
             append_optional_str(&mut identity, self.target_version.as_deref());
             append_optional_str(&mut identity, self.probe_profile.map(ProbeProfile::as_str));
-            append_optional_str(
-                &mut identity,
-                self.evidence_kind.map(EvidenceKind::as_str),
-            );
+        }
+
+        let has_extended_metadata = self.probe_vantage.is_some()
+            || self.evidence_kind.is_some()
+            || self.transport_profile.is_some()
+            || self.security_profile.is_some()
+            || self.port_bucket.is_some()
+            || self.target_count.is_some()
+            || self.target_success_count.is_some();
+        if has_extended_metadata {
+            append_component(&mut identity, b"observation_metadata_v1");
+            append_optional_str(&mut identity, self.evidence_kind.map(EvidenceKind::as_str));
             append_optional_str(
                 &mut identity,
                 self.transport_profile.map(TransportProfile::as_str),
@@ -558,10 +557,7 @@ impl ObservationRecord {
             );
             append_optional_str(&mut identity, self.port_bucket.map(PortBucket::as_str));
             append_optional_u64(&mut identity, self.target_count.map(u64::from));
-            append_optional_u64(
-                &mut identity,
-                self.target_success_count.map(u64::from),
-            );
+            append_optional_u64(&mut identity, self.target_success_count.map(u64::from));
             if let Some(vantage) = &self.probe_vantage {
                 append_optional_str(&mut identity, vantage.country_code.as_deref());
                 append_optional_str(&mut identity, vantage.region_code.as_deref());
@@ -643,8 +639,7 @@ impl ObservationRecord {
             return Err("Observation successes exceed attempts".to_string());
         }
         if self.target_count == Some(0)
-            || self.target_success_count == Some(0)
-            || self.target_success_count.is_some() && self.target_count.is_none()
+            || self.target_count.is_some() != self.target_success_count.is_some()
             || self
                 .target_success_count
                 .zip(self.target_count)
@@ -662,7 +657,9 @@ impl ObservationRecord {
         if self.evidence_kind == Some(EvidenceKind::DerivedSelection)
             && self.stage != ObservationStage::PublicationEligibility
         {
-            return Err("Derived selection evidence is only valid for publication eligibility".to_string());
+            return Err(
+                "Derived selection evidence is only valid for publication eligibility".to_string(),
+            );
         }
         for (name, value) in [
             ("median latency", self.median_latency_ms),
@@ -692,6 +689,7 @@ impl ObservationRecord {
                         TargetHealth::Healthy | TargetHealth::NotEvaluated
                     )
                     || self.failure_category.is_some()
+                    || self.target_success_count == Some(0)
                 {
                     return Err(
                         "Pass observations require success evidence and no failure category"
@@ -732,7 +730,11 @@ impl ObservationRecord {
                     | FailureCategory::TargetUnavailable
                     | FailureCategory::Unknown => false,
                 };
-                if self.attempts == 0 || self.successes != 0 || !target_health_matches {
+                if self.attempts == 0
+                    || self.successes != 0
+                    || self.target_success_count.is_some_and(|successes| successes > 0)
+                    || !target_health_matches
+                {
                     return Err(
                         "Fail observations require deterministic local rejection or proxy failure against a healthy target"
                             .to_string(),
@@ -766,6 +768,7 @@ impl ObservationRecord {
             ObservationOutcome::TargetUnavailable => {
                 if self.target_health != TargetHealth::Unavailable
                     || self.successes != 0
+                    || self.target_success_count.is_some_and(|successes| successes > 0)
                     || !matches!(
                         self.failure_category,
                         Some(
@@ -996,6 +999,24 @@ impl ProbeProfile {
 }
 
 impl ObservationStage {
+    fn order(self) -> u8 {
+        match self {
+            Self::SourceDiscovery => 0,
+            Self::Parse => 1,
+            Self::ProtocolCompatibility => 2,
+            Self::LightConsumerCompatibility => 3,
+            Self::TransportReachability => 4,
+            Self::CandidateEligibility => 5,
+            Self::HttpHandshake => 6,
+            Self::LightPrecheck => 7,
+            Self::StrictValidation => 8,
+            Self::Stability1MiB => 9,
+            Self::SustainedStream9MiB => 10,
+            Self::Reconnect => 11,
+            Self::PublicationEligibility => 12,
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::SourceDiscovery => "source_discovery",
@@ -1049,8 +1070,10 @@ pub fn structural_profile_from_config(
                 .or_else(|_| URL_SAFE_NO_PAD.decode(encoded));
             if let Ok(decoded) = decoded {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) {
-                    transport = transport_profile(value.get("net").and_then(serde_json::Value::as_str));
-                    security = security_profile(value.get("tls").and_then(serde_json::Value::as_str));
+                    transport =
+                        transport_profile(value.get("net").and_then(serde_json::Value::as_str));
+                    security =
+                        security_profile(value.get("tls").and_then(serde_json::Value::as_str));
                     port = value
                         .get("port")
                         .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
@@ -1106,6 +1129,41 @@ fn port_bucket(port: Option<u16>) -> Option<PortBucket> {
         22 | 53 | 123 | 465 | 587 | 993 | 995 => Some(PortBucket::AlternateService),
         _ => Some(PortBucket::Other),
     }
+}
+
+pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), String> {
+    let mut groups =
+        HashMap::<(String, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
+    for record in records {
+        record.validate()?;
+        groups
+            .entry((
+                record.candidate_fingerprint.clone(),
+                record.source_fingerprint.clone(),
+                record.run_id.clone(),
+                record.attempt_index,
+            ))
+            .or_default()
+            .push(record);
+    }
+
+    for observations in groups.values_mut() {
+        observations.sort_by_key(|record| (record.observed_at, record.stage.order()));
+        let mut previous_stage = None;
+        let mut previous_failure = false;
+        for record in observations.iter() {
+            let stage = record.stage.order();
+            if previous_stage.is_some_and(|previous| stage < previous) {
+                return Err("observation stage order regressed within a candidate attempt".to_string());
+            }
+            if previous_failure && previous_stage.is_some_and(|previous| stage > previous) {
+                return Err("candidate advanced after a hard validation failure".to_string());
+            }
+            previous_stage = Some(stage);
+            previous_failure = record.outcome == ObservationOutcome::Fail;
+        }
+    }
+    Ok(())
 }
 
 pub fn protocol_from_config(config: &str) -> Protocol {
@@ -1439,6 +1497,157 @@ mod tests {
     }
 
     #[test]
+    fn metadata_records_store_only_coarse_vantage_and_structural_fields() {
+        let config = "vless://user:password@private-node.example:443?type=ws&security=reality&token=private-token#label";
+        let key = test_key(&"v".repeat(48));
+        let record = key
+            .create_record_with_metadata(
+                test_input(config, 1_800_000_000),
+                super::ObservationMetadata {
+                    probe_vantage: Some(super::ProbeVantage {
+                        country_code: Some("NL".to_string()),
+                        region_code: Some("NH".to_string()),
+                        asn: Some("AS12345".to_string()),
+                        network_type: Some(super::ProbeNetworkType::Fixed),
+                        software_version: Some("probe-1.2".to_string()),
+                    }),
+                    evidence_kind: Some(super::EvidenceKind::DirectProbe),
+                    target_count: Some(2),
+                    target_success_count: Some(2),
+                },
+            )
+            .unwrap();
+
+        assert_eq!(record.transport_profile, Some(super::TransportProfile::WebSocket));
+        assert_eq!(record.security_profile, Some(super::SecurityProfile::Reality));
+        assert_eq!(record.port_bucket, Some(super::PortBucket::Web));
+        assert_eq!(record.target_count, Some(2));
+        assert_eq!(record.target_success_count, Some(2));
+        let serialized = serde_json::to_string(&record).unwrap();
+        for secret in [
+            "user",
+            "password",
+            "private-node.example",
+            "private-token",
+            "label",
+            "vless://",
+            "443",
+        ] {
+            assert!(!serialized.contains(secret));
+        }
+        assert!(serialized.contains("NL"));
+        assert!(serialized.contains("AS12345"));
+    }
+
+    #[test]
+    fn coarse_probe_vantage_rejects_precise_or_malformed_values() {
+        let valid = super::ProbeVantage {
+            country_code: Some("NL".to_string()),
+            region_code: Some("NH".to_string()),
+            asn: Some("AS12345".to_string()),
+            network_type: Some(super::ProbeNetworkType::Fixed),
+            software_version: Some("runner-1.0".to_string()),
+        };
+        assert!(valid.validate().is_ok());
+
+        let mut invalid = valid.clone();
+        invalid.country_code = Some("Amsterdam".to_string());
+        assert!(invalid.validate().is_err());
+
+        let mut invalid = valid.clone();
+        invalid.region_code = Some("52.37,4.90".to_string());
+        assert!(invalid.validate().is_err());
+
+        let mut invalid = valid;
+        invalid.asn = Some("203.0.113.4".to_string());
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn target_sample_counts_match_outcome_evidence() {
+        let key = test_key(&"c".repeat(48));
+        let config = "socks5://node.example:1080";
+        let pass = key
+            .create_record_with_metadata(
+                test_input(config, 1_800_000_000),
+                super::ObservationMetadata {
+                    target_count: Some(3),
+                    target_success_count: Some(2),
+                    ..super::ObservationMetadata::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(pass.target_success_count, Some(2));
+
+        let mut failed_input = test_input(config, 1_800_000_000);
+        failed_input.outcome = ObservationOutcome::Fail;
+        failed_input.successes = 0;
+        failed_input.failure_category = Some(FailureCategory::ProxyTimeout);
+        assert!(key
+            .create_record_with_metadata(
+                failed_input,
+                super::ObservationMetadata {
+                    target_count: Some(2),
+                    target_success_count: Some(0),
+                    ..super::ObservationMetadata::default()
+                },
+            )
+            .is_ok());
+
+        let mut invalid_pass = test_input(config, 1_800_000_000);
+        assert!(key
+            .create_record_with_metadata(
+                invalid_pass,
+                super::ObservationMetadata {
+                    target_count: Some(2),
+                    target_success_count: Some(0),
+                    ..super::ObservationMetadata::default()
+                },
+            )
+            .is_err());
+
+        let invalid = key.create_record_with_metadata(
+            test_input(config, 1_800_000_000),
+            super::ObservationMetadata {
+                target_count: Some(1),
+                target_success_count: Some(2),
+                ..super::ObservationMetadata::default()
+            },
+        );
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn stage_transitions_are_monotonic_and_failures_stop_progression() {
+        let key = test_key(&"g".repeat(48));
+        let config = "socks5://node.example:1080";
+        let mut first = test_input(config, 1_800_000_000);
+        first.stage = ObservationStage::TransportReachability;
+        first.target_profile = TargetProfile::None;
+        let transport = key.create_record(first).unwrap();
+
+        let mut second = test_input(config, 1_800_000_001);
+        second.stage = ObservationStage::HttpHandshake;
+        second.target_profile = TargetProfile::HttpHandshakePrimary;
+        let handshake = key.create_record(second).unwrap();
+        assert!(super::validate_stage_transitions(&[transport.clone(), handshake.clone()]).is_ok());
+        assert!(super::validate_stage_transitions(&[handshake.clone(), transport.clone()]).is_ok());
+
+        let mut failure_input = test_input(config, 1_800_000_001);
+        failure_input.stage = ObservationStage::HttpHandshake;
+        failure_input.outcome = ObservationOutcome::Fail;
+        failure_input.successes = 0;
+        failure_input.target_health = TargetHealth::Healthy;
+        failure_input.failure_category = Some(FailureCategory::ProxyTimeout);
+        let failure = key.create_record(failure_input).unwrap();
+
+        let mut later_input = test_input(config, 1_800_000_002);
+        later_input.stage = ObservationStage::LightPrecheck;
+        let later = key.create_record(later_input).unwrap();
+        assert!(super::validate_stage_transitions(&[transport, failure, later]).is_err());
+    }
+
+\n    #[test]
     fn rejects_short_hmac_keys() {
         assert!(ObservationKey::from_secret("too-short").is_err());
         assert!(ObservationKey::from_secret(&"a".repeat(32)).is_ok());
