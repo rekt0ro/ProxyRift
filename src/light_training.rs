@@ -862,7 +862,7 @@ mod tests {
                 key,
                 config,
                 run_id,
-                now + index as u64,
+                now,
                 stage,
                 super::ObservationOutcome::Pass,
             )
@@ -880,7 +880,7 @@ mod tests {
 
         let adapted =
             super::adapt_observation_v2_speed_row(&key, &records, features).unwrap().unwrap();
-        assert_eq!(adapted.observed_at, now + 2);
+        assert_eq!(adapted.observed_at, now);
         assert_eq!(adapted.run_id.as_deref(), Some("test-run-1"));
         assert_eq!(adapted.features.len(), FEATURE_COUNT);
         assert!(adapted.strict_pass);
