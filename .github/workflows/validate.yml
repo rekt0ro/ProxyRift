@@ -291,14 +291,17 @@ jobs:
       - name: Run Rust tests
         env:
           PROXYRIFT_OBSERVATION_TEST_ARTIFACT: /tmp/proxyrift/observations-v2-controlled.jsonl
+          PROXYRIFT_TRANSPORT_OBSERVATION_TEST_ARTIFACT: /tmp/proxyrift/observations-v2-transport-controlled.jsonl
         run: cargo test --release --all-targets
 
-      - name: Upload Observation V2 synthetic controlled-run records
+      - name: Upload Observation V2 controlled-run records
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: observation-v2-controlled-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/proxyrift/observations-v2-controlled.jsonl
+          path: |
+            /tmp/proxyrift/observations-v2-controlled.jsonl
+            /tmp/proxyrift/observations-v2-transport-controlled.jsonl
           if-no-files-found: warn
           retention-days: 7
 

@@ -974,6 +974,7 @@ async fn write_observation_v2_and_adapt_rows(
     selected: &[String],
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
+    final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1112,6 +1113,37 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(precheck_record);
 
+        let strict_metrics = final_metadata.get(config);
+        let strict_outcome = if strict_metrics.is_some() {
+            ObservationOutcome::Pass
+        } else {
+            ObservationOutcome::NotTested
+        };
+        let strict_record = match create_light_observation_record_with_source(
+            &store,
+            config,
+            source_identity,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::StrictValidation,
+            precheck_target_profile,
+            strict_metrics.map(|_| ProbeProfile::LightPrecheck),
+            strict_outcome,
+            strict_metrics.map(|_| EvidenceKind::ReusedPrecheck),
+            strict_metrics,
+            None,
+            None,
+            strict_metrics.and(probe_vantage.as_ref()),
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize strict-validation evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(strict_record);
+
         let stability_metrics = stability_verified.get(config);
         let stability_was_tested = stability_tested.contains(config);
         let stability_stage = classify_light_stage(
@@ -1188,10 +1220,36 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stream_record);
 
-        if precheck_outcome == ObservationOutcome::Pass
+        let reconnect_record = match create_light_observation_record_with_source(
+            &store,
+            config,
+            source_identity,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::Reconnect,
+            TargetProfile::None,
+            None,
+            ObservationOutcome::NotTested,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize reconnect state; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(reconnect_record);
+
+        let publication_tested = precheck_outcome == ObservationOutcome::Pass
+            && strict_outcome == ObservationOutcome::Pass
             && stability_outcome == ObservationOutcome::Pass
-            && stream_outcome == ObservationOutcome::Pass
-        {
+            && stream_outcome == ObservationOutcome::Pass;
+        if publication_tested {
             let selected_outcome = if selected.contains(config) {
                 ObservationOutcome::Pass
             } else {
@@ -1199,31 +1257,50 @@ async fn write_observation_v2_and_adapt_rows(
             };
             let failure_category = (selected_outcome == ObservationOutcome::Fail)
                 .then_some(FailureCategory::SelectionPolicyRejected);
-            let publication_record = match create_light_observation_record_with_source(
-                &store,
-                config,
-                source_identity,
-                &run_id,
-                observed_at,
-                backend,
-                ObservationStage::PublicationEligibility,
-                TargetProfile::None,
-                None,
-                selected_outcome,
-                Some(EvidenceKind::DerivedSelection),
-                None,
-                None,
-                failure_category,
-                None,
-            ) {
-                Ok(record) => record,
-                Err(_) => {
-                    println!("[WARN] [Observation V2] Could not normalize publication eligibility evidence; retaining the existing training path.");
-                    return None;
+            let (publication_outcome, publication_failure, publication_evidence) =
+            if publication_tested {
+                if selected.contains(config) {
+                    (
+                        ObservationOutcome::Pass,
+                        None,
+                        Some(EvidenceKind::DerivedSelection),
+                    )
+                } else {
+                    (
+                        ObservationOutcome::Fail,
+                        Some(FailureCategory::SelectionPolicyRejected),
+                        Some(EvidenceKind::DerivedSelection),
+                    )
                 }
+            } else {
+                (ObservationOutcome::NotTested, None, None)
             };
-            records.push(publication_record);
-        }
+        let publication_record = match create_light_observation_record_with_source(
+            &store,
+            config,
+            source_identity,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::PublicationEligibility,
+            TargetProfile::None,
+            None,
+            publication_outcome,
+            publication_evidence,
+            None,
+            None,
+            publication_failure,
+            None,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize publication eligibility evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(publication_record);
+
+
     }
 
     if records.is_empty() {
@@ -1316,6 +1393,7 @@ async fn persist_light_result(
         selected,
         history,
         final_attempts,
+        final_metadata,
         global_metadata,
         precheck_tested,
         precheck_reused,

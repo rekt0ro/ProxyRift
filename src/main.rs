@@ -6,7 +6,7 @@ use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::observation_v2::{
-    EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata, ObservationOutcome,
+    Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata, ObservationOutcome,
     ObservationRecord, ObservationStage, ObservationStore, ProbeProfile, ProbeVantage,
     TargetHealth, TargetProfile,
 };
@@ -94,6 +94,218 @@ enum TransportProbeResult {
     Fail(FailureCategory),
     NotTested,
     Unknown(FailureCategory),
+}
+
+
+#[derive(Clone, Debug)]
+struct RuntimeObservationEvent {
+    config: String,
+    source_identity: Option<String>,
+    target_identity: Option<String>,
+    stage: ObservationStage,
+    outcome: ObservationOutcome,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    target_health: TargetHealth,
+    backend: Option<Backend>,
+    failure_category: Option<FailureCategory>,
+    attempts: u32,
+    successes: u32,
+    median_latency_ms: Option<f64>,
+    jitter_ms: Option<f64>,
+    evidence_kind: Option<EvidenceKind>,
+    target_count: Option<u32>,
+    target_success_count: Option<u32>,
+}
+
+impl RuntimeObservationEvent {
+    fn new(
+        config: &str,
+        sources: Option<&HashSet<String>>,
+        stage: ObservationStage,
+        outcome: ObservationOutcome,
+        target_health: TargetHealth,
+        failure_category: Option<FailureCategory>,
+        evidence_kind: Option<EvidenceKind>,
+    ) -> Self {
+        let not_tested = outcome == ObservationOutcome::NotTested;
+        Self {
+            config: config.to_string(),
+            source_identity: observation_source_identity(sources),
+            target_identity: None,
+            stage,
+            outcome,
+            target_profile: TargetProfile::None,
+            probe_profile: None,
+            target_health,
+            backend: None,
+            failure_category,
+            attempts: if not_tested { 0 } else { 1 },
+            successes: if outcome == ObservationOutcome::Pass { 1 } else { 0 },
+            median_latency_ms: None,
+            jitter_ms: None,
+            evidence_kind: if not_tested { None } else { evidence_kind },
+            target_count: None,
+            target_success_count: None,
+        }
+    }
+}
+
+fn observation_backend_for_config(config: &str) -> Backend {
+    match backend_for_config(config) {
+        "xray" => Backend::Xray,
+        "fallback" => Backend::Fallback,
+        _ => Backend::SingBox,
+    }
+}
+
+fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
+    if events.is_empty() {
+        return;
+    }
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return,
+        Err(_) => {
+            println!("[WARN] [Observation V2] HMAC key is invalid; skipping pipeline observations.");
+            return;
+        }
+    };
+    let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(_) => {
+            println!("[WARN] [Observation V2] System clock is unavailable; skipping pipeline observations.");
+            return;
+        }
+    };
+    let run_id = env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
+    let probe_vantage = ProbeVantage::from_env().ok().flatten();
+
+    let mut records = Vec::new();
+    for event in events.into_iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        let not_tested = event.outcome == ObservationOutcome::NotTested;
+        let record = store.create_record_with_metadata(
+            ObservationInput {
+                config: &event.config,
+                source_identity: event.source_identity.as_deref(),
+                target_identity: event.target_identity.as_deref(),
+                pipeline_version: Some("2"),
+                validator_version: Some("2"),
+                model_version: None,
+                target_version: None,
+                probe_profile: event.probe_profile,
+                run_id: Some(&run_id),
+                observed_at,
+                attempt_index: 0,
+                stage: event.stage,
+                outcome: event.outcome,
+                target_profile: event.target_profile,
+                target_health: event.target_health,
+                backend: event.backend,
+                failure_category: event.failure_category,
+                attempts: event.attempts,
+                successes: event.successes,
+                median_latency_ms: event.median_latency_ms,
+                jitter_ms: event.jitter_ms,
+                throughput_kbps: None,
+                bytes_transferred: None,
+                duration_ms: None,
+            },
+            ObservationMetadata {
+                probe_vantage: if not_tested { None } else { probe_vantage.clone() },
+                evidence_kind: event.evidence_kind,
+                target_count: event.target_count,
+                target_success_count: event.target_success_count,
+            },
+        );
+        if let Ok(record) = record {
+            records.push(record);
+        }
+    }
+    if records.is_empty() {
+        return;
+    }
+    match store.append(records, observed_at) {
+        Ok(count) => println!("[INFO] [Observation V2] Pipeline observations appended: {count}"),
+        Err(_) => println!("[WARN] [Observation V2] Pipeline observation append failed; normal validation continues."),
+    }
+}
+
+fn write_source_health_observations(
+    source_health: &[(String, CollectionOutcome, Option<String>)],
+) {
+    const SOURCE_EVENT_CONFIG: &str = "source_discovery://feed";
+    let mut events = Vec::with_capacity(source_health.len().saturating_mul(2));
+    for (source, outcome, _) in source_health {
+        let source_set = HashSet::from([source.clone()]);
+        let (discovery_outcome, discovery_health, discovery_failure) = match outcome {
+            CollectionOutcome::Success(_) => {
+                (ObservationOutcome::Pass, TargetHealth::NotEvaluated, None)
+            }
+            CollectionOutcome::Failed
+            | CollectionOutcome::NotFound(_)
+            | CollectionOutcome::PermanentlyFailed(_) => (
+                ObservationOutcome::Unknown,
+                TargetHealth::Unknown,
+                Some(FailureCategory::MeasurementError),
+            ),
+        };
+        events.push(RuntimeObservationEvent::new(
+            SOURCE_EVENT_CONFIG,
+            Some(&source_set),
+            ObservationStage::SourceDiscovery,
+            discovery_outcome,
+            discovery_health,
+            discovery_failure,
+            Some(EvidenceKind::DirectProbe),
+        ));
+
+        let (parse_outcome, parse_health, parse_failure) = match outcome {
+            CollectionOutcome::Success(count) if *count > 0 => {
+                (ObservationOutcome::Pass, TargetHealth::NotEvaluated, None)
+            }
+            CollectionOutcome::Success(_) => (
+                ObservationOutcome::Unknown,
+                TargetHealth::Unknown,
+                Some(FailureCategory::MeasurementIncomplete),
+            ),
+            CollectionOutcome::Failed
+            | CollectionOutcome::NotFound(_)
+            | CollectionOutcome::PermanentlyFailed(_) => {
+                (ObservationOutcome::NotTested, TargetHealth::NotEvaluated, None)
+            }
+        };
+        events.push(RuntimeObservationEvent::new(
+            SOURCE_EVENT_CONFIG,
+            Some(&source_set),
+            ObservationStage::Parse,
+            parse_outcome,
+            parse_health,
+            parse_failure,
+            Some(EvidenceKind::DirectProbe),
+        ));
+    }
+    write_runtime_observations(events);
+}
+
+fn compatibility_failure_category(reason: &str) -> FailureCategory {
+    if reason.starts_with("unsupported-") || reason.starts_with("incompatible-") {
+        FailureCategory::UnsupportedProtocol
+    } else if reason.starts_with("invalid-") || reason.starts_with("missing-") {
+        FailureCategory::MalformedConfig
+    } else {
+        FailureCategory::ConsumerIncompatible
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -790,6 +1002,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let changed_content_sources =
         proxyrift::source_discovery::record_collection_results(&source_health).await?;
+    write_source_health_observations(&source_health);
     let stale_probes_reactivated = stale_probe_sources
         .iter()
         .filter(|source_url| changed_content_sources.contains(*source_url))
@@ -901,15 +1114,71 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut configs = config_sources.keys().cloned().collect::<Vec<_>>();
     configs.sort_unstable();
 
+    let mut compatibility_rejections = HashMap::<String, &'static str>::new();
+    let mut pipeline_events = Vec::with_capacity(configs.len().saturating_mul(3));
+    for config in &configs {
+        let source_set = config_sources
+            .get(config)
+            .map(|(_, source_indices)| {
+                source_indices
+                    .iter()
+                    .filter_map(|index| sources.get(*index).cloned())
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
+        pipeline_events.push(RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::SourceDiscovery,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        ));
+        pipeline_events.push(RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::Parse,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        ));
+
+        let reason = cheap_compatibility_rejection_reason(config);
+        if let Some(reason) = reason {
+            compatibility_rejections.insert(config.clone(), reason);
+        }
+        let (outcome, failure_category) = match reason {
+            Some(reason) => (
+                ObservationOutcome::Fail,
+                Some(compatibility_failure_category(reason)),
+            ),
+            None => (ObservationOutcome::Pass, None),
+        };
+        let mut event = RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::ProtocolCompatibility,
+            outcome,
+            TargetHealth::NotEvaluated,
+            failure_category,
+            Some(EvidenceKind::DerivedSelection),
+        );
+        event.backend = Some(observation_backend_for_config(config));
+        pipeline_events.push(event);
+    }
+    write_runtime_observations(pipeline_events);
+
     let before_cheap_compatibility = configs.len();
     let mut cheap_rejection_records = Vec::<Value>::new();
     configs.retain(|config| {
-        let Some(reason) = cheap_compatibility_rejection_reason(config) else {
+        let Some(reason) = compatibility_rejections.get(config).copied() else {
             return true;
         };
         let source_count = config_sources
             .get(config)
-            .map(|sources| sources.len())
+            .map(|sources| sources.1.len())
             .unwrap_or(0);
         cheap_rejection_records.push(compatibility_rejection_artifact_record(
             config,
@@ -1096,6 +1365,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut seen_http_candidates = HashSet::with_capacity(http_handshake_candidates.len());
     http_handshake_candidates.retain(|config| seen_http_candidates.insert(dedup_key(config)));
 
+    let http_candidate_set = http_handshake_candidates.iter().cloned().collect::<HashSet<_>>();
+    let mut eligibility_events = Vec::with_capacity(configs.len());
+    for config in &configs {
+        let eligible = http_candidate_set.contains(config);
+        let mut event = RuntimeObservationEvent::new(
+            config,
+            named_config_sources.get(config),
+            ObservationStage::CandidateEligibility,
+            if eligible { ObservationOutcome::Pass } else { ObservationOutcome::NotTested },
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DerivedSelection),
+        );
+        if eligible {
+            event.backend = Some(observation_backend_for_config(config));
+        }
+        eligibility_events.push(event);
+    }
+    write_runtime_observations(eligibility_events);
+
     let unique_http_probe_count = http_handshake_candidates
         .iter()
         .map(|config| dedup_key(config))
@@ -1110,8 +1399,90 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         HTTP_HANDSHAKE_MAX_LATENCY_MS
     );
 
-    let (http_probe_results, singbox_http_passed_keys) =
-        test_http_handshakes(&http_handshake_candidates).await?;
+    let http_probe_results = match test_http_handshakes(&http_handshake_candidates).await {
+        Ok((results, passed)) => {
+            let mut events = Vec::with_capacity(http_handshake_candidates.len());
+            for config in &http_handshake_candidates {
+                let mut event = if let Some(metrics) = results.get(config).filter(|metrics| {
+                    metrics.successes > 0 && !metrics.successful_targets.is_empty()
+                }) {
+                    let fallback_target = metrics
+                        .successful_targets
+                        .iter()
+                        .find(|target| target.as_str() == HTTP_HANDSHAKE_FALLBACK_TARGET);
+                    let target = fallback_target.or_else(|| metrics.successful_targets.first());
+                    let used_fallback = fallback_target.is_some();
+                    let mut event = RuntimeObservationEvent::new(
+                        config,
+                        named_config_sources.get(config),
+                        ObservationStage::HttpHandshake,
+                        ObservationOutcome::Pass,
+                        TargetHealth::Healthy,
+                        None,
+                        Some(EvidenceKind::DirectProbe),
+                    );
+                    event.target_identity = target.cloned();
+                    event.target_profile = if used_fallback {
+                        TargetProfile::HttpHandshakeFallback
+                    } else {
+                        TargetProfile::HttpHandshakePrimary
+                    };
+                    event.probe_profile = Some(if used_fallback {
+                        ProbeProfile::HttpFallback204
+                    } else {
+                        ProbeProfile::HttpHandshake204
+                    });
+                    event.backend = Some(observation_backend_for_config(config));
+                    event.attempts = u32::try_from(metrics.attempts).unwrap_or(u32::MAX);
+                    event.successes = u32::try_from(metrics.successes).unwrap_or(u32::MAX);
+                    event.median_latency_ms = (metrics.median_ms.is_finite()
+                        && metrics.median_ms >= 0.0)
+                        .then_some(metrics.median_ms);
+                    event.jitter_ms = (metrics.jitter_ms.is_finite()
+                        && metrics.jitter_ms >= 0.0)
+                        .then_some(metrics.jitter_ms);
+                    event
+                } else {
+                    let mut event = RuntimeObservationEvent::new(
+                        config,
+                        named_config_sources.get(config),
+                        ObservationStage::HttpHandshake,
+                        ObservationOutcome::Unknown,
+                        TargetHealth::Unknown,
+                        Some(FailureCategory::MeasurementIncomplete),
+                        Some(EvidenceKind::DirectProbe),
+                    );
+                    event.backend = Some(observation_backend_for_config(config));
+                    event.probe_profile = Some(ProbeProfile::HttpHandshake204);
+                    event
+                };
+                events.push(event);
+            }
+            write_runtime_observations(events);
+            (results, passed)
+        }
+        Err(_) => {
+            let events = http_handshake_candidates
+                .iter()
+                .map(|config| {
+                    let mut event = RuntimeObservationEvent::new(
+                        config,
+                        named_config_sources.get(config),
+                        ObservationStage::HttpHandshake,
+                        ObservationOutcome::Unknown,
+                        TargetHealth::Unknown,
+                        Some(FailureCategory::MeasurementError),
+                        Some(EvidenceKind::DirectProbe),
+                    );
+                    event.backend = Some(observation_backend_for_config(config));
+                    event
+                })
+                .collect();
+            write_runtime_observations(events);
+            return Err("HTTP-handshake validation could not complete".into());
+        }
+    };
+    let (http_probe_results, singbox_http_passed_keys) = http_probe_results;
     let mut http_latency_by_key = HashMap::<String, u64>::with_capacity(http_probe_results.len());
     for (config, metrics) in &http_probe_results {
         if metrics.median_ms.is_finite() && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS {
@@ -1178,6 +1549,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     deferred_transport_candidates.retain(|config| http_passed_keys.contains(&dedup_key(config)));
 
     let light_candidates = light_candidate_configs(&ranked_working_configs);
+
+    let light_candidate_set = light_candidates.iter().cloned().collect::<HashSet<_>>();
+    let mut light_compatibility_events = Vec::with_capacity(http_handshake_candidates.len());
+    for config in &http_handshake_candidates {
+        let outcome = if !http_probe_results.contains_key(config) {
+            ObservationOutcome::NotTested
+        } else if light_candidate_set.contains(config) {
+            ObservationOutcome::Pass
+        } else {
+            ObservationOutcome::Fail
+        };
+        let failure_category = (outcome == ObservationOutcome::Fail)
+            .then_some(FailureCategory::ConsumerIncompatible);
+        let mut event = RuntimeObservationEvent::new(
+            config,
+            named_config_sources.get(config),
+            ObservationStage::LightConsumerCompatibility,
+            outcome,
+            TargetHealth::NotEvaluated,
+            failure_category,
+            Some(EvidenceKind::DerivedSelection),
+        );
+        event.backend = Some(observation_backend_for_config(config));
+        light_compatibility_events.push(event);
+    }
+    write_runtime_observations(light_compatibility_events);
 
     let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();
     deferred_transport_candidates.retain(|config| selected_light_candidates.contains(config));

@@ -1033,10 +1033,10 @@ impl ObservationStage {
             Self::SourceDiscovery => 0,
             Self::Parse => 1,
             Self::ProtocolCompatibility => 2,
-            Self::LightConsumerCompatibility => 3,
-            Self::TransportReachability => 4,
-            Self::CandidateEligibility => 5,
-            Self::HttpHandshake => 6,
+            Self::TransportReachability => 3,
+            Self::CandidateEligibility => 4,
+            Self::HttpHandshake => 5,
+            Self::LightConsumerCompatibility => 6,
             Self::LightPrecheck => 7,
             Self::StrictValidation => 8,
             Self::Stability1MiB => 9,
@@ -1193,9 +1193,19 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
                         "candidate advanced after a non-pass validation outcome".to_string()
                     );
                 }
-                previous_stage_blocked |= record.outcome != ObservationOutcome::Pass;
+                previous_stage_blocked |= matches!(
+                    record.outcome,
+                    ObservationOutcome::Fail
+                        | ObservationOutcome::Unknown
+                        | ObservationOutcome::TargetUnavailable
+                );
             } else {
-                previous_stage_blocked |= record.outcome != ObservationOutcome::Pass;
+                previous_stage_blocked |= matches!(
+                    record.outcome,
+                    ObservationOutcome::Fail
+                        | ObservationOutcome::Unknown
+                        | ObservationOutcome::TargetUnavailable
+                );
             }
             previous_stage = Some(stage);
         }
@@ -2062,7 +2072,68 @@ mod tests {
         let later = key.create_record(later_input).unwrap();
         assert!(super::validate_stage_transitions(&[transport, failure, later]).is_err());
 
-        let mut regressed_input = test_input(config, 1_800_000_003);
+        let mut skipped_input = test_input(config, 1_800_000_000);
+        skipped_input.stage = ObservationStage::TransportReachability;
+        skipped_input.outcome = ObservationOutcome::NotTested;
+        skipped_input.target_profile = TargetProfile::None;
+        skipped_input.target_health = TargetHealth::NotEvaluated;
+        skipped_input.attempts = 0;
+        skipped_input.successes = 0;
+        skipped_input.median_latency_ms = None;
+        skipped_input.jitter_ms = None;
+        let skipped_transport = key.create_record(skipped_input).unwrap();
+
+        let mut deferred_handshake_input = test_input(config, 1_800_000_001);
+        deferred_handshake_input.stage = ObservationStage::HttpHandshake;
+        deferred_handshake_input.target_profile = TargetProfile::HttpHandshakePrimary;
+        deferred_handshake_input.target_health = TargetHealth::Healthy;
+        deferred_handshake_input.target_identity = Some("https://target-deferred.invalid/");
+        let deferred_handshake = key.create_record(deferred_handshake_input).unwrap();
+        assert!(super::validate_stage_transitions(&[
+            skipped_transport,
+            deferred_handshake
+        ])
+        .is_ok());
+
+        let mut unknown_transport_input = test_input(config, 1_800_000_002);
+        unknown_transport_input.stage = ObservationStage::TransportReachability;
+        unknown_transport_input.outcome = ObservationOutcome::Unknown;
+        unknown_transport_input.target_profile = TargetProfile::None;
+        unknown_transport_input.target_health = TargetHealth::Unknown;
+        unknown_transport_input.failure_category = Some(FailureCategory::MeasurementError);
+        unknown_transport_input.successes = 0;
+        unknown_transport_input.median_latency_ms = None;
+        unknown_transport_input.jitter_ms = None;
+        let unknown_transport = key.create_record(unknown_transport_input).unwrap();
+
+        let mut skipped_handshake_input = test_input(config, 1_800_000_003);
+        skipped_handshake_input.stage = ObservationStage::HttpHandshake;
+        skipped_handshake_input.outcome = ObservationOutcome::NotTested;
+        skipped_handshake_input.target_health = TargetHealth::NotEvaluated;
+        skipped_handshake_input.attempts = 0;
+        skipped_handshake_input.successes = 0;
+        skipped_handshake_input.median_latency_ms = None;
+        skipped_handshake_input.jitter_ms = None;
+        let skipped_handshake = key.create_record(skipped_handshake_input).unwrap();
+        assert!(super::validate_stage_transitions(&[
+            unknown_transport.clone(),
+            skipped_handshake.clone()
+        ])
+        .is_ok());
+
+        let mut invalid_advance_input = test_input(config, 1_800_000_004);
+        invalid_advance_input.stage = ObservationStage::HttpHandshake;
+        invalid_advance_input.target_profile = TargetProfile::HttpHandshakePrimary;
+        invalid_advance_input.target_health = TargetHealth::Healthy;
+        invalid_advance_input.target_identity = Some("https://target-invalid-advance.invalid/");
+        let invalid_advance = key.create_record(invalid_advance_input).unwrap();
+        assert!(super::validate_stage_transitions(&[
+            unknown_transport,
+            invalid_advance
+        ])
+        .is_err());
+
+        let mut regressed_input = test_input(config, 1_800_000_005);
         regressed_input.stage = ObservationStage::TransportReachability;
         regressed_input.target_profile = TargetProfile::None;
         let regressed = key.create_record(regressed_input).unwrap();
