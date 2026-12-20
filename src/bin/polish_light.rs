@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use blake2::{digest::consts::U32, Blake2b, Digest};
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::light_training::{
@@ -587,6 +588,49 @@ fn observation_backend(config: &str) -> ObservationBackend {
     }
 }
 
+
+fn load_light_source_identities(path: &Path) -> HashMap<String, String> {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(Value::Object(source_map)) = serde_json::from_str::<Value>(&contents) else {
+        return HashMap::new();
+    };
+
+    source_map
+        .into_iter()
+        .filter_map(|(config, value)| {
+            let Value::Array(values) = value else {
+                return None;
+            };
+            let mut sources = values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|source| !source.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            sources.sort_unstable();
+            sources.dedup();
+            if sources.is_empty() {
+                return None;
+            }
+
+            let mut hasher = Blake2b::<U32>::new();
+            for source in sources {
+                hasher.update((source.len() as u64).to_be_bytes());
+                hasher.update(source.as_bytes());
+            }
+            let identity = hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            Some((config, identity))
+        })
+        .collect()
+}
+
 fn observation_metric_count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
@@ -595,6 +639,43 @@ fn observation_metric_count(value: usize) -> u32 {
 fn create_light_observation_record(
     store: &ObservationStore,
     config: &str,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    stage: ObservationStage,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    outcome: ObservationOutcome,
+    evidence_kind: Option<EvidenceKind>,
+    metrics: Option<&ProxyMetrics>,
+    target_health_evidence: Option<&TargetHealthEvidence>,
+    failure_category: Option<FailureCategory>,
+    probe_vantage: Option<&ProbeVantage>,
+) -> Result<ObservationRecord, String> {
+    create_light_observation_record_with_source(
+        store,
+        config,
+        None,
+        run_id,
+        observed_at,
+        backend,
+        stage,
+        target_profile,
+        probe_profile,
+        outcome,
+        evidence_kind,
+        metrics,
+        target_health_evidence,
+        failure_category,
+        probe_vantage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_light_observation_record_with_source(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
     run_id: &str,
     observed_at: u64,
     backend: ObservationBackend,
@@ -716,7 +797,7 @@ fn create_light_observation_record(
                 })?;
             if evidence.target_count == 0 || evidence.target_success_count != 0 {
                 return Err(
-                    "target-unavailable outcome has inconsistent target samples".to_string(),,
+                    "target-unavailable outcome has inconsistent target samples".to_string(),
                 );
             }
             (
@@ -791,13 +872,14 @@ fn create_light_observation_record(
     store.create_record_with_metadata(
         ObservationInput {
             config,
-            source_identity: None,
+            source_identity,
             target_identity: metrics
                 .and_then(|value| value.successful_targets.first())
                 .map(String::as_str),
             pipeline_version: Some("2"),
             validator_version: Some("2"),
-            model_version: None,
+            model_version: (stage == ObservationStage::PublicationEligibility)
+                .then_some("lightgbm-v5"),
             target_version: None,
             probe_profile,
             run_id: Some(run_id),
@@ -933,6 +1015,8 @@ async fn write_observation_v2_and_adapt_rows(
     );
     let stability_target_health = transfer_target_health;
     let stream_target_health = transfer_target_health;
+    let source_identities =
+        load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
 
     let mut candidate_order = Vec::new();
     let mut seen_candidates = HashSet::new();
@@ -961,6 +1045,7 @@ async fn write_observation_v2_and_adapt_rows(
     let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(4));
     for config in &candidate_order {
         let backend = observation_backend(config);
+        let source_identity = source_identities.get(config).map(String::as_str);
         let precheck_metrics = global_metadata.get(config);
         let precheck_was_tested = precheck_tested.contains(config) || precheck_metrics.is_some();
         let precheck_stage = classify_light_stage(
@@ -991,9 +1076,10 @@ async fn write_observation_v2_and_adapt_rows(
         let precheck_vantage = (precheck_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
-        let precheck_record = match create_light_observation_record(
+        let precheck_record = match create_light_observation_record_with_source(
             &store,
             config,
+            source_identity,
             &run_id,
             observed_at,
             backend,
@@ -1028,9 +1114,10 @@ async fn write_observation_v2_and_adapt_rows(
         let stability_vantage = (stability_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
-        let stability_record = match create_light_observation_record(
+        let stability_record = match create_light_observation_record_with_source(
             &store,
             config,
+            source_identity,
             &run_id,
             observed_at,
             backend,
@@ -1065,9 +1152,10 @@ async fn write_observation_v2_and_adapt_rows(
         let stream_vantage = (stream_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
-        let stream_record = match create_light_observation_record(
+        let stream_record = match create_light_observation_record_with_source(
             &store,
             config,
+            source_identity,
             &run_id,
             observed_at,
             backend,
@@ -1100,9 +1188,10 @@ async fn write_observation_v2_and_adapt_rows(
             };
             let failure_category = (selected_outcome == ObservationOutcome::Fail)
                 .then_some(FailureCategory::SelectionPolicyRejected);
-            let publication_record = match create_light_observation_record(
+            let publication_record = match create_light_observation_record_with_source(
                 &store,
                 config,
+                source_identity,
                 &run_id,
                 observed_at,
                 backend,
@@ -6954,6 +7043,32 @@ mod tests {
         let config =
             "vless://private-user:private-password@proxy-secret.internal:443?security=tls#private-label";
         let run_id = "observation-test-run_1";
+        let source_map_path = std::env::temp_dir().join(format!(
+            "proxyrift-light-source-map-{}-{nonce}.json",
+            std::process::id()
+        ));
+        let source_a = "https://source-a.invalid/subscriptions.txt";
+        let source_b = "https://source-b.invalid/subscriptions.txt";
+        let mut source_map = serde_json::Map::new();
+        source_map.insert(
+            config.to_string(),
+            Value::Array(vec![
+                Value::String(source_b.to_string()),
+                Value::String(source_a.to_string()),
+            ]),
+        );
+        std::fs::write(
+            &source_map_path,
+            serde_json::to_vec(&Value::Object(source_map)).unwrap(),
+        )
+        .unwrap();
+        let source_identity = super::load_light_source_identities(&source_map_path)
+            .remove(config)
+            .unwrap();
+        let _ = std::fs::remove_file(&source_map_path);
+        assert_eq!(source_identity.len(), 64);
+        assert!(!source_identity.contains("source-a"));
+        assert!(!source_identity.contains("source-b"));
         let precheck_metrics = ProxyMetrics {
             successes: 2,
             attempts: 2,
@@ -6986,9 +7101,10 @@ mod tests {
         };
 
         let records = vec![
-            super::create_light_observation_record(
+            super::create_light_observation_record_with_source(
                 &store,
                 config,
+                Some(&source_identity),
                 run_id,
                 now,
                 super::ObservationBackend::SingBox,
@@ -7212,6 +7328,11 @@ mod tests {
             .unwrap();
         assert_eq!(precheck_record.target_count, Some(2));
         assert_eq!(precheck_record.target_success_count, Some(2));
+        assert!(precheck_record.source_fingerprint.is_some());
+        assert_eq!(
+            precheck_record.source_fingerprint,
+            Some(store.key().source_fingerprint(&source_identity).unwrap())
+        );
         let stability_record = stored
             .iter()
             .find(|record| {
@@ -7383,6 +7504,8 @@ mod tests {
             "precheck-secret.invalid",
             "stability-secret-a.invalid",
             "stream-secret.invalid",
+            "https://source-a.invalid/subscriptions.txt",
+            "https://source-b.invalid/subscriptions.txt",
             "failed-user",
             "failed-password",
             "failed-secret.invalid",
