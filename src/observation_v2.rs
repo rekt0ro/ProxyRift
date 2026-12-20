@@ -125,8 +125,8 @@ pub struct ObservationKey {
 
 impl ObservationKey {
     pub fn from_secret(secret: &str) -> Result<Self, String> {
-        if secret.len() < 32 || secret.trim() != secret || secret.chars().any(char::is_control) {
-            return Err("Observation HMAC key must contain at least 32 non-whitespace bytes and no control characters".to_string());
+        if secret.len() < 32 || secret.chars().any(|character| character.is_whitespace() || character.is_control()) {
+            return Err("Observation HMAC key must contain at least 32 bytes and no whitespace or control characters".to_string());
         }
 
         let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
@@ -867,6 +867,14 @@ pub fn append_jsonl(
     Ok(accepted)
 }
 
+pub fn key_scoped_store_path(path: &Path, key: &ObservationKey) -> Result<std::path::PathBuf, String> {
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "Observation store path must have a valid file name".to_string())?;
+    Ok(path.with_file_name(format!("{file_name}.{}", key.key_id())))
+}
+
 pub fn now_unix_seconds() -> Result<u64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1015,6 +1023,22 @@ mod tests {
         assert!(ObservationKey::from_secret("too-short").is_err());
         assert!(ObservationKey::from_secret(&"a".repeat(32)).is_ok());
         assert!(ObservationKey::from_secret(&format!("{}\n", "a".repeat(32))).is_err());
+        assert!(ObservationKey::from_secret(&format!("{} {}", "a".repeat(16), "b".repeat(16))).is_err());
+    }
+
+    #[test]
+    fn keyed_store_paths_separate_hmac_key_rotations() {
+        let path = std::path::Path::new("subscriptions/observations-v2.jsonl");
+        let first = test_key(&"a".repeat(48));
+        let second = test_key(&"b".repeat(48));
+        let first_path = super::key_scoped_store_path(path, &first).unwrap();
+        let second_path = super::key_scoped_store_path(path, &second).unwrap();
+
+        assert_ne!(first_path, second_path);
+        assert!(first_path.to_string_lossy().contains(first.key_id()));
+        assert!(second_path.to_string_lossy().contains(second.key_id()));
+        assert_eq!(first_path.parent(), path.parent());
+        assert!(super::key_scoped_store_path(std::path::Path::new("/"), &first).is_err());
     }
 
     #[test]
