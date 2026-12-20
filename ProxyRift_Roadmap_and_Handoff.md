@@ -822,6 +822,42 @@ Operational interpretation:
 
 This clarification records the user's explicit confirmation of the external one-hour cadence. It does not change the workflow, its schedule, publication policy, or any production behavior.
 
+### 13.13 Live Phase 0 continuation attempt — 2026-12-20
+
+This section records a fresh continuation attempt after the hourly scheduler clarification. It updates live refs and execution limitations; it does not change Phase 0 acceptance or production behavior.
+
+**Live branch state:**
+
+| Item | Verified state |
+|---|---|
+| `main` HEAD | `a9a337df3349843df5a62de34423d06e0cc7a54e` |
+| `test` HEAD before this handoff update | `07d899739671879ce0c1e88b2e76d57324510209` |
+| `test` parent | `8a8d5b4fb002a0d0c2a091847cd98c5fa3954c92` |
+| `test` commit message | `Document hourly cron-job.org refresh schedule` |
+| Commit signature | GitHub reports GPG verification valid. |
+| Merge base | `d840fc9f7fe964e97c286e1f0b2c155d07bff77a` |
+| Relationship | Diverged: `test` ahead by four commits and behind by one relative to `main`. |
+| Unique `test` commits | `69978fff...`, `c1e07500...`, `8a8d5b4f...`, `07d89973...` |
+| Unique `main` commit | `a9a337df...`, the routine subscription/validation-state snapshot. |
+| Differing paths | The 13 subscription/state files under `subscriptions/*`, plus the canonical handoff which exists only on `test`. |
+| Handoff on `main` | Confirmed absent. |
+
+The most recent Sign commits run is `50630938517` for `07d89973...`; it completed successfully. Its `Sign and push commit` step was skipped because the commit was already signed. This is signing verification, not functional CI. Earlier signing attempts for the preceding handoff commits were cancelled and do not indicate functional test failures.
+
+**Latest routine refresh:**
+
+The latest `Update Configs` workflow run visible in Actions history remains `50625371057`, triggered by `workflow_dispatch` on `main`, completed successfully. Its production snapshot remains `a9a337df...`; Collect & Validate, Cleanup Caches, and Complete Update Configs Status succeeded; output preparation and publishing succeeded; Light state-only publishing was skipped. No newer hourly Update Configs run was present in the Actions history inspected at 2026-12-20 13:26 UTC. Continue to treat the hourly cron-job.org dispatch as automatic and inspect the actual latest run at each session; do not ask the user to dispatch or reconfirm it.
+
+**Checkout and test execution attempt:**
+
+- Re-checked available runtime paths. No ProxyRift repository clone or `.git` directory is present; only handoff documents and previously downloaded workflow artifacts are mounted.
+- Retried `git ls-remote https://github.com/rekt0ro/ProxyRift.git refs/heads/main refs/heads/test`. It failed with `Could not resolve host: github.com`.
+- A source archive could not be obtained in this runtime either. Therefore the exact local branch/worktree status, staged and unstaged diffs, and local test outcomes remain unavailable. No claim of a clean worktree is made.
+- The GitHub connector can read files, refs, commits, rulesets, Actions runs, jobs, and artifacts, but does not expose a workflow-dispatch operation in this session. Although `.github/workflows/validate.yml` declares `workflow_dispatch`, a fresh CI-equivalent run on `test` could not be started through the available connection.
+- No golden fixtures were added and no tests are claimed as executed. This avoids committing unexecuted changes while the repository workspace and test execution path are unavailable.
+
+**Acceptance state:** Phase 0 remains IN PROGRESS / NOT ACCEPTED. Existing output contracts and current shared-gate behavior remain documented in Sections 13.3–13.4 and 13.11. The remaining blockers are unchanged: obtain an executable checkout or CI-capable workspace at the verified `test` HEAD; capture Git status and full diffs; add sanitized golden consumer-contract fixtures for the eight existing output formats; run the publication/validator tests and full CI-equivalent suite; record real results. No source, workflow, subscription, threshold, model, or production behavior was changed in this continuation. `main` remained untouched.
+
 ## 14. Mandatory handoff continuity, branch ownership, and phase verification
 
 This section is an operational rule for every future chat, agent, or contributor working on ProxyRift. It overrides any stale "next action" wording in an older handoff snapshot.
@@ -861,7 +897,7 @@ After updating the file, fetch it back from test, verify the full content and co
 
 ### 14.4 Current phase gate state
 
-- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.11. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
+- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.13. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
 - Phase 1 — NOT STARTED. Begin Observation Data Architecture V2 only after Phase 0 is formally closed. Keep it separate from the existing speed-training schema; record both successes and failures with the five distinct outcomes; protect privacy; and prove the current LightGBM speed-training path remains compatible.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
