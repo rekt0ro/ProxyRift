@@ -7,8 +7,8 @@ use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::observation_v2::{
     Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
-    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
-    ObservationStore, ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
+    ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
 };
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
@@ -292,7 +292,6 @@ async fn write_atomic(
     Ok(())
 }
 
-
 fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<String> {
     let mut sources = sources?.iter().collect::<Vec<_>>();
     sources.sort_unstable();
@@ -331,23 +330,16 @@ fn create_transport_observation_record(
     latency_ms: Option<u64>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
-    let (outcome, attempts, successes, median_latency_ms, failure_category) =
-        match latency_ms {
-            Some(latency) => (
-                ObservationOutcome::Pass,
-                1,
-                1,
-                Some(latency as f64),
-                None,
-            ),
-            None => (
-                ObservationOutcome::Unknown,
-                1,
-                0,
-                None,
-                Some(FailureCategory::MeasurementError),
-            ),
-        };
+    let (outcome, attempts, successes, median_latency_ms, failure_category) = match latency_ms {
+        Some(latency) => (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None),
+        None => (
+            ObservationOutcome::Unknown,
+            1,
+            0,
+            None,
+            Some(FailureCategory::MeasurementError),
+        ),
+    };
     store.create_record_with_metadata(
         ObservationInput {
             config,
@@ -393,15 +385,16 @@ fn write_transport_observations(
         println!("[WARN] [Observation V2] Transport result count did not match the candidate count; skipping transport observations.");
         return;
     }
-    let base_path = Path::new(
-        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
-    )
-    .join("observations-v2.jsonl");
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
     let store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => return,
         Err(_) => {
-            println!("[WARN] [Observation V2] HMAC key is invalid; skipping transport observations.");
+            println!(
+                "[WARN] [Observation V2] HMAC key is invalid; skipping transport observations."
+            );
             return;
         }
     };
@@ -423,13 +416,19 @@ fn write_transport_observations(
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(value) => value,
         Err(_) => {
-            println!("[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it.");
+            println!(
+                "[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it."
+            );
             None
         }
     };
 
     let mut records = Vec::new();
-    for (config, latency_ms) in configs.iter().zip(transport_results.iter()).take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+    for (config, latency_ms) in configs
+        .iter()
+        .zip(transport_results.iter())
+        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+    {
         if deferred_candidates.contains(config) || transport_probe_key(config).is_none() {
             continue;
         }
@@ -2613,7 +2612,10 @@ mod tests {
         assert_eq!(pass.target_health, TargetHealth::NotEvaluated);
         assert_eq!(unknown.outcome, ObservationOutcome::Unknown);
         assert_eq!(unknown.target_health, TargetHealth::NotEvaluated);
-        assert_eq!(unknown.failure_category, Some(FailureCategory::MeasurementError));
+        assert_eq!(
+            unknown.failure_category,
+            Some(FailureCategory::MeasurementError)
+        );
         for record in [pass, unknown] {
             store.key().verify_record(&record).unwrap();
             let serialized = serde_json::to_string(&record).unwrap();
