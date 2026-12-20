@@ -1757,8 +1757,11 @@ mod tests {
         let original = serde_json::to_string(&record).unwrap();
         let mut tampered = record.clone();
         tampered.successes += 1;
-        fs::write(store.path(), format!("{}\n", serde_json::to_string(&tampered).unwrap()))
-            .unwrap();
+        fs::write(
+            store.path(),
+            format!("{}\n", serde_json::to_string(&tampered).unwrap()),
+        )
+        .unwrap();
         assert!(store.read(now).is_err());
         assert_eq!(
             fs::read_to_string(store.path()).unwrap(),
