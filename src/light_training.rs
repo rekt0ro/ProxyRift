@@ -976,8 +976,7 @@ mod tests {
             super::ObservationOutcome::Unknown,
             super::ObservationOutcome::TargetUnavailable,
         ] {
-            let mut records =
-                successful_observation_records(&key, config, "test-run-2", now);
+            let mut records = successful_observation_records(&key, config, "test-run-2", now);
             records[0] = observation_record(
                 &key,
                 config,
