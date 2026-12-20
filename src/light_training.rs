@@ -745,38 +745,70 @@ mod tests {
         }
     }
 
-    fn observation_input<'a>(
-        config: &'a str,
-        stage: super::ObservationStage,
+    fn observation_record(
+        key: &super::ObservationKey,
+        config: &str,
+        run_id: &str,
         observed_at: u64,
+        stage: super::ObservationStage,
         outcome: super::ObservationOutcome,
-    ) -> super::observation_v2::ObservationInput<'a> {
-        unreachable!()
-    }
-
-    #[test]
-    fn observation_v2_adapter_preserves_only_complete_successful_legacy_rows() {
-        let key = super::ObservationKey::from_secret(&"v".repeat(48)).unwrap();
-        let config = "vless://user:password@node.example:443?security=tls#private-label";
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let features = row("adapter", now).features;
-        let mut records = Vec::new();
-
-        for (stage, target_profile) in [
-            (
-                super::ObservationStage::StrictValidation,
-                super::observation_v2::TargetProfile::HttpHandshakePrimary,
-            ),
-            (
-                super::ObservationStage::Stability1MiB,
-                super::observation_v2::TargetProfile::TransferStabilityPool,
-            ),
-            (
-                super::ObservationStage::SustainedStream9MiB,
-                super::observation_v2::TargetProfile::SustainedStreamTargetPool,
-            ),
-        ] {
-            let input = super::observation_v2::ObservationInput {
+    ) -> super::ObservationRecord {
+        let target_profile = match stage {
+            super::ObservationStage::StrictValidation => {
+                super::observation_v2::TargetProfile::HttpHandshakePrimary
+            }
+            super::ObservationStage::Stability1MiB => {
+                super::observation_v2::TargetProfile::TransferStabilityPool
+            }
+            _ => super::observation_v2::TargetProfile::SustainedStreamTargetPool,
+        };
+        let (attempts, successes, target_health, failure_category, target_count, target_success_count) =
+            match outcome {
+                super::ObservationOutcome::Pass => (
+                    2,
+                    2,
+                    super::TargetHealth::Healthy,
+                    None,
+                    Some(2),
+                    Some(2),
+                ),
+                super::ObservationOutcome::Fail => (
+                    2,
+                    0,
+                    super::TargetHealth::Healthy,
+                    Some(super::FailureCategory::ProxyTimeout),
+                    Some(2),
+                    Some(0),
+                ),
+                super::ObservationOutcome::NotTested => (
+                    0,
+                    0,
+                    super::TargetHealth::NotEvaluated,
+                    None,
+                    None,
+                    None,
+                ),
+                super::ObservationOutcome::Unknown => (
+                    1,
+                    0,
+                    super::TargetHealth::Unknown,
+                    None,
+                    None,
+                    None,
+                ),
+                super::ObservationOutcome::TargetUnavailable => (
+                    1,
+                    0,
+                    super::TargetHealth::Unavailable,
+                    Some(super::FailureCategory::TargetUnavailable),
+                    Some(1),
+                    Some(0),
+                ),
+            };
+        let sustained_pass = stage == super::ObservationStage::SustainedStream9MiB
+            && outcome == super::ObservationOutcome::Pass;
+        key.create_record_with_metadata(
+            super::observation_v2::ObservationInput {
                 config,
                 source_identity: Some("source-identity"),
                 target_identity: None,
@@ -785,43 +817,70 @@ mod tests {
                 model_version: None,
                 target_version: Some("target-1"),
                 probe_profile: None,
-                run_id: Some("test-run-1"),
-                observed_at: now,
+                run_id: Some(run_id),
+                observed_at,
                 attempt_index: 0,
                 stage,
-                outcome: super::ObservationOutcome::Pass,
+                outcome,
                 target_profile,
-                target_health: super::TargetHealth::Healthy,
+                target_health,
                 backend: Some(super::observation_v2::Backend::SingBox),
-                failure_category: None,
-                attempts: 2,
-                successes: 2,
-                median_latency_ms: Some(50.0),
-                jitter_ms: Some(2.0),
-                throughput_kbps: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(42_000.0),
-                bytes_transferred: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(9 * 1_048_576),
-                duration_ms: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(1_800.0),
-            };
-            records.push(
-                key.create_record_with_metadata(
-                    input,
-                    super::observation_v2::ObservationMetadata {
-                        evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                        target_count: Some(2),
-                        target_success_count: Some(2),
-                        ..super::observation_v2::ObservationMetadata::default()
-                    },
-                )
-                .unwrap(),
-            );
-        }
+                failure_category,
+                attempts,
+                successes,
+                median_latency_ms: (outcome == super::ObservationOutcome::Pass).then_some(50.0),
+                jitter_ms: (outcome == super::ObservationOutcome::Pass).then_some(2.0),
+                throughput_kbps: sustained_pass.then_some(42_000.0),
+                bytes_transferred: sustained_pass.then_some(9 * 1_048_576),
+                duration_ms: sustained_pass.then_some(1_800.0),
+            },
+            super::observation_v2::ObservationMetadata {
+                evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
+                target_count,
+                target_success_count,
+                ..super::observation_v2::ObservationMetadata::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn successful_observation_records(
+        key: &super::ObservationKey,
+        config: &str,
+        run_id: &str,
+        now: u64,
+    ) -> Vec<super::ObservationRecord> {
+        [
+            super::ObservationStage::StrictValidation,
+            super::ObservationStage::Stability1MiB,
+            super::ObservationStage::SustainedStream9MiB,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, stage)| {
+            observation_record(
+                key,
+                config,
+                run_id,
+                now + index as u64,
+                stage,
+                super::ObservationOutcome::Pass,
+            )
+        })
+        .collect()
+    }
+
+    #[test]
+    fn observation_v2_adapter_preserves_only_complete_successful_legacy_rows() {
+        let key = super::ObservationKey::from_secret(&"v".repeat(48)).unwrap();
+        let config = "vless://user:password@node.example:443?security=tls#private-label";
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let features = row("adapter", now).features;
+        let records = successful_observation_records(&key, config, "test-run-1", now);
 
         let adapted =
             super::adapt_observation_v2_speed_row(&key, &records, features).unwrap().unwrap();
-        assert_eq!(adapted.observed_at, now);
+        assert_eq!(adapted.observed_at, now + 2);
         assert_eq!(adapted.run_id.as_deref(), Some("test-run-1"));
         assert_eq!(adapted.features.len(), FEATURE_COUNT);
         assert!(adapted.strict_pass);
@@ -864,120 +923,16 @@ mod tests {
             super::ObservationOutcome::Unknown,
             super::ObservationOutcome::TargetUnavailable,
         ] {
-            let mut records = Vec::new();
-            for (index, stage) in [
+            let mut records =
+                successful_observation_records(&key, config, "test-run-2", now);
+            records[0] = observation_record(
+                &key,
+                config,
+                "test-run-2",
+                now,
                 super::ObservationStage::StrictValidation,
-                super::ObservationStage::Stability1MiB,
-                super::ObservationStage::SustainedStream9MiB,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let is_non_pass = index == 0;
-                let effective_outcome = if is_non_pass {
-                    outcome
-                } else {
-                    super::ObservationOutcome::Pass
-                };
-                let (attempts, successes, target_health, failure_category, target_count, target_success_count) =
-                    match effective_outcome {
-                        super::ObservationOutcome::Pass => (
-                            2,
-                            2,
-                            super::TargetHealth::Healthy,
-                            None,
-                            Some(2),
-                            Some(2),
-                        ),
-                        super::ObservationOutcome::Fail => (
-                            2,
-                            0,
-                            super::TargetHealth::Healthy,
-                            Some(super::FailureCategory::ProxyTimeout),
-                            Some(2),
-                            Some(0),
-                        ),
-                        super::ObservationOutcome::NotTested => (
-                            0,
-                            0,
-                            super::TargetHealth::NotEvaluated,
-                            None,
-                            None,
-                            None,
-                        ),
-                        super::ObservationOutcome::Unknown => (
-                            1,
-                            0,
-                            super::TargetHealth::Unknown,
-                            None,
-                            None,
-                            None,
-                        ),
-                        super::ObservationOutcome::TargetUnavailable => (
-                            1,
-                            0,
-                            super::TargetHealth::Unavailable,
-                            Some(super::FailureCategory::TargetUnavailable),
-                            Some(1),
-                            Some(0),
-                        ),
-                    };
-                let target_profile = match stage {
-                    super::ObservationStage::StrictValidation => {
-                        super::observation_v2::TargetProfile::HttpHandshakePrimary
-                    }
-                    super::ObservationStage::Stability1MiB => {
-                        super::observation_v2::TargetProfile::TransferStabilityPool
-                    }
-                    _ => super::observation_v2::TargetProfile::SustainedStreamTargetPool,
-                };
-                let input = super::observation_v2::ObservationInput {
-                    config,
-                    source_identity: Some("source-identity"),
-                    target_identity: None,
-                    pipeline_version: Some("pipeline-1"),
-                    validator_version: Some("validator-1"),
-                    model_version: None,
-                    target_version: Some("target-1"),
-                    probe_profile: None,
-                    run_id: Some("test-run-2"),
-                    observed_at: now + index as u64,
-                    attempt_index: 0,
-                    stage,
-                    outcome: effective_outcome,
-                    target_profile,
-                    target_health,
-                    backend: Some(super::observation_v2::Backend::SingBox),
-                    failure_category,
-                    attempts,
-                    successes,
-                    median_latency_ms: (effective_outcome == super::ObservationOutcome::Pass)
-                        .then_some(50.0),
-                    jitter_ms: (effective_outcome == super::ObservationOutcome::Pass)
-                        .then_some(2.0),
-                    throughput_kbps: (stage == super::ObservationStage::SustainedStream9MiB
-                        && effective_outcome == super::ObservationOutcome::Pass)
-                        .then_some(42_000.0),
-                    bytes_transferred: (stage == super::ObservationStage::SustainedStream9MiB
-                        && effective_outcome == super::ObservationOutcome::Pass)
-                        .then_some(9 * 1_048_576),
-                    duration_ms: (stage == super::ObservationStage::SustainedStream9MiB
-                        && effective_outcome == super::ObservationOutcome::Pass)
-                        .then_some(1_800.0),
-                };
-                records.push(
-                    key.create_record_with_metadata(
-                        input,
-                        super::observation_v2::ObservationMetadata {
-                            evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                            target_count,
-                            target_success_count,
-                            ..super::observation_v2::ObservationMetadata::default()
-                        },
-                    )
-                    .unwrap(),
-                );
-            }
+                outcome,
+            );
             let result = super::adapt_observation_v2_speed_row(&key, &records, features.clone());
             assert!(result.map(|row| row.is_none()).unwrap_or(true));
         }
@@ -989,194 +944,32 @@ mod tests {
         let config = "socks5://node.example:1080";
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let features = row("mixed", now).features;
-        let mut records = Vec::new();
-        for (index, stage) in [
-            super::ObservationStage::StrictValidation,
+        let records = successful_observation_records(&key, config, "test-run-3", now);
+
+        let mut mixed = records.clone();
+        mixed[1] = observation_record(
+            &key,
+            "socks5://other.example:1080",
+            "test-run-3",
+            now + 1,
             super::ObservationStage::Stability1MiB,
-            super::ObservationStage::SustainedStream9MiB,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let input = super::observation_v2::ObservationInput {
-                config: if index == 0 { config } else { "socks5://other.example:1080" },
-                source_identity: Some("source-identity"),
-                target_identity: None,
-                pipeline_version: Some("pipeline-1"),
-                validator_version: Some("validator-1"),
-                model_version: None,
-                target_version: Some("target-1"),
-                probe_profile: None,
-                run_id: Some("test-run-3"),
-                observed_at: now + index as u64,
-                attempt_index: 0,
-                stage,
-                outcome: super::ObservationOutcome::Pass,
-                target_profile: super::observation_v2::TargetProfile::HttpHandshakePrimary,
-                target_health: super::TargetHealth::Healthy,
-                backend: Some(super::observation_v2::Backend::SingBox),
-                failure_category: None,
-                attempts: 1,
-                successes: 1,
-                median_latency_ms: Some(50.0),
-                jitter_ms: Some(2.0),
-                throughput_kbps: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(42_000.0),
-                bytes_transferred: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(9 * 1_048_576),
-                duration_ms: (stage == super::ObservationStage::SustainedStream9MiB)
-                    .then_some(1_800.0),
-            };
-            records.push(
-                key.create_record_with_metadata(
-                    input,
-                    super::observation_v2::ObservationMetadata {
-                        evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                        target_count: Some(1),
-                        target_success_count: Some(1),
-                        ..super::observation_v2::ObservationMetadata::default()
-                    },
-                )
-                .unwrap(),
-            );
-        }
+            super::ObservationOutcome::Pass,
+        );
         assert!(
-            super::adapt_observation_v2_speed_row(&key, &records, features.clone())
+            super::adapt_observation_v2_speed_row(&key, &mixed, features.clone())
                 .unwrap()
                 .is_none()
         );
 
-        let mut consistent = records
-            .iter()
-            .map(|record| record.clone())
-            .collect::<Vec<_>>();
-        let common = key
-            .create_record_with_metadata(
-                super::observation_v2::ObservationInput {
-                    config,
-                    source_identity: Some("source-identity"),
-                    target_identity: None,
-                    pipeline_version: Some("pipeline-1"),
-                    validator_version: Some("validator-1"),
-                    model_version: None,
-                    target_version: Some("target-1"),
-                    probe_profile: None,
-                    run_id: Some("test-run-3"),
-                    observed_at: now,
-                    attempt_index: 0,
-                    stage: super::ObservationStage::StrictValidation,
-                    outcome: super::ObservationOutcome::Pass,
-                    target_profile: super::observation_v2::TargetProfile::HttpHandshakePrimary,
-                    target_health: super::TargetHealth::Healthy,
-                    backend: Some(super::observation_v2::Backend::SingBox),
-                    failure_category: None,
-                    attempts: 1,
-                    successes: 1,
-                    median_latency_ms: Some(50.0),
-                    jitter_ms: Some(2.0),
-                    throughput_kbps: None,
-                    bytes_transferred: None,
-                    duration_ms: None,
-                },
-                super::observation_v2::ObservationMetadata {
-                    evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                    target_count: Some(1),
-                    target_success_count: Some(1),
-                    ..super::observation_v2::ObservationMetadata::default()
-                },
-            )
-            .unwrap();
-        consistent.clear();
-        let mut strict = common;
-        strict.stage = super::ObservationStage::StrictValidation;
-        let mut stability = strict.clone();
-        stability.stage = super::ObservationStage::Stability1MiB;
-        stability.observation_id = key
-            .create_record_with_metadata(
-                super::observation_v2::ObservationInput {
-                    config,
-                    source_identity: Some("source-identity"),
-                    target_identity: None,
-                    pipeline_version: Some("pipeline-1"),
-                    validator_version: Some("validator-1"),
-                    model_version: None,
-                    target_version: Some("target-1"),
-                    probe_profile: None,
-                    run_id: Some("test-run-3"),
-                    observed_at: now + 1,
-                    attempt_index: 0,
-                    stage: super::ObservationStage::Stability1MiB,
-                    outcome: super::ObservationOutcome::Pass,
-                    target_profile: super::observation_v2::TargetProfile::TransferStabilityPool,
-                    target_health: super::TargetHealth::Healthy,
-                    backend: Some(super::observation_v2::Backend::SingBox),
-                    failure_category: None,
-                    attempts: 1,
-                    successes: 1,
-                    median_latency_ms: Some(50.0),
-                    jitter_ms: Some(2.0),
-                    throughput_kbps: None,
-                    bytes_transferred: None,
-                    duration_ms: None,
-                },
-                super::observation_v2::ObservationMetadata {
-                    evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                    target_count: Some(1),
-                    target_success_count: Some(1),
-                    ..super::observation_v2::ObservationMetadata::default()
-                },
-            )
-            .unwrap()
-            .observation_id;
-        stability.observed_at = now + 1;
-        stability.target_profile = super::observation_v2::TargetProfile::TransferStabilityPool;
-        let mut sustained_input = super::observation_v2::ObservationInput {
-            config,
-            source_identity: Some("source-identity"),
-            target_identity: None,
-            pipeline_version: Some("pipeline-1"),
-            validator_version: Some("validator-1"),
-            model_version: None,
-            target_version: Some("target-1"),
-            probe_profile: None,
-            run_id: Some("test-run-3"),
-            observed_at: now + 2,
-            attempt_index: 0,
-            stage: super::ObservationStage::SustainedStream9MiB,
-            outcome: super::ObservationOutcome::Pass,
-            target_profile: super::observation_v2::TargetProfile::SustainedStreamTargetPool,
-            target_health: super::TargetHealth::Healthy,
-            backend: Some(super::observation_v2::Backend::SingBox),
-            failure_category: None,
-            attempts: 1,
-            successes: 1,
-            median_latency_ms: Some(50.0),
-            jitter_ms: Some(2.0),
-            throughput_kbps: Some(42_000.0),
-            bytes_transferred: Some(9 * 1_048_576),
-            duration_ms: Some(1_800.0),
-        };
-        let sustained = key
-            .create_record_with_metadata(
-                sustained_input,
-                super::observation_v2::ObservationMetadata {
-                    evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
-                    target_count: Some(1),
-                    target_success_count: Some(1),
-                    ..super::observation_v2::ObservationMetadata::default()
-                },
-            )
-            .unwrap();
-        consistent.extend([strict, stability, sustained]);
         let mut incomplete = features;
         incomplete.remove("protocol");
         assert!(
-            super::adapt_observation_v2_speed_row(&key, &consistent, incomplete)
+            super::adapt_observation_v2_speed_row(&key, &records, incomplete)
                 .is_err()
         );
     }
 
-\n    #[test]
+    #[test]
     fn stores_only_complete_successful_stream_samples() {
         let path = temp_path();
         let mut invalid = row("failed", 1_001);
