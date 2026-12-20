@@ -6,7 +6,7 @@ use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::observation_v2::{
-    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
+    EvidenceKind, FailureCategory, ObservationInput,
     ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
     ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
 };
@@ -312,6 +312,14 @@ fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<Stri
     )
 }
 
+fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
+    match transport_probe_key(config)? {
+        TransportProbeKey::Tcp { .. } => Some(ProbeProfile::TransportTcpConnect),
+        TransportProbeKey::Quic { .. } => Some(ProbeProfile::TransportQuicHandshake),
+        TransportProbeKey::WireGuard { .. } => Some(ProbeProfile::TransportWireGuardHandshake),
+    }
+}
+
 fn create_transport_observation_record(
     store: &ObservationStore,
     config: &str,
@@ -321,11 +329,6 @@ fn create_transport_observation_record(
     latency_ms: Option<u64>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
-    let backend = match backend_for_config(config) {
-        "xray" => ObservationBackend::Xray,
-        "fallback" => ObservationBackend::Fallback,
-        _ => ObservationBackend::SingBox,
-    };
     let (outcome, attempts, successes, median_latency_ms, failure_category) = match latency_ms {
         Some(latency) => (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None),
         None => (
@@ -345,7 +348,7 @@ fn create_transport_observation_record(
             validator_version: Some("2"),
             model_version: None,
             target_version: None,
-            probe_profile: Some(ProbeProfile::TransportTcpConnect),
+            probe_profile: transport_probe_profile(config),
             run_id: Some(run_id),
             observed_at,
             attempt_index: 0,
@@ -353,7 +356,7 @@ fn create_transport_observation_record(
             outcome,
             target_profile: TargetProfile::None,
             target_health: TargetHealth::NotEvaluated,
-            backend: Some(backend),
+            backend: None,
             failure_category,
             attempts,
             successes,
@@ -2534,7 +2537,7 @@ mod tests {
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
         wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
-        TargetHealth, MAX_SOURCE_BYTES,
+        ProbeProfile, TargetHealth, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -2566,6 +2569,36 @@ mod tests {
         assert_eq!(super::observation_source_identity(None), None);
         assert_eq!(
             super::observation_source_identity(Some(&HashSet::new())),
+            None
+        );
+    }
+
+    #[test]
+    fn transport_observation_profiles_match_native_probe_methods() {
+        assert_eq!(
+            super::transport_probe_profile("socks5://example.invalid:1080"),
+            Some(ProbeProfile::TransportTcpConnect)
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "hysteria2://secret@example.invalid:443?sni=example.invalid&alpn=h3"
+            ),
+            Some(ProbeProfile::TransportQuicHandshake)
+        );
+        assert_eq!(
+            super::transport_probe_profile("wg://192.0.2.1:51820?privatekey=a&publickey=b"),
+            Some(ProbeProfile::TransportWireGuardHandshake)
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=tls&type=kcp"
+            ),
+            None
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=none&type=quic"
+            ),
             None
         );
     }
@@ -2603,6 +2636,11 @@ mod tests {
         .expect("unknown transport observation should be valid");
 
         assert_eq!(pass.stage, ObservationStage::TransportReachability);
+        assert_eq!(
+            pass.probe_profile,
+            Some(ProbeProfile::TransportTcpConnect)
+        );
+        assert_eq!(pass.backend, None);
         assert_eq!(pass.outcome, ObservationOutcome::Pass);
         assert_eq!(pass.target_health, TargetHealth::NotEvaluated);
         assert_eq!(unknown.outcome, ObservationOutcome::Unknown);
