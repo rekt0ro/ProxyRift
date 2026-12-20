@@ -5568,11 +5568,12 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_transport_observations, tcp_latency_addresses, FailureCategory, TransportProbeResult,
+        append_transport_observations, classify_http_handshake_observation,
+        tcp_latency_addresses, FailureCategory, HttpHandshakeObservation, TransportProbeResult,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
-        TargetHealth,
+        TargetHealth, TargetHealthEvidence,
     };
     use std::collections::HashMap;
     use std::net::SocketAddr;
