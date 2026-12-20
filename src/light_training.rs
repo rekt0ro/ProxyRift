@@ -915,7 +915,10 @@ mod tests {
         assert_eq!(adapted.run_id.as_deref(), Some("test-run-1"));
         assert_eq!(adapted.features.len(), FEATURE_COUNT);
         assert_eq!(adapted.candidate_fingerprint, legacy_fingerprint());
-        assert_ne!(adapted.candidate_fingerprint, records[0].candidate_fingerprint);
+        assert_ne!(
+            adapted.candidate_fingerprint,
+            records[0].candidate_fingerprint
+        );
         assert!(adapted.strict_pass);
         assert_eq!(adapted.strict_checks, 7);
         assert!(adapted.transfer_tested);
@@ -1023,17 +1026,15 @@ mod tests {
             super::ObservationStage::LightPrecheck,
             super::ObservationOutcome::Pass,
         );
-        assert!(
-            super::adapt_observation_v2_speed_row(
-                &key,
-                &records,
-                features,
-                legacy_fingerprint(),
-                1,
-            )
-            .unwrap()
-            .is_none()
-        );
+        assert!(super::adapt_observation_v2_speed_row(
+            &key,
+            &records,
+            features,
+            legacy_fingerprint(),
+            1,
+        )
+        .unwrap()
+        .is_none());
     }
 
     #[test]
@@ -1056,17 +1057,15 @@ mod tests {
             super::ObservationStage::Stability1MiB,
             super::ObservationOutcome::Pass,
         );
-        assert!(
-            super::adapt_observation_v2_speed_row(
-                &key,
-                &mixed,
-                features.clone(),
-                legacy_fingerprint(),
-                1,
-            )
-            .unwrap()
-            .is_none()
-        );
+        assert!(super::adapt_observation_v2_speed_row(
+            &key,
+            &mixed,
+            features.clone(),
+            legacy_fingerprint(),
+            1,
+        )
+        .unwrap()
+        .is_none());
 
         let mut incomplete = features;
         incomplete.remove("protocol");
