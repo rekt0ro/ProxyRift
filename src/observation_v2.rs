@@ -3,9 +3,11 @@ use base64::Engine;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u8 = 2;
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
@@ -1219,6 +1221,17 @@ pub fn append_jsonl(
 ) -> Result<usize, String> {
     let mut by_id = HashMap::<String, ObservationRecord>::new();
     let mut existing_ids = HashMap::<String, ObservationRecord>::new();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "cannot create observation store directory {}: {error}",
+                parent.display()
+            )
+        })?;
+    }
+    let _lock = StoreLock::acquire(path)?;
+    let mut by_id = HashMap::<String, ObservationRecord>::new();
+    let mut existing_ids = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
         let metadata = fs::metadata(path).map_err(|error| {
             format!(
@@ -1319,14 +1332,6 @@ pub fn append_jsonl(
         .filter(|observation_id| retained_ids.contains(observation_id.as_str()))
         .count();
 
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| {
-            format!(
-                "cannot create observation store directory {}: {error}",
-                parent.display()
-            )
-        })?;
-    }
     let mut body = Vec::new();
     for record in &retained {
         serde_json::to_writer(&mut body, record)
@@ -1377,6 +1382,128 @@ pub fn key_scoped_store_path(
         .and_then(|value| value.to_str())
         .ok_or_else(|| "Observation store path must have a valid file name".to_string())?;
     Ok(path.with_file_name(format!("{file_name}.{}", key.key_id())))
+}
+
+pub struct ObservationStore {
+    key: ObservationKey,
+    path: PathBuf,
+}
+
+impl ObservationStore {
+    pub fn from_env(base_path: &Path) -> Result<Option<Self>, String> {
+        let Some(key) = ObservationKey::from_env()? else {
+            return Ok(None);
+        };
+        Self::with_key(base_path, key).map(Some)
+    }
+
+    pub fn with_key(base_path: &Path, key: ObservationKey) -> Result<Self, String> {
+        let path = key_scoped_store_path(base_path, &key)?;
+        Ok(Self { key, path })
+    }
+
+    pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
+        self.key.create_record(input)
+    }
+
+    pub fn create_record_with_metadata(
+        &self,
+        input: ObservationInput<'_>,
+        metadata: ObservationMetadata,
+    ) -> Result<ObservationRecord, String> {
+        self.key.create_record_with_metadata(input, metadata)
+    }
+
+    pub fn append(
+        &self,
+        records: impl IntoIterator<Item = ObservationRecord>,
+        now: u64,
+    ) -> Result<usize, String> {
+        append_jsonl(&self.path, &self.key, records, now)
+    }
+
+    pub fn key_id(&self) -> &str {
+        self.key.key_id()
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+const STORE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const STORE_LOCK_STALE_AGE: Duration = Duration::from_secs(120);
+
+struct StoreLock {
+    path: PathBuf,
+}
+
+impl StoreLock {
+    fn acquire(store_path: &Path) -> Result<Self, String> {
+        let file_name = store_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| "Observation store path must have a valid file name".to_string())?;
+        let path = store_path.with_file_name(format!("{file_name}.lock"));
+        let started = Instant::now();
+
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let owner = format!("{}\\n", std::process::id());
+                    if let Err(error) = file
+                        .write_all(owner.as_bytes())
+                        .and_then(|_| file.sync_all())
+                    {
+                        let _ = fs::remove_file(&path);
+                        return Err(format!("cannot initialize observation store lock: {error}"));
+                    }
+                    return Ok(Self { path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if lock_is_stale(&path) {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    if started.elapsed() >= STORE_LOCK_TIMEOUT {
+                        return Err("timed out waiting for observation store lock".to_string());
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => {
+                    return Err(format!("cannot acquire observation store lock: {error}"));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return true;
+    };
+    let age = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+    if !age.is_some_and(|age| age >= STORE_LOCK_STALE_AGE) {
+        return false;
+    }
+    let owner = fs::read_to_string(path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok());
+    match owner {
+        Some(pid) if Path::new("/proc").is_dir() => {
+            !Path::new(&format!("/proc/{pid}")).exists()
+        }
+        _ => owner.is_none(),
+    }
 }
 
 pub fn now_unix_seconds() -> Result<u64, String> {
@@ -1476,6 +1603,7 @@ mod tests {
     use serde_json::Value;
     use std::fs;
     use std::path::PathBuf;
+    use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn test_key(secret: &str) -> ObservationKey {
@@ -1520,6 +1648,67 @@ mod tests {
             "proxyrift-observation-v2-{label}-{}-{nonce}.jsonl",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn observation_store_scopes_paths_and_appends_verified_records() {
+        let base_path = temp_path("store-wrapper");
+        let key = test_key(&"w".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        assert!(store.path().to_string_lossy().contains(store.key_id()));
+        let record = store
+            .create_record(test_input("socks5://node.example:1080", 1_800_000_000))
+            .unwrap();
+        assert_eq!(store.append([record.clone()], 1_800_000_000).unwrap(), 1);
+        assert_eq!(store.append([record], 1_800_000_000).unwrap(), 0);
+        assert_eq!(fs::read_to_string(store.path()).unwrap().lines().count(), 1);
+        let lock_path = store.path().with_file_name(format!(
+            "{}.lock",
+            store.path().file_name().unwrap().to_string_lossy()
+        ));
+        assert!(!lock_path.exists());
+        let _ = fs::remove_file(store.path());
+    }
+
+    #[test]
+    fn concurrent_appenders_do_not_lose_observations() {
+        let path = temp_path("concurrent");
+        let secret = "q".repeat(48);
+        let now = 1_800_000_000;
+        let writers = 8;
+        let mut handles = Vec::new();
+
+        for index in 0..writers {
+            let path = path.clone();
+            let secret = secret.clone();
+            handles.push(thread::spawn(move || {
+                let key = test_key(&secret);
+                let config = format!("socks5://node-{index}.example:1080");
+                let record = key.create_record(test_input(&config, now - 1)).unwrap();
+                append_jsonl(&path, &key, [record], now).unwrap()
+            }));
+        }
+
+        for handle in handles {
+            assert_eq!(handle.join().unwrap(), 1);
+        }
+
+        let key = test_key(&secret);
+        let body = fs::read_to_string(&path).unwrap();
+        let records = body
+            .lines()
+            .map(|line| serde_json::from_str::<super::ObservationRecord>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), writers);
+        for record in &records {
+            key.verify_record(record).unwrap();
+        }
+        let lock_path = path.with_file_name(format!(
+            "{}.lock",
+            path.file_name().unwrap().to_string_lossy()
+        ));
+        assert!(!lock_path.exists());
+        let _ = fs::remove_file(path);
     }
 
     #[test]
