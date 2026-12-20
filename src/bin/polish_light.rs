@@ -8,8 +8,8 @@ use proxyrift::light_training::{
 };
 use proxyrift::observation_v2::{
     Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
-    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
-    ObservationStore, ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
+    ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
 };
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
@@ -27,6 +27,7 @@ use proxyrift::validator::{
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::env;
+use std::path::Path;
 use std::process::Command;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -760,10 +761,9 @@ fn write_observation_v2_and_adapt_rows(
     stream_tested: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
 ) -> Option<Vec<TrainingRow>> {
-    let base_path = Path::new(
-        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
-    )
-    .join("observations-v2.jsonl");
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
     let store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => return None,
@@ -776,7 +776,9 @@ fn write_observation_v2_and_adapt_rows(
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(vantage) => vantage,
         Err(_) => {
-            println!("[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it.");
+            println!(
+                "[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it."
+            );
             None
         }
     };
@@ -912,7 +914,9 @@ fn write_observation_v2_and_adapt_rows(
             (None, false) => ObservationOutcome::NotTested,
         };
         let stream_evidence = match stream_outcome {
-            ObservationOutcome::Pass | ObservationOutcome::Unknown => Some(EvidenceKind::DirectProbe),
+            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
+                Some(EvidenceKind::DirectProbe)
+            }
             _ => None,
         };
         let stream_vantage = (stream_outcome != ObservationOutcome::NotTested)
@@ -981,7 +985,9 @@ fn write_observation_v2_and_adapt_rows(
         return Some(Vec::new());
     }
     if store.append(records, observed_at).is_err() {
-        println!("[WARN] [Observation V2] Append failed; retaining the existing Light training path.");
+        println!(
+            "[WARN] [Observation V2] Append failed; retaining the existing Light training path."
+        );
         return None;
     }
     let stored_records = match store.read(observed_at) {
@@ -6697,4 +6703,230 @@ mod tests {
             vec![configs[0].clone(), configs[2].clone(), configs[3].clone()]
         );
     }
+    #[test]
+    fn observation_v2_light_records_are_redacted_and_adapt_selection_evidence() {
+        use crate::observation_v2::{
+            EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
+            ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
+        };
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = std::env::temp_dir().join(format!(
+            "proxyrift-light-observation-v2-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let key = ObservationKey::from_secret(&"observation-test-key-".repeat(3)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let config =
+            "vless://private-user:private-password@proxy-secret.internal:443?security=tls#private-label";
+        let run_id = "observation-test-run_1";
+        let precheck_metrics = ProxyMetrics {
+            successes: 2,
+            attempts: 2,
+            median_ms: 55.0,
+            min_ms: 50.0,
+            jitter_ms: 2.0,
+            throughput_kbps: 0.0,
+            successful_targets: vec!["https://precheck-secret.invalid/204".to_string()],
+        };
+        let stability_metrics = ProxyMetrics {
+            successes: 2,
+            attempts: 2,
+            median_ms: 900.0,
+            min_ms: 850.0,
+            jitter_ms: 20.0,
+            throughput_kbps: 0.0,
+            successful_targets: vec![
+                "https://stability-secret-a.invalid/".to_string(),
+                "https://stability-secret-b.invalid/".to_string(),
+            ],
+        };
+        let stream_metrics = ProxyMetrics {
+            successes: 1,
+            attempts: 1,
+            median_ms: 1_800.0,
+            min_ms: 1_800.0,
+            jitter_ms: 0.0,
+            throughput_kbps: 42_000.0,
+            successful_targets: vec!["https://stream-secret.invalid/".to_string()],
+        };
+
+        let records = vec![
+            super::create_light_observation_record(
+                &store,
+                config,
+                run_id,
+                now,
+                super::ObservationBackend::SingBox,
+                ObservationStage::LightPrecheck,
+                TargetProfile::LightPrecheckPrimary,
+                Some(ProbeProfile::LightPrecheck),
+                ObservationOutcome::Pass,
+                Some(EvidenceKind::DirectProbe),
+                Some(&precheck_metrics),
+                None,
+                None,
+            )
+            .unwrap(),
+            super::create_light_observation_record(
+                &store,
+                config,
+                run_id,
+                now,
+                super::ObservationBackend::SingBox,
+                ObservationStage::Stability1MiB,
+                TargetProfile::TransferStabilityPool,
+                Some(ProbeProfile::Stability1MiB),
+                ObservationOutcome::Pass,
+                Some(EvidenceKind::DirectProbe),
+                Some(&stability_metrics),
+                None,
+                None,
+            )
+            .unwrap(),
+            super::create_light_observation_record(
+                &store,
+                config,
+                run_id,
+                now,
+                super::ObservationBackend::SingBox,
+                ObservationStage::SustainedStream9MiB,
+                TargetProfile::SustainedStreamTargetPool,
+                Some(ProbeProfile::SustainedStream9MiB),
+                ObservationOutcome::Pass,
+                Some(EvidenceKind::DirectProbe),
+                Some(&stream_metrics),
+                None,
+                None,
+            )
+            .unwrap(),
+            super::create_light_observation_record(
+                &store,
+                config,
+                run_id,
+                now,
+                super::ObservationBackend::SingBox,
+                ObservationStage::PublicationEligibility,
+                TargetProfile::None,
+                None,
+                ObservationOutcome::Fail,
+                Some(EvidenceKind::DerivedSelection),
+                None,
+                Some(FailureCategory::SelectionPolicyRejected),
+                None,
+            )
+            .unwrap(),
+        ];
+
+        let unknown_config = "socks5://unknown-outcome.invalid:1080";
+        let unknown = super::create_light_observation_record(
+            &store,
+            unknown_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::LightPrecheck,
+            TargetProfile::LightPrecheckPrimary,
+            Some(ProbeProfile::LightPrecheck),
+            ObservationOutcome::Unknown,
+            Some(EvidenceKind::DirectProbe),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let not_tested = super::create_light_observation_record(
+            &store,
+            unknown_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::Stability1MiB,
+            TargetProfile::TransferStabilityPool,
+            Some(ProbeProfile::Stability1MiB),
+            ObservationOutcome::NotTested,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let mut all_records = records.clone();
+        all_records.extend([unknown, not_tested]);
+        assert_eq!(store.append(all_records, now).unwrap(), 6);
+
+        let stored = store.read(now).unwrap();
+        assert_eq!(stored.len(), 6);
+        assert!(stored.iter().any(|record| {
+            record.outcome == ObservationOutcome::Unknown
+                && record.target_health == TargetHealth::Unknown
+                && record.successes == 0
+        }));
+        assert!(stored.iter().any(|record| {
+            record.outcome == ObservationOutcome::NotTested
+                && record.target_health == TargetHealth::NotEvaluated
+                && record.attempts == 0
+        }));
+        let rejected = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::PublicationEligibility)
+            .unwrap();
+        assert_eq!(rejected.outcome, ObservationOutcome::Fail);
+        assert_eq!(
+            rejected.failure_category,
+            Some(FailureCategory::SelectionPolicyRejected)
+        );
+        assert_eq!(rejected.target_health, TargetHealth::NotEvaluated);
+
+        let candidate_fingerprint = store.key().candidate_fingerprint(config);
+        let candidate_records = stored
+            .iter()
+            .filter(|record| record.candidate_fingerprint == candidate_fingerprint)
+            .cloned()
+            .collect::<Vec<_>>();
+        let features = super::light_training_features(config, Some(&precheck_metrics), 0.5, 5);
+        let row = super::adapt_observation_v2_speed_row(
+            store.key(),
+            &candidate_records,
+            features,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(row.features.len(), 19);
+        assert!(row.strict_pass);
+        assert_eq!(row.transfer_pass, Some(true));
+        assert_eq!(row.stream_pass, Some(true));
+        assert_eq!(row.stream_throughput_kbps, 42_000.0);
+        let serialized = serde_json::to_string(&stored).unwrap()
+            + &serde_json::to_string(&row.to_value()).unwrap();
+        for secret in [
+            "vless://",
+            "private-user",
+            "private-password",
+            "proxy-secret.internal",
+            "private-label",
+            "precheck-secret.invalid",
+            "stability-secret-a.invalid",
+            "stream-secret.invalid",
+        ] {
+            assert!(!serialized.contains(secret));
+        }
+
+        let lock_path = store.path().with_file_name(format!(
+            "{}.lock",
+            store.path().file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_file(store.path());
+        let _ = std::fs::remove_file(lock_path);
+    }
+
 }
