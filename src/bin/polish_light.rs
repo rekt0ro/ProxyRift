@@ -3908,7 +3908,7 @@ fn persist_light_training_data(
             };
             let transfer_was_tested = transfer_tested.contains(config);
             let stream_was_tested = stream_tested.contains(config);
-    
+
             let stream_metrics = stream_verified.get(config);
             rows.push(TrainingRow {
                 observed_at,
@@ -6894,13 +6894,9 @@ mod tests {
             .cloned()
             .collect::<Vec<_>>();
         let features = super::light_training_features(config, Some(&precheck_metrics), 0.5, 5);
-        let row = super::adapt_observation_v2_speed_row(
-            store.key(),
-            &candidate_records,
-            features,
-        )
-        .unwrap()
-        .unwrap();
+        let row = super::adapt_observation_v2_speed_row(store.key(), &candidate_records, features)
+            .unwrap()
+            .unwrap();
         assert_eq!(row.features.len(), 19);
         assert!(row.strict_pass);
         assert_eq!(row.transfer_pass, Some(true));
@@ -6928,5 +6924,4 @@ mod tests {
         let _ = std::fs::remove_file(store.path());
         let _ = std::fs::remove_file(lock_path);
     }
-
 }
