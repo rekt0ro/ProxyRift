@@ -6869,19 +6869,28 @@ mod tests {
         assert_eq!(stored.len(), 6);
         let precheck_record = stored
             .iter()
-            .find(|record| record.stage == ObservationStage::LightPrecheck)
+            .find(|record| {
+                record.stage == ObservationStage::LightPrecheck
+                    && record.outcome == ObservationOutcome::Pass
+            })
             .unwrap();
         assert_eq!(precheck_record.target_count, Some(2));
         assert_eq!(precheck_record.target_success_count, Some(2));
         let stability_record = stored
             .iter()
-            .find(|record| record.stage == ObservationStage::Stability1MiB)
+            .find(|record| {
+                record.stage == ObservationStage::Stability1MiB
+                    && record.outcome == ObservationOutcome::Pass
+            })
             .unwrap();
         assert_eq!(stability_record.target_count, Some(2));
         assert_eq!(stability_record.target_success_count, Some(2));
         let stream_record = stored
             .iter()
-            .find(|record| record.stage == ObservationStage::SustainedStream9MiB)
+            .find(|record| {
+                record.stage == ObservationStage::SustainedStream9MiB
+                    && record.outcome == ObservationOutcome::Pass
+            })
             .unwrap();
         assert_eq!(stream_record.target_count, Some(1));
         assert_eq!(stream_record.target_success_count, Some(1));
