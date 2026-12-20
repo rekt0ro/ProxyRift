@@ -320,7 +320,7 @@ impl ObservationRecord {
             ObservationOutcome::Fail => {
                 let Some(category) = self.failure_category else {
                     return Err(
-                        "Fail observations require an explicit failure category".to_string(),
+                        "Fail observations require an explicit failure category".to_string()
                     );
                 };
                 let target_health_matches = match category {
