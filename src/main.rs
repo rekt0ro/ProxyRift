@@ -5,6 +5,11 @@ use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
+use proxyrift::observation_v2::{
+    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
+    ObservationStore, ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
+};
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
 };
@@ -50,6 +55,7 @@ const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
 const MAX_COLLECTED_CONFIGS: usize = 30_000;
+const MAX_MAIN_OBSERVATION_CANDIDATES: usize = 1_000;
 const MAX_CONFIGS_PER_SOURCE: usize = 2_000;
 const MAX_SOURCE_CONFIG_CANDIDATES: usize = MAX_COLLECTED_CONFIGS * 2;
 const MAX_STALE_PROBE_CONFIGS: usize = 5_000;
@@ -284,6 +290,174 @@ async fn write_atomic(
     }
 
     Ok(())
+}
+
+
+fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<String> {
+    let mut sources = sources?.iter().collect::<Vec<_>>();
+    sources.sort_unstable();
+    if sources.is_empty() {
+        return None;
+    }
+    let mut hasher = Blake2b::<U32>::new();
+    for source in sources {
+        hasher.update((source.len() as u64).to_be_bytes());
+        hasher.update(source.as_bytes());
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+fn observation_backend(config: &str) -> ObservationBackend {
+    match backend_for_config(config) {
+        "xray" => ObservationBackend::Xray,
+        "fallback" => ObservationBackend::Fallback,
+        _ => ObservationBackend::SingBox,
+    }
+}
+
+fn create_transport_observation_record(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    latency_ms: Option<u64>,
+    probe_vantage: Option<&ProbeVantage>,
+) -> Result<ObservationRecord, String> {
+    let (outcome, attempts, successes, median_latency_ms, failure_category) =
+        match latency_ms {
+            Some(latency) => (
+                ObservationOutcome::Pass,
+                1,
+                1,
+                Some(latency as f64),
+                None,
+            ),
+            None => (
+                ObservationOutcome::Unknown,
+                1,
+                0,
+                None,
+                Some(FailureCategory::MeasurementError),
+            ),
+        };
+    store.create_record_with_metadata(
+        ObservationInput {
+            config,
+            source_identity,
+            target_identity: None,
+            pipeline_version: Some("2"),
+            validator_version: Some("2"),
+            model_version: None,
+            target_version: None,
+            probe_profile: Some(ProbeProfile::TransportTcpConnect),
+            run_id: Some(run_id),
+            observed_at,
+            attempt_index: 0,
+            stage: ObservationStage::TransportReachability,
+            outcome,
+            target_profile: TargetProfile::None,
+            target_health: TargetHealth::NotEvaluated,
+            backend: Some(backend),
+            failure_category,
+            attempts,
+            successes,
+            median_latency_ms,
+            jitter_ms: None,
+            throughput_kbps: None,
+            bytes_transferred: None,
+            duration_ms: None,
+        },
+        ObservationMetadata {
+            probe_vantage: probe_vantage.cloned(),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+            ..ObservationMetadata::default()
+        },
+    )
+}
+
+fn write_transport_observations(
+    configs: &[String],
+    transport_results: &[Option<u64>],
+    deferred_candidates: &HashSet<String>,
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    if configs.len() != transport_results.len() {
+        println!("[WARN] [Observation V2] Transport result count did not match the candidate count; skipping transport observations.");
+        return;
+    }
+    let base_path = Path::new(
+        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
+    )
+    .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return,
+        Err(_) => {
+            println!("[WARN] [Observation V2] HMAC key is invalid; skipping transport observations.");
+            return;
+        }
+    };
+    let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(_) => {
+            println!("[WARN] [Observation V2] System clock is unavailable; skipping transport observations.");
+            return;
+        }
+    };
+    let run_id = env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
+    let probe_vantage = match ProbeVantage::from_env() {
+        Ok(value) => value,
+        Err(_) => {
+            println!("[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it.");
+            None
+        }
+    };
+
+    let mut records = Vec::new();
+    for (config, latency_ms) in configs.iter().zip(transport_results.iter()).take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        if deferred_candidates.contains(config) || transport_probe_key(config).is_none() {
+            continue;
+        }
+        let source_identity = observation_source_identity(source_map.get(config));
+        match create_transport_observation_record(
+            &store,
+            config,
+            source_identity.as_deref(),
+            &run_id,
+            observed_at,
+            observation_backend(config),
+            *latency_ms,
+            probe_vantage.as_ref(),
+        ) {
+            Ok(record) => records.push(record),
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize a transport result; continuing without this record.");
+            }
+        }
+    }
+
+    if records.is_empty() {
+        return;
+    }
+    match store.append(records, observed_at) {
+        Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
+        Err(_) => println!("[WARN] [Observation V2] Transport observation append failed; normal validation continues."),
+    }
 }
 
 #[tokio::main]
@@ -816,6 +990,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_results = test_transport_configs(&configs).await;
+    write_transport_observations(
+        &configs,
+        &transport_results,
+        &deferred_transport_candidates.iter().cloned().collect(),
+        &named_config_sources,
+    );
     let reachable_probes = transport_results
         .iter()
         .filter(|latency| latency.is_some())
@@ -2364,6 +2544,91 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use url::Url;
+
+    #[test]
+    fn transport_observation_source_identity_is_order_independent() {
+        let first = HashSet::from([
+            "https://source-a.invalid/feed".to_string(),
+            "https://source-b.invalid/feed".to_string(),
+        ]);
+        let reordered = HashSet::from([
+            "https://source-b.invalid/feed".to_string(),
+            "https://source-a.invalid/feed".to_string(),
+        ]);
+        let changed = HashSet::from([
+            "https://source-a.invalid/feed".to_string(),
+            "https://source-c.invalid/feed".to_string(),
+        ]);
+        assert_eq!(
+            super::observation_source_identity(Some(&first)),
+            super::observation_source_identity(Some(&reordered))
+        );
+        assert_ne!(
+            super::observation_source_identity(Some(&first)),
+            super::observation_source_identity(Some(&changed))
+        );
+        assert_eq!(super::observation_source_identity(None), None);
+        assert_eq!(
+            super::observation_source_identity(Some(&HashSet::new())),
+            None
+        );
+    }
+
+    #[test]
+    fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {
+        let key = proxyrift::observation_v2::ObservationKey::from_secret(&"t".repeat(48))
+            .expect("test key should be valid");
+        let store = ObservationStore::with_key(
+            &std::env::temp_dir().join("proxyrift-main-transport-observation.jsonl"),
+            key,
+        )
+        .expect("store should be valid");
+        let config = "socks5://private-user:private-password@proxy-secret.invalid:1080";
+        let source_identity = "a".repeat(64);
+        let pass = super::create_transport_observation_record(
+            &store,
+            config,
+            Some(&source_identity),
+            "transport-observation-test_1",
+            1_800_000_000,
+            ObservationBackend::SingBox,
+            Some(42),
+            None,
+        )
+        .expect("successful transport observation should be valid");
+        let unknown = super::create_transport_observation_record(
+            &store,
+            config,
+            Some(&source_identity),
+            "transport-observation-test_1",
+            1_800_000_001,
+            ObservationBackend::SingBox,
+            None,
+            None,
+        )
+        .expect("unknown transport observation should be valid");
+
+        assert_eq!(pass.stage, ObservationStage::TransportReachability);
+        assert_eq!(pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(pass.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(unknown.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unknown.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(unknown.failure_category, Some(FailureCategory::MeasurementError));
+        for record in [pass, unknown] {
+            store.key().verify_record(&record).unwrap();
+            let serialized = serde_json::to_string(&record).unwrap();
+            for secret in [
+                "socks5://",
+                "private-user",
+                "private-password",
+                "proxy-secret.invalid",
+                "source-a.invalid",
+            ] {
+                assert!(!serialized.contains(secret));
+            }
+            assert!(record.source_fingerprint.is_some());
+        }
+    }
 
     #[test]
     fn compatibility_rejection_artifact_redacts_secrets_and_keeps_relevant_fields() {
