@@ -1137,8 +1137,10 @@ fn port_bucket(port: Option<u16>) -> Option<PortBucket> {
 }
 
 pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), String> {
-    let mut groups =
-        HashMap::<(String, Option<String>, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
+    let mut groups = HashMap::<
+        (String, Option<String>, Option<String>, Option<String>, u32),
+        Vec<&ObservationRecord>,
+    >::new();
     for record in records {
         record.validate()?;
         groups
@@ -1700,9 +1702,7 @@ mod tests {
         regressed_input.stage = ObservationStage::TransportReachability;
         regressed_input.target_profile = TargetProfile::None;
         let regressed = key.create_record(regressed_input).unwrap();
-        assert!(
-            super::validate_stage_transitions(&[handshake, regressed]).is_err()
-        );
+        assert!(super::validate_stage_transitions(&[handshake, regressed]).is_err());
     }
 
     #[test]
