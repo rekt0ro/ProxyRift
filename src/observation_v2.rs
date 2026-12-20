@@ -739,6 +739,8 @@ impl ObservationRecord {
                     }
                     FailureCategory::TargetRateLimited
                     | FailureCategory::TargetUnavailable
+                    | FailureCategory::CoreUnavailable
+                    | FailureCategory::MeasurementError
                     | FailureCategory::Unknown => false,
                 };
                 if self.attempts == 0
