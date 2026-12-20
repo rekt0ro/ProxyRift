@@ -2,6 +2,7 @@ pub mod backend;
 pub mod clash;
 pub mod light_gbm;
 pub mod light_training;
+pub mod observation_v2;
 pub mod singbox;
 pub mod source_discovery;
 pub mod validator;

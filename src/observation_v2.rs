@@ -1,0 +1,840 @@
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use base64::Engine;
+use ring::hmac;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SCHEMA_VERSION: u8 = 2;
+pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
+pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
+pub const MAX_RECORDS: usize = 20_000;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationStage {
+    CandidateEligibility,
+    LightConsumerCompatibility,
+    HttpHandshake,
+    LightPrecheck,
+    #[serde(rename = "stability_1_mib")]
+    Stability1MiB,
+    #[serde(rename = "sustained_stream_9_mib")]
+    SustainedStream9MiB,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationOutcome {
+    Pass,
+    Fail,
+    NotTested,
+    Unknown,
+    TargetUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetHealth {
+    Healthy,
+    Unavailable,
+    Unknown,
+    NotEvaluated,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetProfile {
+    None,
+    HttpHandshakePrimary,
+    HttpHandshakeFallback,
+    LightPrecheckPrimary,
+    LightPrecheckFallback,
+    TransferStabilityPool,
+    SustainedStreamTargetPool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    SingBox,
+    Xray,
+    Fallback,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Vless,
+    Vmess,
+    Trojan,
+    Shadowsocks,
+    Hysteria,
+    Hysteria2,
+    Tuic,
+    Socks,
+    Http,
+    Wireguard,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCategory {
+    MalformedConfig,
+    UnsupportedProtocol,
+    ConsumerIncompatible,
+    ProxyConnection,
+    ProxyTimeout,
+    TargetRateLimited,
+    TargetUnavailable,
+    CoreUnavailable,
+    MeasurementIncomplete,
+    Unknown,
+}
+
+pub struct ObservationKey {
+    key: hmac::Key,
+    key_id: String,
+}
+
+impl ObservationKey {
+    pub fn from_secret(secret: &str) -> Result<Self, String> {
+        if secret.len() < 32 || secret.trim() != secret || secret.chars().any(char::is_control) {
+            return Err("Observation HMAC key must contain at least 32 non-whitespace bytes and no control characters".to_string());
+        }
+
+        let key = hmac::Key::new(&hmac::HMAC_SHA256, secret.as_bytes());
+        let key_id_signature = hmac::sign(&key, b"ProxyRift observation V2 key identifier");
+        let key_id = hex_encode(&key_id_signature.as_ref()[..8]);
+
+        Ok(Self { key, key_id })
+    }
+
+    pub fn from_env() -> Result<Option<Self>, String> {
+        match std::env::var(HMAC_KEY_ENV) {
+            Ok(secret) if secret.is_empty() => Ok(None),
+            Ok(secret) => Self::from_secret(&secret).map(Some),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(_) => Err(format!("{HMAC_KEY_ENV} is not valid UTF-8")),
+        }
+    }
+
+    fn sign_hex(&self, domain: &[u8], payload: &[u8]) -> String {
+        let mut message = Vec::with_capacity(domain.len() + payload.len() + 2);
+        message.extend_from_slice(b"ProxyRift Observation V2\0");
+        append_component(&mut message, domain);
+        append_component(&mut message, payload);
+        hex_encode(hmac::sign(&self.key, &message).as_ref())
+    }
+
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+
+    pub fn candidate_fingerprint(&self, config: &str) -> String {
+        self.sign_hex(b"candidate-fingerprint", &candidate_identity(config))
+    }
+
+    pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
+        let candidate_fingerprint = self.candidate_fingerprint(input.config);
+        let run_id = input
+            .run_id
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+
+        if run_id.as_deref().is_some_and(|value| {
+            value.len() > 64
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }) {
+            return Err("Observation run ID contains unsupported characters".to_string());
+        }
+
+        let mut identity = Vec::new();
+        append_component(&mut identity, candidate_fingerprint.as_bytes());
+        append_component(&mut identity, run_id.as_deref().unwrap_or("").as_bytes());
+        append_component(&mut identity, input.stage.as_str().as_bytes());
+        append_component(&mut identity, input.outcome.as_str().as_bytes());
+        append_component(&mut identity, input.target_profile.as_str().as_bytes());
+        append_component(&mut identity, input.target_health.as_str().as_bytes());
+        append_component(&mut identity, backend_as_str(input.backend).as_bytes());
+        append_component(&mut identity, protocol_from_config(input.config).as_str().as_bytes());
+        append_component(&mut identity, failure_category_as_str(input.failure_category).as_bytes());
+        append_component(&mut identity, &input.observed_at.to_be_bytes());
+        append_component(&mut identity, &input.attempt_index.to_be_bytes());
+        append_component(&mut identity, &input.attempts.to_be_bytes());
+        append_component(&mut identity, &input.successes.to_be_bytes());
+        append_optional_f64(&mut identity, input.median_latency_ms);
+        append_optional_f64(&mut identity, input.jitter_ms);
+        append_optional_f64(&mut identity, input.throughput_kbps);
+        append_optional_u64(&mut identity, input.bytes_transferred);
+        append_optional_f64(&mut identity, input.duration_ms);
+        let observation_id = self.sign_hex(b"observation-id", &identity);
+
+        let protocol = protocol_from_config(input.config);
+        let record = ObservationRecord {
+            schema_version: SCHEMA_VERSION,
+            key_id: self.key_id.clone(),
+            observation_id,
+            candidate_fingerprint,
+            run_id,
+            observed_at: input.observed_at,
+            attempt_index: input.attempt_index,
+            stage: input.stage,
+            outcome: input.outcome,
+            target_profile: input.target_profile,
+            target_health: input.target_health,
+            backend: input.backend,
+            protocol,
+            failure_category: input.failure_category,
+            attempts: input.attempts,
+            successes: input.successes,
+            median_latency_ms: input.median_latency_ms,
+            jitter_ms: input.jitter_ms,
+            throughput_kbps: input.throughput_kbps,
+            bytes_transferred: input.bytes_transferred,
+            duration_ms: input.duration_ms,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ObservationInput<'a> {
+    pub config: &'a str,
+    pub run_id: Option<&'a str>,
+    pub observed_at: u64,
+    pub attempt_index: u32,
+    pub stage: ObservationStage,
+    pub outcome: ObservationOutcome,
+    pub target_profile: TargetProfile,
+    pub target_health: TargetHealth,
+    pub backend: Option<Backend>,
+    pub failure_category: Option<FailureCategory>,
+    pub attempts: u32,
+    pub successes: u32,
+    pub median_latency_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub throughput_kbps: Option<f64>,
+    pub bytes_transferred: Option<u64>,
+    pub duration_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ObservationRecord {
+    pub schema_version: u8,
+    pub key_id: String,
+    pub observation_id: String,
+    pub candidate_fingerprint: String,
+    pub run_id: Option<String>,
+    pub observed_at: u64,
+    pub attempt_index: u32,
+    pub stage: ObservationStage,
+    pub outcome: ObservationOutcome,
+    pub target_profile: TargetProfile,
+    pub target_health: TargetHealth,
+    pub backend: Option<Backend>,
+    pub protocol: Protocol,
+    pub failure_category: Option<FailureCategory>,
+    pub attempts: u32,
+    pub successes: u32,
+    pub median_latency_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub throughput_kbps: Option<f64>,
+    pub bytes_transferred: Option<u64>,
+    pub duration_ms: Option<f64>,
+}
+
+impl ObservationRecord {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(format!("Unsupported observation schema version {}", self.schema_version));
+        }
+        if !is_hex(&self.key_id, 16)
+            || !is_hex(&self.observation_id, 64)
+            || !is_hex(&self.candidate_fingerprint, 64)
+        {
+            return Err("Observation identifiers have an invalid format".to_string());
+        }
+        if self.run_id.as_deref().is_some_and(|value| {
+            value.is_empty()
+                || value.len() > 64
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }) {
+            return Err("Observation run ID contains unsupported characters".to_string());
+        }
+        if self.successes > self.attempts {
+            return Err("Observation successes exceed attempts".to_string());
+        }
+        for (name, value) in [
+            ("median latency", self.median_latency_ms),
+            ("jitter", self.jitter_ms),
+            ("throughput", self.throughput_kbps),
+            ("duration", self.duration_ms),
+        ] {
+            if value.is_some_and(|number| !number.is_finite() || number < 0.0) {
+                return Err(format!("Observation {name} must be finite and non-negative"));
+            }
+        }
+        if self.throughput_kbps.is_some_and(|value| value == 0.0)
+            || self.duration_ms.is_some_and(|value| value == 0.0)
+        {
+            return Err("Observation throughput and duration must be positive when present".to_string());
+        }
+
+        match self.outcome {
+            ObservationOutcome::Pass => {
+                if self.successes == 0
+                    || !matches!(self.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+                    || self.failure_category.is_some()
+                {
+                    return Err("Pass observations require success evidence and no failure category".to_string());
+                }
+            }
+            ObservationOutcome::Fail => {
+                if self.attempts == 0
+                    || self.failure_category.is_none()
+                    || !matches!(self.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+                {
+                    return Err("Fail observations require an attempted test, a failure category, and no known target outage".to_string());
+                }
+            }
+            ObservationOutcome::NotTested => {
+                if self.attempts != 0
+                    || self.successes != 0
+                    || self.target_health != TargetHealth::NotEvaluated
+                    || self.failure_category.is_some()
+                {
+                    return Err("Not-tested observations cannot carry test attempts or failure details".to_string());
+                }
+            }
+            ObservationOutcome::Unknown => {
+                if self.successes > 0 || self.target_health == TargetHealth::Unavailable {
+                    return Err("Unknown observations cannot contradict success or known target unavailability".to_string());
+                }
+            }
+            ObservationOutcome::TargetUnavailable => {
+                if self.target_health != TargetHealth::Unavailable
+                    || !matches!(
+                        self.failure_category,
+                        Some(FailureCategory::TargetRateLimited | FailureCategory::TargetUnavailable)
+                    )
+                {
+                    return Err("Target-unavailable observations require explicit target outage evidence".to_string());
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl ObservationOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::NotTested => "not_tested",
+            Self::Unknown => "unknown",
+            Self::TargetUnavailable => "target_unavailable",
+        }
+    }
+}
+
+impl TargetHealth {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Unavailable => "unavailable",
+            Self::Unknown => "unknown",
+            Self::NotEvaluated => "not_evaluated",
+        }
+    }
+}
+
+impl Protocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Vless => "vless",
+            Self::Vmess => "vmess",
+            Self::Trojan => "trojan",
+            Self::Shadowsocks => "shadowsocks",
+            Self::Hysteria => "hysteria",
+            Self::Hysteria2 => "hysteria2",
+            Self::Tuic => "tuic",
+            Self::Socks => "socks",
+            Self::Http => "http",
+            Self::Wireguard => "wireguard",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl Backend {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SingBox => "sing_box",
+            Self::Xray => "xray",
+            Self::Fallback => "fallback",
+        }
+    }
+}
+
+impl FailureCategory {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::MalformedConfig => "malformed_config",
+            Self::UnsupportedProtocol => "unsupported_protocol",
+            Self::ConsumerIncompatible => "consumer_incompatible",
+            Self::ProxyConnection => "proxy_connection",
+            Self::ProxyTimeout => "proxy_timeout",
+            Self::TargetRateLimited => "target_rate_limited",
+            Self::TargetUnavailable => "target_unavailable",
+            Self::CoreUnavailable => "core_unavailable",
+            Self::MeasurementIncomplete => "measurement_incomplete",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+fn backend_as_str(value: Option<Backend>) -> &'static str {
+    value.map(Backend::as_str).unwrap_or("not_recorded")
+}
+
+fn failure_category_as_str(value: Option<FailureCategory>) -> &'static str {
+    value.map(FailureCategory::as_str).unwrap_or("none")
+}
+
+fn append_optional_f64(output: &mut Vec<u8>, value: Option<f64>) {
+    match value {
+        Some(number) => {
+            output.push(1);
+            output.extend_from_slice(&number.to_bits().to_be_bytes());
+        }
+        None => output.push(0),
+    }
+}
+
+fn append_optional_u64(output: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(number) => {
+            output.push(1);
+            output.extend_from_slice(&number.to_be_bytes());
+        }
+        None => output.push(0),
+    }
+}
+
+impl ObservationStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CandidateEligibility => "candidate_eligibility",
+            Self::LightConsumerCompatibility => "light_consumer_compatibility",
+            Self::HttpHandshake => "http_handshake",
+            Self::LightPrecheck => "light_precheck",
+            Self::Stability1MiB => "stability_1_mib",
+            Self::SustainedStream9MiB => "sustained_stream_9_mib",
+        }
+    }
+}
+
+impl TargetProfile {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::HttpHandshakePrimary => "http_handshake_primary",
+            Self::HttpHandshakeFallback => "http_handshake_fallback",
+            Self::LightPrecheckPrimary => "light_precheck_primary",
+            Self::LightPrecheckFallback => "light_precheck_fallback",
+            Self::TransferStabilityPool => "transfer_stability_pool",
+            Self::SustainedStreamTargetPool => "sustained_stream_target_pool",
+        }
+    }
+}
+
+pub fn protocol_from_config(config: &str) -> Protocol {
+    let Some((scheme, _)) = config.split_once("://") else {
+        return Protocol::Unknown;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "vless" => Protocol::Vless,
+        "vmess" => Protocol::Vmess,
+        "trojan" => Protocol::Trojan,
+        "ss" | "shadowsocks" => Protocol::Shadowsocks,
+        "hysteria" => Protocol::Hysteria,
+        "hysteria2" | "hy2" => Protocol::Hysteria2,
+        "tuic" => Protocol::Tuic,
+        "socks" | "socks4" | "socks4a" | "socks5" | "socks5h" => Protocol::Socks,
+        "http" => Protocol::Http,
+        "wireguard" => Protocol::Wireguard,
+        _ => Protocol::Unknown,
+    }
+}
+
+pub fn append_jsonl(
+    path: &Path,
+    records: impl IntoIterator<Item = ObservationRecord>,
+    now: u64,
+) -> Result<usize, String> {
+    let mut by_id = HashMap::<String, ObservationRecord>::new();
+    if path.is_file() {
+        let existing = fs::read_to_string(path)
+            .map_err(|error| format!("cannot read observation store {}: {error}", path.display()))?;
+        for (index, line) in existing.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record = serde_json::from_str::<ObservationRecord>(line).map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            record.validate().map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            if record.observed_at <= now
+                && now.saturating_sub(record.observed_at) <= RETENTION_SECONDS
+            {
+                by_id.insert(record.observation_id.clone(), record);
+            }
+        }
+    }
+
+    let mut incoming_ids = std::collections::HashSet::new();
+    for record in records {
+        record.validate()?;
+        if record.observed_at > now
+            || now.saturating_sub(record.observed_at) > RETENTION_SECONDS
+        {
+            continue;
+        }
+        if let Some(existing) = by_id.get(&record.observation_id) {
+            if existing != &record {
+                return Err("Observation ID collision: identical IDs refer to different records".to_string());
+            }
+        } else {
+            incoming_ids.insert(record.observation_id.clone());
+            by_id.insert(record.observation_id.clone(), record);
+        }
+    }
+
+    let mut retained = by_id.into_values().collect::<Vec<_>>();
+    retained.sort_by(|left, right| {
+        left.observed_at
+            .cmp(&right.observed_at)
+            .then_with(|| left.observation_id.cmp(&right.observation_id))
+    });
+    if retained.len() > MAX_RECORDS {
+        retained.drain(..retained.len() - MAX_RECORDS);
+    }
+    let retained_ids = retained
+        .iter()
+        .map(|record| record.observation_id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let accepted = incoming_ids
+        .iter()
+        .filter(|observation_id| retained_ids.contains(observation_id.as_str()))
+        .count();
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!("cannot create observation store directory {}: {error}", parent.display())
+        })?;
+    }
+    let mut body = Vec::new();
+    for record in &retained {
+        serde_json::to_writer(&mut body, record)
+            .map_err(|error| format!("cannot serialize observation record: {error}"))?;
+        body.push(b'\n');
+    }
+    let temporary = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name().and_then(|name| name.to_str()).unwrap_or("observations.jsonl")
+    ));
+    fs::write(&temporary, body).map_err(|error| {
+        format!("cannot write temporary observation store {}: {error}", temporary.display())
+    })?;
+    fs::rename(&temporary, path).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("cannot replace observation store {}: {error}", path.display())
+    })?;
+
+    Ok(accepted)
+}
+
+pub fn now_unix_seconds() -> Result<u64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|error| format!("system clock is before Unix epoch: {error}"))
+}
+
+fn candidate_identity(config: &str) -> Vec<u8> {
+    let cleaned = config.split('#').next().unwrap_or(config).trim();
+    let Some((scheme, rest)) = cleaned.split_once("://") else {
+        return cleaned.as_bytes().to_vec();
+    };
+    if scheme.eq_ignore_ascii_case("vmess") {
+        let payload = rest.trim();
+        let mut padded = payload.to_string();
+        while !padded.len().is_multiple_of(4) {
+            padded.push('=');
+        }
+        for candidate in [payload, padded.as_str()] {
+            for decoded in [
+                STANDARD.decode(candidate),
+                URL_SAFE.decode(candidate),
+                URL_SAFE_NO_PAD.decode(candidate),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&decoded) {
+                    if let Some(object) = value.as_object_mut() {
+                        object.remove("ps");
+                    }
+                    if let Ok(canonical) = serde_json::to_vec(&value) {
+                        return canonical;
+                    }
+                }
+            }
+        }
+    }
+    format!("{}://{}", scheme.to_ascii_lowercase(), rest).into_bytes()
+}
+
+fn append_component(output: &mut Vec<u8>, value: &[u8]) {
+    output.extend_from_slice(&(value.len() as u64).to_be_bytes());
+    output.extend_from_slice(value);
+}
+
+fn is_hex(value: &str, expected_length: usize) -> bool {
+    value.len() == expected_length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn hex_encode(value: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(value.len() * 2);
+    for byte in value {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        append_jsonl, FailureCategory, ObservationInput, ObservationKey, ObservationOutcome,
+        ObservationStage, TargetHealth, TargetProfile, MAX_RECORDS, RETENTION_SECONDS,
+    };
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use serde_json::Value;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_key(secret: &str) -> ObservationKey {
+        ObservationKey::from_secret(secret).unwrap()
+    }
+
+    fn test_input<'a>(config: &'a str, observed_at: u64) -> ObservationInput<'a> {
+        ObservationInput {
+            config,
+            run_id: Some("123456789"),
+            observed_at,
+            attempt_index: 0,
+            stage: ObservationStage::LightPrecheck,
+            outcome: ObservationOutcome::Pass,
+            target_profile: TargetProfile::LightPrecheckPrimary,
+            target_health: TargetHealth::Healthy,
+            backend: None,
+            failure_category: None,
+            attempts: 1,
+            successes: 1,
+            median_latency_ms: Some(50.0),
+            jitter_ms: Some(2.0),
+            throughput_kbps: None,
+            bytes_transferred: None,
+            duration_ms: None,
+        }
+    }
+
+    fn temp_path(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "proxyrift-observation-v2-{label}-{}-{nonce}.jsonl",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn rejects_short_hmac_keys() {
+        assert!(ObservationKey::from_secret("too-short").is_err());
+        assert!(ObservationKey::from_secret(&"a".repeat(32)).is_ok());
+        assert!(ObservationKey::from_secret(&format!("{}\n", "a".repeat(32))).is_err());
+    }
+
+    #[test]
+    fn keyed_candidate_fingerprints_are_stable_and_secret_specific() {
+        let config = "vless://user:password@node.example:443?security=tls#first-name";
+        let first = test_key(&"a".repeat(32));
+        let second = test_key(&"b".repeat(32));
+        assert_eq!(
+            first.candidate_fingerprint(config),
+            first.candidate_fingerprint(config)
+        );
+        assert_ne!(
+            first.candidate_fingerprint(config),
+            second.candidate_fingerprint(config)
+        );
+        assert_eq!(first.candidate_fingerprint(config).len(), 64);
+    }
+
+    #[test]
+    fn vmess_presentation_names_do_not_change_candidate_fingerprint() {
+        let first = serde_json::json!({
+            "v": "2",
+            "ps": "first label",
+            "add": "node.example",
+            "port": "443",
+            "id": "00000000-0000-0000-0000-000000000001"
+        });
+        let second = serde_json::json!({
+            "v": "2",
+            "ps": "different label",
+            "add": "node.example",
+            "port": "443",
+            "id": "00000000-0000-0000-0000-000000000001"
+        });
+        let first = format!("vmess://{}", STANDARD.encode(first.to_string()));
+        let second = format!("vmess://{}", STANDARD.encode(second.to_string()));
+        let key = test_key(&"k".repeat(48));
+        assert_eq!(
+            key.candidate_fingerprint(&first),
+            key.candidate_fingerprint(&second)
+        );
+    }
+
+    #[test]
+    fn serialized_records_never_include_source_uri_or_credentials() {
+        let config = "vless://username:secret-password@private-node.example:443?security=tls&token=secret-token#private-label";
+        let key = test_key(&"s".repeat(48));
+        let record = key.create_record(test_input(config, 1_800_000_000)).unwrap();
+        let serialized = serde_json::to_string(&record).unwrap();
+        for secret in [
+            "username",
+            "secret-password",
+            "private-node.example",
+            "secret-token",
+            "private-label",
+            "vless://",
+        ] {
+            assert!(!serialized.contains(secret));
+        }
+        assert!(serialized.contains("\"candidate_fingerprint\""));
+        assert!(serialized.contains("\"light_precheck\""));
+    }
+
+    #[test]
+    fn outcome_states_keep_target_outages_separate_from_candidate_failures() {
+        let key = test_key(&"f".repeat(48));
+        let config = "socks5://node.example:1080";
+        let mut input = test_input(config, 1_800_000_000);
+        input.outcome = ObservationOutcome::Fail;
+        input.target_health = TargetHealth::Unknown;
+        input.failure_category = Some(FailureCategory::ProxyTimeout);
+        assert!(key.create_record(input).is_err());
+
+        input.target_health = TargetHealth::Healthy;
+        assert!(key.create_record(input).is_ok());
+
+        input.outcome = ObservationOutcome::TargetUnavailable;
+        input.target_health = TargetHealth::Unavailable;
+        input.failure_category = Some(FailureCategory::TargetRateLimited);
+        input.attempts = 0;
+        input.successes = 0;
+        assert!(key.create_record(input).is_ok());
+
+        input.outcome = ObservationOutcome::NotTested;
+        input.target_health = TargetHealth::NotEvaluated;
+        input.failure_category = None;
+        assert!(key.create_record(input).is_ok());
+    }
+
+    #[test]
+    fn append_deduplicates_and_applies_retention() {
+        let path = temp_path("retention");
+        let key = test_key(&"r".repeat(48));
+        let now = 1_800_000_000;
+        let current = key
+            .create_record(test_input("socks5://one.example:1080", now - 60))
+            .unwrap();
+        let old = key
+            .create_record(test_input("socks5://old.example:1080", now - RETENTION_SECONDS - 1))
+            .unwrap();
+        assert_eq!(
+            append_jsonl(&path, [old, current.clone(), current.clone()], now).unwrap(),
+            1
+        );
+        let body = fs::read_to_string(&path).unwrap();
+        assert_eq!(body.lines().count(), 1);
+        let stored: super::ObservationRecord = serde_json::from_str(body.trim()).unwrap();
+        assert_eq!(stored.candidate_fingerprint, current.candidate_fingerprint);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_caps_store_at_maximum_record_count() {
+        let path = temp_path("cap");
+        let key = test_key(&"m".repeat(48));
+        let now = 1_800_000_000;
+        let records = (0..=MAX_RECORDS)
+            .map(|index| {
+                let config = format!("socks5://node-{index}.example:1080");
+                let mut input = test_input(&config, now - 1);
+                input.attempt_index = index as u32;
+                key.create_record(input).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let accepted = append_jsonl(&path, records, now).unwrap();
+        assert_eq!(accepted, MAX_RECORDS);
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), MAX_RECORDS);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn invalid_existing_store_is_not_silently_overwritten() {
+        let path = temp_path("corrupt");
+        fs::write(&path, "{invalid json}\n").unwrap();
+        let key = test_key(&"c".repeat(48));
+        let record = key
+            .create_record(test_input("socks5://node.example:1080", 1_800_000_000))
+            .unwrap();
+        assert!(append_jsonl(&path, [record], 1_800_000_000).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{invalid json}\n");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn record_schema_uses_explicit_version_and_outcome_spelling() {
+        let key = test_key(&"v".repeat(48));
+        let record = key
+            .create_record(test_input("trojan://pass@node.example:443", 1_800_000_000))
+            .unwrap();
+        let value: Value = serde_json::to_value(record).unwrap();
+        assert_eq!(value["schema_version"], SCHEMA_VERSION);
+        assert_eq!(value["outcome"], "pass");
+        assert_eq!(value["stage"], "light_precheck");
+        assert_eq!(value["protocol"], "trojan");
+    }
+}
