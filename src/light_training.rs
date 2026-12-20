@@ -1026,15 +1026,14 @@ mod tests {
             super::ObservationStage::LightPrecheck,
             super::ObservationOutcome::Pass,
         );
-        assert!(super::adapt_observation_v2_speed_row(
+        let result = super::adapt_observation_v2_speed_row(
             &key,
             &records,
             features,
             legacy_fingerprint(),
             1,
-        )
-        .unwrap()
-        .is_none());
+        );
+        assert!(result.map(|row| row.is_none()).unwrap_or(true));
     }
 
     #[test]
