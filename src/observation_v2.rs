@@ -16,10 +16,17 @@ pub const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObservationStage {
+    SourceDiscovery,
+    Parse,
+    ProtocolCompatibility,
+    TransportReachability,
     CandidateEligibility,
     LightConsumerCompatibility,
     HttpHandshake,
     LightPrecheck,
+    StrictValidation,
+    Reconnect,
+    PublicationEligibility,
     #[serde(rename = "stability_1_mib")]
     Stability1MiB,
     #[serde(rename = "sustained_stream_9_mib")]
@@ -55,6 +62,21 @@ pub enum TargetProfile {
     LightPrecheckFallback,
     TransferStabilityPool,
     SustainedStreamTargetPool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeProfile {
+    #[serde(rename = "http_handshake_204")]
+    HttpHandshake204,
+    #[serde(rename = "http_fallback_204")]
+    HttpFallback204,
+    LightPrecheck,
+    #[serde(rename = "stability_1_mib")]
+    Stability1MiB,
+    #[serde(rename = "sustained_stream_9_mib")]
+    SustainedStream9MiB,
+    Reconnect,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -139,8 +161,44 @@ impl ObservationKey {
         self.sign_hex(b"candidate-fingerprint", &candidate_identity(config))
     }
 
+    pub fn source_fingerprint(&self, source_identity: &str) -> Result<String, String> {
+        self.fingerprint_identifier(b"source-fingerprint", source_identity, "source")
+    }
+
+    pub fn target_fingerprint(&self, target_identity: &str) -> Result<String, String> {
+        self.fingerprint_identifier(b"target-fingerprint", target_identity, "target")
+    }
+
+    fn fingerprint_identifier(
+        &self,
+        domain: &[u8],
+        value: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        if value.is_empty()
+            || value.len() > 1024
+            || value.trim() != value
+            || value.chars().any(char::is_control)
+        {
+            return Err(format!("Observation {label} identity contains unsupported characters"));
+        }
+        Ok(self.sign_hex(domain, value.as_bytes()))
+    }
+
     pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
         let candidate_fingerprint = self.candidate_fingerprint(input.config);
+        let source_fingerprint = input
+            .source_identity
+            .map(|value| self.source_fingerprint(value))
+            .transpose()?;
+        let target_fingerprint = input
+            .target_identity
+            .map(|value| self.target_fingerprint(value))
+            .transpose()?;
+        let pipeline_version = validate_version(input.pipeline_version, "pipeline")?;
+        let validator_version = validate_version(input.validator_version, "validator")?;
+        let model_version = validate_version(input.model_version, "model")?;
+        let target_version = validate_version(input.target_version, "target")?;
         let run_id = input
             .run_id
             .filter(|value| !value.is_empty())
@@ -157,6 +215,25 @@ impl ObservationKey {
 
         let mut identity = Vec::new();
         append_component(&mut identity, candidate_fingerprint.as_bytes());
+        let has_provenance = source_fingerprint.is_some()
+            || target_fingerprint.is_some()
+            || pipeline_version.is_some()
+            || validator_version.is_some()
+            || model_version.is_some()
+            || target_version.is_some()
+            || input.probe_profile.is_some();
+        if has_provenance {
+            append_optional_str(&mut identity, source_fingerprint.as_deref());
+            append_optional_str(&mut identity, target_fingerprint.as_deref());
+            append_optional_str(&mut identity, pipeline_version.as_deref());
+            append_optional_str(&mut identity, validator_version.as_deref());
+            append_optional_str(&mut identity, model_version.as_deref());
+            append_optional_str(&mut identity, target_version.as_deref());
+            append_optional_str(
+                &mut identity,
+                input.probe_profile.map(ProbeProfile::as_str),
+            );
+        }
         append_component(&mut identity, run_id.as_deref().unwrap_or("").as_bytes());
         append_component(&mut identity, input.stage.as_str().as_bytes());
         append_component(&mut identity, input.outcome.as_str().as_bytes());
@@ -188,6 +265,13 @@ impl ObservationKey {
             key_id: self.key_id.clone(),
             observation_id,
             candidate_fingerprint,
+            source_fingerprint,
+            target_fingerprint,
+            pipeline_version,
+            validator_version,
+            model_version,
+            target_version,
+            probe_profile: input.probe_profile,
             run_id,
             observed_at: input.observed_at,
             attempt_index: input.attempt_index,
@@ -211,9 +295,16 @@ impl ObservationKey {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct ObservationInput<'a> {
     pub config: &'a str,
+    pub source_identity: Option<&'a str>,
+    pub target_identity: Option<&'a str>,
+    pub pipeline_version: Option<&'a str>,
+    pub validator_version: Option<&'a str>,
+    pub model_version: Option<&'a str>,
+    pub target_version: Option<&'a str>,
+    pub probe_profile: Option<ProbeProfile>,
     pub run_id: Option<&'a str>,
     pub observed_at: u64,
     pub attempt_index: u32,
@@ -238,6 +329,13 @@ pub struct ObservationRecord {
     pub key_id: String,
     pub observation_id: String,
     pub candidate_fingerprint: String,
+    pub source_fingerprint: Option<String>,
+    pub target_fingerprint: Option<String>,
+    pub pipeline_version: Option<String>,
+    pub validator_version: Option<String>,
+    pub model_version: Option<String>,
+    pub target_version: Option<String>,
+    pub probe_profile: Option<ProbeProfile>,
     pub run_id: Option<String>,
     pub observed_at: u64,
     pub attempt_index: u32,
@@ -268,8 +366,26 @@ impl ObservationRecord {
         if !is_hex(&self.key_id, 16)
             || !is_hex(&self.observation_id, 64)
             || !is_hex(&self.candidate_fingerprint, 64)
+            || self
+                .source_fingerprint
+                .as_deref()
+                .is_some_and(|value| !is_hex(value, 64))
+            || self
+                .target_fingerprint
+                .as_deref()
+                .is_some_and(|value| !is_hex(value, 64))
         {
             return Err("Observation identifiers have an invalid format".to_string());
+        }
+        for (name, value) in [
+            ("pipeline", self.pipeline_version.as_deref()),
+            ("validator", self.validator_version.as_deref()),
+            ("model", self.model_version.as_deref()),
+            ("target", self.target_version.as_deref()),
+        ] {
+            if value.is_some_and(|version| !is_valid_version(version)) {
+                return Err(format!("Observation {name} version is invalid"));
+            }
         }
         if self.run_id.as_deref().is_some_and(|value| {
             value.is_empty()
@@ -487,13 +603,62 @@ fn append_optional_u64(output: &mut Vec<u8>, value: Option<u64>) {
     }
 }
 
+fn append_optional_str(output: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            output.push(1);
+            append_component(output, value.as_bytes());
+        }
+        None => output.push(0),
+    }
+}
+
+fn is_valid_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.trim() == value
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+')
+        })
+}
+
+fn validate_version(value: Option<&str>, label: &str) -> Result<Option<String>, String> {
+    match value {
+        Some(value) if !is_valid_version(value) => {
+            Err(format!("Observation {label} version contains unsupported characters"))
+        }
+        Some(value) => Ok(Some(value.to_string())),
+        None => Ok(None),
+    }
+}
+
+impl ProbeProfile {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::HttpHandshake204 => "http_handshake_204",
+            Self::HttpFallback204 => "http_fallback_204",
+            Self::LightPrecheck => "light_precheck",
+            Self::Stability1MiB => "stability_1_mib",
+            Self::SustainedStream9MiB => "sustained_stream_9_mib",
+            Self::Reconnect => "reconnect",
+        }
+    }
+}
+
 impl ObservationStage {
     fn as_str(self) -> &'static str {
         match self {
+            Self::SourceDiscovery => "source_discovery",
+            Self::Parse => "parse",
+            Self::ProtocolCompatibility => "protocol_compatibility",
+            Self::TransportReachability => "transport_reachability",
             Self::CandidateEligibility => "candidate_eligibility",
             Self::LightConsumerCompatibility => "light_consumer_compatibility",
             Self::HttpHandshake => "http_handshake",
             Self::LightPrecheck => "light_precheck",
+            Self::StrictValidation => "strict_validation",
+            Self::Reconnect => "reconnect",
+            Self::PublicationEligibility => "publication_eligibility",
             Self::Stability1MiB => "stability_1_mib",
             Self::SustainedStream9MiB => "sustained_stream_9_mib",
         }
@@ -753,7 +918,8 @@ fn hex_encode(value: &[u8]) -> String {
 mod tests {
     use super::{
         append_jsonl, FailureCategory, ObservationInput, ObservationKey, ObservationOutcome,
-        ObservationStage, TargetHealth, TargetProfile, MAX_RECORDS, RETENTION_SECONDS,
+        ObservationStage, ProbeProfile, TargetHealth, TargetProfile, MAX_RECORDS,
+        RETENTION_SECONDS,
         SCHEMA_VERSION,
     };
     use base64::engine::general_purpose::STANDARD;
@@ -770,6 +936,13 @@ mod tests {
     fn test_input<'a>(config: &'a str, observed_at: u64) -> ObservationInput<'a> {
         ObservationInput {
             config,
+            source_identity: None,
+            target_identity: None,
+            pipeline_version: None,
+            validator_version: None,
+            model_version: None,
+            target_version: None,
+            probe_profile: None,
             run_id: Some("123456789"),
             observed_at,
             attempt_index: 0,
@@ -821,6 +994,179 @@ mod tests {
             second.candidate_fingerprint(config)
         );
         assert_eq!(first.candidate_fingerprint(config).len(), 64);
+    }
+
+    #[test]
+    fn observation_stage_names_cover_pipeline_boundaries() {
+        for (stage, expected) in [
+            (ObservationStage::SourceDiscovery, "source_discovery"),
+            (ObservationStage::Parse, "parse"),
+            (ObservationStage::ProtocolCompatibility, "protocol_compatibility"),
+            (ObservationStage::TransportReachability, "transport_reachability"),
+            (ObservationStage::StrictValidation, "strict_validation"),
+            (ObservationStage::Reconnect, "reconnect"),
+            (ObservationStage::PublicationEligibility, "publication_eligibility"),
+        ] {
+            assert_eq!(serde_json::to_string(&stage).unwrap(), format!("\"{expected}\""));
+        }
+    }
+
+    #[test]
+    fn probe_profile_names_are_stable_in_json() {
+        for (profile, expected) in [
+            (ProbeProfile::HttpHandshake204, "\"http_handshake_204\""),
+            (ProbeProfile::HttpFallback204, "\"http_fallback_204\""),
+            (ProbeProfile::Stability1MiB, "\"stability_1_mib\""),
+            (ProbeProfile::SustainedStream9MiB, "\"sustained_stream_9_mib\""),
+        ] {
+            assert_eq!(serde_json::to_string(&profile).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn source_and_target_fingerprints_are_keyed_and_stable() {
+        let first = test_key(&"a".repeat(48));
+        let second = test_key(&"b".repeat(48));
+        let source = "https://source.example/subscription?token=source-secret";
+        let target = "https://target.example/probe?token=target-secret";
+
+        assert_eq!(
+            first.source_fingerprint(source).unwrap(),
+            first.source_fingerprint(source).unwrap()
+        );
+        assert_ne!(
+            first.source_fingerprint(source).unwrap(),
+            second.source_fingerprint(source).unwrap()
+        );
+        assert_ne!(
+            first.target_fingerprint(target).unwrap(),
+            second.target_fingerprint(target).unwrap()
+        );
+        assert_ne!(
+            first.source_fingerprint("same-identity").unwrap(),
+            first.target_fingerprint("same-identity").unwrap()
+        );
+        assert!(first.source_fingerprint(" leading").is_err());
+        assert!(first.target_fingerprint(&"x".repeat(1025)).is_err());
+    }
+
+    #[test]
+    fn provenance_is_hashed_or_versioned_without_serializing_raw_identities() {
+        let config = "socks5://node.example:1080";
+        let source = "https://source.example/subscription?token=source-secret";
+        let target = "https://target.example/probe?token=target-secret";
+        let key = test_key(&"p".repeat(48));
+        let mut input = test_input(config, 1_800_000_000);
+        input.source_identity = Some(source);
+        input.target_identity = Some(target);
+        input.pipeline_version = Some("proxyrift-obs-v2.1");
+        input.validator_version = Some("sing-box-1.14.10");
+        input.model_version = Some("lightgbm-v5-feature-61");
+        input.target_version = Some("http-204-v1");
+        input.probe_profile = Some(ProbeProfile::HttpHandshake204);
+
+        let record = key.create_record(input).unwrap();
+        let serialized = serde_json::to_string(&record).unwrap();
+        let expected_source = key.source_fingerprint(source).unwrap();
+        let expected_target = key.target_fingerprint(target).unwrap();
+        assert_eq!(record.source_fingerprint.as_deref(), Some(expected_source.as_str()));
+        assert_eq!(record.target_fingerprint.as_deref(), Some(expected_target.as_str()));
+        for raw in [source, target, "source-secret", "target-secret"] {
+            assert!(!serialized.contains(raw));
+        }
+        for version in [
+            "proxyrift-obs-v2.1",
+            "sing-box-1.14.10",
+            "lightgbm-v5-feature-61",
+            "http-204-v1",
+        ] {
+            assert!(serialized.contains(version));
+        }
+        assert!(serialized.contains("\"http_handshake_204\""));
+    }
+
+    #[test]
+    fn observation_ids_remain_compatible_when_provenance_is_absent() {
+        let config = "socks5://node.example:1080";
+        let key = test_key(&"l".repeat(48));
+        let record = key
+            .create_record(test_input(config, 1_800_000_000))
+            .unwrap();
+
+        let mut legacy_identity = Vec::new();
+        append_component(&mut legacy_identity, record.candidate_fingerprint.as_bytes());
+        append_component(
+            &mut legacy_identity,
+            record.run_id.as_deref().unwrap_or("").as_bytes(),
+        );
+        append_component(&mut legacy_identity, record.stage.as_str().as_bytes());
+        append_component(&mut legacy_identity, record.outcome.as_str().as_bytes());
+        append_component(
+            &mut legacy_identity,
+            record.target_profile.as_str().as_bytes(),
+        );
+        append_component(&mut legacy_identity, record.target_health.as_str().as_bytes());
+        append_component(&mut legacy_identity, backend_as_str(record.backend).as_bytes());
+        append_component(&mut legacy_identity, record.protocol.as_str().as_bytes());
+        append_component(
+            &mut legacy_identity,
+            failure_category_as_str(record.failure_category).as_bytes(),
+        );
+        append_component(&mut legacy_identity, &record.observed_at.to_be_bytes());
+        append_component(&mut legacy_identity, &record.attempt_index.to_be_bytes());
+        append_component(&mut legacy_identity, &record.attempts.to_be_bytes());
+        append_component(&mut legacy_identity, &record.successes.to_be_bytes());
+        append_optional_f64(&mut legacy_identity, record.median_latency_ms);
+        append_optional_f64(&mut legacy_identity, record.jitter_ms);
+        append_optional_f64(&mut legacy_identity, record.throughput_kbps);
+        append_optional_u64(&mut legacy_identity, record.bytes_transferred);
+        append_optional_f64(&mut legacy_identity, record.duration_ms);
+
+        assert_eq!(
+            record.observation_id,
+            key.sign_hex(b"observation-id", &legacy_identity)
+        );
+    }
+
+    #[test]
+    fn observation_ids_include_provenance_fingerprints_and_versions() {
+        let config = "socks5://node.example:1080";
+        let key = test_key(&"d".repeat(48));
+        let baseline = key
+            .create_record(test_input(config, 1_800_000_000))
+            .unwrap();
+
+        let mut source_input = test_input(config, 1_800_000_000);
+        source_input.source_identity = Some("source-a");
+        let source = key.create_record(source_input).unwrap();
+        assert_ne!(baseline.observation_id, source.observation_id);
+
+        let mut target_input = test_input(config, 1_800_000_000);
+        target_input.target_identity = Some("target-a");
+        let target = key.create_record(target_input).unwrap();
+        assert_ne!(baseline.observation_id, target.observation_id);
+
+        let mut version_input = test_input(config, 1_800_000_000);
+        version_input.pipeline_version = Some("pipeline-2");
+        let version = key.create_record(version_input).unwrap();
+        assert_ne!(baseline.observation_id, version.observation_id);
+
+        let mut probe_input = test_input(config, 1_800_000_000);
+        probe_input.probe_profile = Some(ProbeProfile::Reconnect);
+        let probe = key.create_record(probe_input).unwrap();
+        assert_ne!(baseline.observation_id, probe.observation_id);
+    }
+
+    #[test]
+    fn provenance_versions_reject_whitespace_and_oversized_values() {
+        let key = test_key(&"z".repeat(48));
+        let mut input = test_input("socks5://node.example:1080", 1_800_000_000);
+        input.validator_version = Some("version with spaces");
+        assert!(key.create_record(input).is_err());
+
+        let long_version = "v".repeat(65);
+        input.validator_version = Some(&long_version);
+        assert!(key.create_record(input).is_err());
     }
 
     #[test]
@@ -1156,6 +1502,24 @@ mod tests {
             .unwrap();
         let value: Value = serde_json::to_value(record).unwrap();
         assert_eq!(value["schema_version"], SCHEMA_VERSION);
+        let mut legacy_value = value.clone();
+        let legacy_object = legacy_value.as_object_mut().unwrap();
+        for field in [
+            "source_fingerprint",
+            "target_fingerprint",
+            "pipeline_version",
+            "validator_version",
+            "model_version",
+            "target_version",
+            "probe_profile",
+        ] {
+            legacy_object.remove(field);
+        }
+        let legacy_record: super::ObservationRecord =
+            serde_json::from_value(legacy_value).unwrap();
+        assert!(legacy_record.validate().is_ok());
+        assert!(legacy_record.source_fingerprint.is_none());
+        assert!(legacy_record.target_fingerprint.is_none());
         assert_eq!(value["outcome"], "pass");
         assert_eq!(value["stage"], "light_precheck");
         assert_eq!(value["protocol"], "trojan");
