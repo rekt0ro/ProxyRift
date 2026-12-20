@@ -97,7 +97,7 @@ const REVALIDATED_CANDIDATE_PERCENT: usize = 20;
 const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
-const MAX_OBSERVATION_CANDIDATES: usize = 4_000;
+const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
 
 fn final_publication_limit(selection_target: usize) -> usize {
     selection_target
@@ -1054,7 +1054,7 @@ async fn write_observation_v2_and_adapt_rows(
     }
 
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(4));
+    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(6));
     for config in &candidate_order {
         let backend = observation_backend(config);
         let source_identity = source_identities.get(config).map(String::as_str);
@@ -1249,8 +1249,7 @@ async fn write_observation_v2_and_adapt_rows(
             && strict_outcome == ObservationOutcome::Pass
             && stability_outcome == ObservationOutcome::Pass
             && stream_outcome == ObservationOutcome::Pass;
-        let (publication_outcome, publication_failure, publication_evidence) =
-            if publication_tested {
+        let (publication_outcome, publication_failure, publication_evidence) = if publication_tested {
                 if selected.contains(config) {
                     (
                         ObservationOutcome::Pass,

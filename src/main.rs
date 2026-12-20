@@ -55,8 +55,8 @@ const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
 const MAX_COLLECTED_CONFIGS: usize = 30_000;
-const MAX_MAIN_OBSERVATION_CANDIDATES: usize = 1_000;
-const MAX_MAIN_OBSERVATION_RECORDS: usize = MAX_MAIN_OBSERVATION_CANDIDATES * 4;
+const MAX_MAIN_OBSERVATION_CANDIDATES: usize = 200;
+const MAX_MAIN_OBSERVATION_RECORDS: usize = 1_500;
 const MAX_CONFIGS_PER_SOURCE: usize = 2_000;
 const MAX_SOURCE_CONFIG_CANDIDATES: usize = MAX_COLLECTED_CONFIGS * 2;
 const MAX_STALE_PROBE_CONFIGS: usize = 5_000;
@@ -1446,7 +1446,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     .len()
                     .min(MAX_MAIN_OBSERVATION_RECORDS),
             );
-            for config in http_handshake_candidates.iter().take(MAX_MAIN_OBSERVATION_RECORDS) {
+            for config in http_handshake_candidates
+                .iter()
+                .take(MAX_MAIN_OBSERVATION_RECORDS)
+            {
                 let mut event = if let Some(metrics) = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
                 }) {
@@ -1482,9 +1485,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     event.median_latency_ms = (metrics.median_ms.is_finite()
                         && metrics.median_ms >= 0.0)
                         .then_some(metrics.median_ms);
-                    event.jitter_ms =
-                        (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
-                            .then_some(metrics.jitter_ms);
+                    event.jitter_ms = (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                        .then_some(metrics.jitter_ms);
                     event
                 } else {
                     let mut event = RuntimeObservationEvent::new(
@@ -1601,7 +1603,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .len()
             .min(MAX_MAIN_OBSERVATION_RECORDS),
     );
-    for config in http_handshake_candidates.iter().take(MAX_MAIN_OBSERVATION_RECORDS) {
+    for config in http_handshake_candidates
+        .iter()
+        .take(MAX_MAIN_OBSERVATION_RECORDS)
+    {
         let outcome = if !http_probe_results.contains_key(config) {
             ObservationOutcome::NotTested
         } else if light_candidate_set.contains(config) {
