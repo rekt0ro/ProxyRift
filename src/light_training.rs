@@ -764,15 +764,15 @@ mod tests {
     ) -> super::ObservationRecord {
         let (target_profile, target_identity) = match stage {
             super::ObservationStage::StrictValidation => (
-                super::observation_v2::TargetProfile::HttpHandshakePrimary,
+                crate::observation_v2::TargetProfile::HttpHandshakePrimary,
                 "https://target.example/strict",
             ),
             super::ObservationStage::Stability1MiB => (
-                super::observation_v2::TargetProfile::TransferStabilityPool,
+                crate::observation_v2::TargetProfile::TransferStabilityPool,
                 "https://target.example/stability",
             ),
             _ => (
-                super::observation_v2::TargetProfile::SustainedStreamTargetPool,
+                crate::observation_v2::TargetProfile::SustainedStreamTargetPool,
                 "https://target.example/sustained",
             ),
         };
@@ -813,7 +813,7 @@ mod tests {
         let sustained_pass = stage == super::ObservationStage::SustainedStream9MiB
             && outcome == super::ObservationOutcome::Pass;
         key.create_record_with_metadata(
-            super::observation_v2::ObservationInput {
+            crate::observation_v2::ObservationInput {
                 config,
                 source_identity: Some("source-identity"),
                 target_identity: Some(target_identity),
@@ -829,7 +829,7 @@ mod tests {
                 outcome,
                 target_profile,
                 target_health,
-                backend: Some(super::observation_v2::Backend::SingBox),
+                backend: Some(crate::observation_v2::Backend::SingBox),
                 failure_category,
                 attempts,
                 successes,
@@ -839,11 +839,11 @@ mod tests {
                 bytes_transferred: sustained_pass.then_some(9 * 1_048_576),
                 duration_ms: sustained_pass.then_some(1_800.0),
             },
-            super::observation_v2::ObservationMetadata {
-                evidence_kind: Some(super::observation_v2::EvidenceKind::DirectProbe),
+            crate::observation_v2::ObservationMetadata {
+                evidence_kind: Some(crate::observation_v2::EvidenceKind::DirectProbe),
                 target_count,
                 target_success_count,
-                ..super::observation_v2::ObservationMetadata::default()
+                ..crate::observation_v2::ObservationMetadata::default()
             },
         )
         .unwrap()
@@ -861,8 +861,7 @@ mod tests {
             super::ObservationStage::SustainedStream9MiB,
         ]
         .into_iter()
-        .enumerate()
-        .map(|(index, stage)| {
+        .map(|stage| {
             observation_record(
                 key,
                 config,
