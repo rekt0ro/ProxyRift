@@ -342,7 +342,10 @@ impl ObservationRecord {
             append_optional_str(&mut identity, self.target_version.as_deref());
             append_optional_str(&mut identity, self.probe_profile.map(ProbeProfile::as_str));
         }
-        append_component(&mut identity, self.run_id.as_deref().unwrap_or("").as_bytes());
+        append_component(
+            &mut identity,
+            self.run_id.as_deref().unwrap_or("").as_bytes(),
+        );
         append_component(&mut identity, self.stage.as_str().as_bytes());
         append_component(&mut identity, self.outcome.as_str().as_bytes());
         append_component(&mut identity, self.target_profile.as_str().as_bytes());
@@ -923,7 +926,9 @@ fn signing_message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
 }
 
 fn hex_decode(value: &str) -> Result<Vec<u8>, String> {
-    if value.len() % 2 != 0 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !value.len().is_multiple_of(2)
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
         return Err("Observation signature is not valid hexadecimal".to_string());
     }
     value
@@ -1423,7 +1428,10 @@ mod tests {
         } else {
             '0'
         };
-        tampered_id.observation_id.replace_range(0..1, &replacement.to_string());
+        let replacement = replacement.to_string();
+        tampered_id
+            .observation_id
+            .replace_range(0..1, &replacement);
         assert!(key.verify_record(&tampered_id).is_err());
     }
 
@@ -1471,7 +1479,10 @@ mod tests {
         let original = key
             .create_record(test_input("socks5://node.example:1080", now - 1))
             .unwrap();
-        assert_eq!(append_jsonl(&path, &key, [original.clone()], now).unwrap(), 1);
+        assert_eq!(
+            append_jsonl(&path, &key, [original.clone()], now).unwrap(),
+            1
+        );
         let original_body = fs::read_to_string(&path).unwrap();
 
         let mut modified = original;
