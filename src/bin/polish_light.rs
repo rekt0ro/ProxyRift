@@ -625,7 +625,8 @@ fn create_light_observation_record(
             if metrics.successful_targets.is_empty() {
                 return Err("successful Light probe is missing target sample evidence".to_string());
             }
-            let target_samples = observation_metric_count(metrics.successful_targets.len());
+            let target_count = observation_metric_count(metrics.attempts);
+            let target_success_count = observation_metric_count(metrics.successes);
             let bytes = match stage {
                 ObservationStage::Stability1MiB => Some(LIGHT_TRANSFER_STABILITY_BYTES as u64),
                 ObservationStage::SustainedStream9MiB => {
@@ -643,8 +644,8 @@ fn create_light_observation_record(
                 TargetHealth::Healthy,
                 observation_metric_count(metrics.attempts),
                 observation_metric_count(metrics.successes),
-                Some(target_samples),
-                Some(target_samples),
+                Some(target_count),
+                Some(target_success_count),
                 (metrics.median_ms.is_finite() && metrics.median_ms >= 0.0)
                     .then_some(metrics.median_ms),
                 (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
@@ -680,7 +681,7 @@ fn create_light_observation_record(
         ),
         (ObservationOutcome::Unknown, None) => (
             TargetHealth::Unknown,
-            1,
+            0,
             0,
             None,
             None,
@@ -6866,9 +6867,28 @@ mod tests {
 
         let stored = store.read(now).unwrap();
         assert_eq!(stored.len(), 6);
+        let precheck_record = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::LightPrecheck)
+            .unwrap();
+        assert_eq!(precheck_record.target_count, Some(2));
+        assert_eq!(precheck_record.target_success_count, Some(2));
+        let stability_record = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::Stability1MiB)
+            .unwrap();
+        assert_eq!(stability_record.target_count, Some(2));
+        assert_eq!(stability_record.target_success_count, Some(2));
+        let stream_record = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::SustainedStream9MiB)
+            .unwrap();
+        assert_eq!(stream_record.target_count, Some(1));
+        assert_eq!(stream_record.target_success_count, Some(1));
         assert!(stored.iter().any(|record| {
             record.outcome == ObservationOutcome::Unknown
                 && record.target_health == TargetHealth::Unknown
+                && record.attempts == 0
                 && record.successes == 0
         }));
         assert!(stored.iter().any(|record| {
