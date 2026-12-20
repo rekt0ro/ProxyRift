@@ -1446,6 +1446,7 @@ impl ObservationStore {
                 self.path.display()
             )
         })?;
+        let mut identities = HashMap::<String, ObservationRecord>::new();
         let mut records = HashMap::<String, ObservationRecord>::new();
         for (index, line) in contents.lines().enumerate() {
             if line.trim().is_empty() {
@@ -1463,14 +1464,15 @@ impl ObservationStore {
                     index + 1
                 ));
             }
-            if let Some(previous) = records.get(&record.observation_id) {
+            if let Some(previous) = identities.get(&record.observation_id) {
                 if previous != &record {
                     return Err(
                         "Observation ID collision in store: identical IDs refer to different records"
                             .to_string(),
                     );
                 }
-                continue;
+            } else {
+                identities.insert(record.observation_id.clone(), record.clone());
             }
             if now.saturating_sub(record.observed_at) <= RETENTION_SECONDS {
                 records.insert(record.observation_id.clone(), record);
@@ -1735,8 +1737,8 @@ mod tests {
             .map(serde_json::to_string)
             .collect::<Result<Vec<_>, _>>()
             .unwrap()
-            .join("\\n");
-        fs::write(store.path(), format!("{body}\\n")).unwrap();
+            .join("\n");
+        fs::write(store.path(), format!("{body}\n")).unwrap();
 
         let records = store.read(now).unwrap();
         assert_eq!(records, vec![recent]);
@@ -1755,12 +1757,12 @@ mod tests {
         let original = serde_json::to_string(&record).unwrap();
         let mut tampered = record.clone();
         tampered.successes += 1;
-        fs::write(store.path(), format!("{}\\n", serde_json::to_string(&tampered).unwrap()))
+        fs::write(store.path(), format!("{}\n", serde_json::to_string(&tampered).unwrap()))
             .unwrap();
         assert!(store.read(now).is_err());
         assert_eq!(
             fs::read_to_string(store.path()).unwrap(),
-            format!("{}\\n", serde_json::to_string(&tampered).unwrap())
+            format!("{}\n", serde_json::to_string(&tampered).unwrap())
         );
 
         let future = store
@@ -1768,7 +1770,7 @@ mod tests {
             .unwrap();
         fs::write(
             store.path(),
-            format!("{}\\n", serde_json::to_string(&future).unwrap()),
+            format!("{}\n", serde_json::to_string(&future).unwrap()),
         )
         .unwrap();
         assert!(store.read(now).is_err());
