@@ -481,7 +481,7 @@ pub fn adapt_observation_v2_speed_row(
     let mut sustained = None;
     for record in records {
         let slot = match record.stage {
-            ObservationStage::StrictValidation => &mut strict,
+            ObservationStage::LightPrecheck => &mut strict,
             ObservationStage::Stability1MiB => &mut stability,
             ObservationStage::SustainedStream9MiB => &mut sustained,
             _ => continue,
@@ -763,8 +763,8 @@ mod tests {
         outcome: super::ObservationOutcome,
     ) -> super::ObservationRecord {
         let (target_profile, target_identity) = match stage {
-            super::ObservationStage::StrictValidation => (
-                crate::observation_v2::TargetProfile::HttpHandshakePrimary,
+            super::ObservationStage::LightPrecheck => (
+                crate::observation_v2::TargetProfile::LightPrecheckPrimary,
                 "https://target.example/strict",
             ),
             super::ObservationStage::Stability1MiB => (
@@ -856,7 +856,7 @@ mod tests {
         now: u64,
     ) -> Vec<super::ObservationRecord> {
         [
-            super::ObservationStage::StrictValidation,
+            super::ObservationStage::LightPrecheck,
             super::ObservationStage::Stability1MiB,
             super::ObservationStage::SustainedStream9MiB,
         ]
@@ -966,7 +966,7 @@ mod tests {
                 config,
                 "test-run-2",
                 now,
-                super::ObservationStage::StrictValidation,
+                super::ObservationStage::LightPrecheck,
                 outcome,
             );
             let result = super::adapt_observation_v2_speed_row(&key, &records, features.clone());
@@ -989,7 +989,7 @@ mod tests {
             config,
             "test-run-order",
             now + 3,
-            super::ObservationStage::StrictValidation,
+            super::ObservationStage::LightPrecheck,
             super::ObservationOutcome::Pass,
         );
         assert!(

@@ -1492,6 +1492,10 @@ impl ObservationStore {
         Ok(retained)
     }
 
+    pub fn key(&self) -> &ObservationKey {
+        &self.key
+    }
+
     pub fn key_id(&self) -> &str {
         self.key.key_id()
     }
