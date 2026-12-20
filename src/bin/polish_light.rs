@@ -5450,11 +5450,13 @@ mod tests {
         update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, LightGbmScores,
         ProxyMetrics, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
-        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
+        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES, TargetHealthEvidence,
+        TargetHealth, ObservationOutcome, FailureCategory, EvidenceKind,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use serde_json::Value;
     use std::collections::{HashMap, HashSet};
 
     #[test]
@@ -7163,6 +7165,7 @@ mod tests {
                 None,
                 ObservationOutcome::Fail,
                 Some(EvidenceKind::DerivedSelection),
+                None,
                 None,
                 Some(FailureCategory::SelectionPolicyRejected),
                 None,
