@@ -1,6 +1,6 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-20
+Last roadmap revision: 2026-12-21
 Repository: `rekt0ro/ProxyRift`
 
 This document is the project-level execution plan and canonical continuity record. The authoritative copy is ProxyRift_Roadmap_and_Handoff.md on the Git branch test only. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Never create, copy, commit, cherry-pick, or merge this handoff onto main. Historical repository facts in this document are audit snapshots, not claims about the current live state.
@@ -1252,3 +1252,50 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 - Rollback: the log-redaction correction is isolated to the `test` branch. Reverting the implementation commit removes the helper use and regression test; no production rollback is required because the patch has not shipped to `main`. The current production LKG files remain untouched.
 - Phase 1 remains open. Next action: introduce structured per-candidate probe results and independent target-health evidence so the writer can reliably record Fail versus TargetUnavailable (and preserve failure categories) without guessing from a missing `ProxyMetrics`. Add tests for all five runtime transitions, verify target failure isolation, then run a small explicitly opted-in controlled test-branch run and inspect the redacted artifact before considering Phase 1 acceptance. Keep the LightGBM adapter success-only and do not begin Phase 2 until every Phase 1 acceptance criterion has evidence.
 
+
+
+### 14.9 Live continuation audit — 2026-12-21
+
+#### Live repository state and branch preservation
+
+- Verified live `main`: `ac031558d04117beb718ec38600b87a4b2aafaf4`; branch protection is active. Ruleset `24042978` ("Protect main") targets the default branch.
+- Verified live `test`: `6c7ac0608fa0849058d825358cd1d9435f57562c`; `test` remains unprotected. This file remains canonical on `test` only; fetching it from `main` returns 404.
+- Live compare: `test` is 102 commits ahead of `main` and 9 commits behind. The nine `main)-only commits are all routine `Update subscriptions and validation state` snapshots; each changes only the 13 files under `subscriptions/*` (subscription text/Base64/Clash/sing-box outputs, Light history/ledger/training state, and source registry). No main-only source, workflow, or roadmap change was found.
+- No changes were made to `main`, subscription outputs, routine schedules, release behavior, or the LightGBM model. No PR, merge, cherry-pick, or auto-merge was performed.
+- No local repository checkout was available in this environment, so no local working-tree cleanliness claim is made. The exact-head GitHub Actions runner completed its clean-worktree check successfully.
+
+#### Observation V2 target provenance and stage-order corrections
+
+- `src/validator.rs): `TargetHealthEvidence` now carries a deterministic target-pool identity. It is calculated from the sorted target set (so order does not change the identity, while membership changes do). Direct health tests assert that healthy, unavailable, and unknown non-empty target pools carry an identity. The raw target URLs are not written to the observation record.
+- `src/bin/polish_light.rs`: the Observation V2 writer takes that transient identity and passes it through the existing `ObservationKey` target-fingerprint function, so the persisted `target_fingerprint` remains HMAC-keyed. Failed, unknown, and target-unavailable observations can now retain target-pool provenance even when there are no successful proxy metrics. Successful measurements retain the existing target fallback when independent pool evidence is absent.
+- The compatibility wrapper used only by tests is now `#[cfg(test)]`, removing a production dead-code warning without suppressing Clippy.
+- `src/observation_v2.rs`: stage-transition groups are keyed by candidate, source, run, and attempt, not by target fingerprint. A candidate therefore cannot evade monotonic stage ordering merely because the target pool changed between stages. Regression coverage uses different target identities across transport/handshake and failure/later-stage observations.
+- `src/light_training.rs`: the out-of-order cross-target adapter test accepts either validation `Err` or `Ok(None)` as rejection. Both outcomes prevent a training row from being emitted; validation was not loosened.
+- The 1 MiB stability and 9 MiB sustained-stream stages currently share the same configured transfer-target set. The implementation uses one independent health probe for that shared set rather than issuing duplicate network probes.
+- The target-pool identity is a transient unkeyed digest only in process memory; the serialized identity is the HMAC-derived target fingerprint. No raw target URL is intended to be persisted.
+
+#### Exact-head CI and synthetic artifact evidence
+
+- Final signed and verified `test` HEAD: `6c7ac0608fa0849058d825358cd1d9435f57562c`.
+- Signing workflow `50684928430`: success. Functional CI run `50684928431` on that exact SHA: success.
+- CI passed `cargo fmt --all -- --check`; `cargo test --release --all-targets` (562 passed, 0 failed, 0 ignored across Cargo targets: 380 + 74 + 3 + 0 + 6 + 99); and `cargo clippy --release --all-targets -- -D warnings`. The zero-test Cargo target is retained in the breakdown and is not counted as a pass.
+- CI also passed 65 Python tests, eight consumer-contract golden fixtures, subscription encoder build, Ruby syntax/version-pin and pinned-core validation, publisher-retry and runner-network-retry tests, Light learning-state-only publishing checks, whitespace validation, and clean CI worktree verification.
+- Synthetic Observation V2 artifact `observation-v2-controlled-50684928431-1`: artifact ID `17389638965`, 1,891 bytes, retained until `2026-12-27T21:55:13Z`. The upload step succeeded. This is a CI-generated synthetic fixture artifact; it is not evidence of a real proxy controlled run and has not been used to claim live candidate outcomes.
+- Earlier failed or cancelled CI attempts are not acceptance evidence. The exact final SHA above is the successful run.
+
+#### Phase 1 status and remaining acceptance gaps
+
+- Phase 1 remains **in progress**. The schema, HMAC-keyed candidate/source/target identities, bounded storage, outcome-state validation, target-health separation, success-only LightGBM adapter, stage-order validation, and synthetic artifact path have stronger CI evidence after this continuation.
+- The production Light observation writer still records only the Light precheck, 1 MiB stability, 9 MiB sustained-stream, and publication-eligibility stages. Runtime records for discovery, parse, compatibility, transport reachability, HTTP handshake, and reconnect are not yet wired end-to-end. Enum definitions and unit tests alone do not satisfy runtime ingestion.
+- Validator failure details are still too coarse in the runtime writer. The existing `ProxyMetrics` path remains success-oriented; lower-level DNS, connection, TLS, authentication, protocol, timeout, reset, and malformed-response causes are not yet consistently returned as structured per-candidate failures. Do not infer a proxy failure from absent metrics or infer target outage from connectivity alone.
+- The uploaded artifact is synthetic. A small, explicitly controlled test-branch run with redacted records, followed by artifact-content inspection, is still outstanding. The production `main` workflow has not been wired to the Observation V2 HMAC secret/writer by this continuation; do not assume production telemetry is active.
+- Existing LightGBM training compatibility remains success-only and the model itself is unchanged. No model score can bypass the hard validation or publication gates.
+- Existing residual privacy risk remains: `compatibility-rejections.jsonl` contains an unkeyed BLAKE2b fingerprint of the full candidate string. It does not contain the raw URI, but the digest is more susceptible to dictionary matching than the Observation V2 HMAC fingerprints. Review this before expanding or reusing the artifact as telemetry.
+
+#### Next actions
+
+1. Introduce structured per-candidate results for discovery/parse/compatibility/transport/handshake/reconnect, preserving failure categories independently from successful-only `ProxyMetrics`.
+2. Feed independently measured health evidence and target-pool identity into each relevant observation stage; retain `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable` as distinct states.
+3. Add deterministic tests for each runtime transition and verify a failed candidate cannot advance or become eligible through model scores.
+4. Run an explicitly controlled test-branch validation that uses safe synthetic requests and the opt-in HMAC key; inspect the redacted artifact before considering Phase 1 acceptance.
+5. Keep the existing LightGBM model and consumer gates unchanged. Do not begin Phase 2 until every Phase 1 acceptance criterion has real runtime and privacy evidence.
