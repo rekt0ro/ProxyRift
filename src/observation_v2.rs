@@ -193,7 +193,8 @@ pub struct ProbeVantage {
 
 impl ProbeVantage {
     pub fn from_env() -> Result<Option<Self>, String> {
-        if !std::env::var(VANTAGE_OPT_IN_ENV).is_ok_and(|value| value.eq_ignore_ascii_case("true")) {
+        if !std::env::var(VANTAGE_OPT_IN_ENV).is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+        {
             return Ok(None);
         }
 
@@ -732,7 +733,9 @@ impl ObservationRecord {
                 };
                 if self.attempts == 0
                     || self.successes != 0
-                    || self.target_success_count.is_some_and(|successes| successes > 0)
+                    || self
+                        .target_success_count
+                        .is_some_and(|successes| successes > 0)
                     || !target_health_matches
                 {
                     return Err(
@@ -768,7 +771,9 @@ impl ObservationRecord {
             ObservationOutcome::TargetUnavailable => {
                 if self.target_health != TargetHealth::Unavailable
                     || self.successes != 0
-                    || self.target_success_count.is_some_and(|successes| successes > 0)
+                    || self
+                        .target_success_count
+                        .is_some_and(|successes| successes > 0)
                     || !matches!(
                         self.failure_category,
                         Some(
@@ -1133,13 +1138,14 @@ fn port_bucket(port: Option<u16>) -> Option<PortBucket> {
 
 pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), String> {
     let mut groups =
-        HashMap::<(String, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
+        HashMap::<(String, Option<String>, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
     for record in records {
         record.validate()?;
         groups
             .entry((
                 record.candidate_fingerprint.clone(),
                 record.source_fingerprint.clone(),
+                record.target_fingerprint.clone(),
                 record.run_id.clone(),
                 record.attempt_index,
             ))
@@ -1150,17 +1156,23 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
     for observations in groups.values_mut() {
         observations.sort_by_key(|record| (record.observed_at, record.stage.order()));
         let mut previous_stage = None;
-        let mut previous_failure = false;
+        let mut previous_stage_failed = false;
         for record in observations.iter() {
             let stage = record.stage.order();
             if previous_stage.is_some_and(|previous| stage < previous) {
-                return Err("observation stage order regressed within a candidate attempt".to_string());
+                return Err(
+                    "observation stage order regressed within a candidate attempt".to_string(),
+                );
             }
-            if previous_failure && previous_stage.is_some_and(|previous| stage > previous) {
-                return Err("candidate advanced after a hard validation failure".to_string());
+            if previous_stage.is_some_and(|previous| stage > previous) {
+                if previous_stage_failed {
+                    return Err("candidate advanced after a hard validation failure".to_string());
+                }
+                previous_stage_failed = record.outcome == ObservationOutcome::Fail;
+            } else {
+                previous_stage_failed |= record.outcome == ObservationOutcome::Fail;
             }
             previous_stage = Some(stage);
-            previous_failure = record.outcome == ObservationOutcome::Fail;
         }
     }
     Ok(())
@@ -1518,8 +1530,14 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(record.transport_profile, Some(super::TransportProfile::WebSocket));
-        assert_eq!(record.security_profile, Some(super::SecurityProfile::Reality));
+        assert_eq!(
+            record.transport_profile,
+            Some(super::TransportProfile::WebSocket)
+        );
+        assert_eq!(
+            record.security_profile,
+            Some(super::SecurityProfile::Reality)
+        );
         assert_eq!(record.port_bucket, Some(super::PortBucket::Web));
         assert_eq!(record.target_count, Some(2));
         assert_eq!(record.target_success_count, Some(2));
@@ -1531,12 +1549,44 @@ mod tests {
             "private-token",
             "label",
             "vless://",
-            "443",
+            ":443",
+            "token=",
         ] {
             assert!(!serialized.contains(secret));
         }
         assert!(serialized.contains("NL"));
         assert!(serialized.contains("AS12345"));
+    }
+
+    #[test]
+    fn legacy_hmac_identity_remains_valid_with_old_provenance_fields() {
+        let key = test_key(&"l".repeat(48));
+        let config = "vless://user:password@node.example:443?security=tls";
+        let mut input = test_input(config, 1_800_000_000);
+        input.source_identity = Some("source-identity");
+        input.target_identity = Some("https://target.example/check");
+        input.pipeline_version = Some("pipeline-1");
+        input.validator_version = Some("validator-1");
+        let record = key.create_record(input).unwrap();
+        key.verify_record(&record).unwrap();
+
+        let mut legacy_json = serde_json::to_value(record).unwrap();
+        let fields = legacy_json.as_object_mut().unwrap();
+        for field in [
+            "probe_vantage",
+            "evidence_kind",
+            "transport_profile",
+            "security_profile",
+            "port_bucket",
+            "target_count",
+            "target_success_count",
+        ] {
+            fields.remove(field);
+        }
+        let legacy: super::ObservationRecord = serde_json::from_value(legacy_json).unwrap();
+        assert!(legacy.probe_vantage.is_none());
+        assert!(legacy.transport_profile.is_none());
+        key.verify_record(&legacy).unwrap();
     }
 
     #[test]
@@ -1594,7 +1644,7 @@ mod tests {
             )
             .is_ok());
 
-        let mut invalid_pass = test_input(config, 1_800_000_000);
+        let invalid_pass = test_input(config, 1_800_000_000);
         assert!(key
             .create_record_with_metadata(
                 invalid_pass,
@@ -1645,8 +1695,15 @@ mod tests {
         later_input.stage = ObservationStage::LightPrecheck;
         let later = key.create_record(later_input).unwrap();
         assert!(super::validate_stage_transitions(&[transport, failure, later]).is_err());
-    }
 
+        let mut regressed_input = test_input(config, 1_800_000_003);
+        regressed_input.stage = ObservationStage::TransportReachability;
+        regressed_input.target_profile = TargetProfile::None;
+        let regressed = key.create_record(regressed_input).unwrap();
+        assert!(
+            super::validate_stage_transitions(&[handshake, regressed]).is_err()
+        );
+    }
 
     #[test]
     fn rejects_short_hmac_keys() {
