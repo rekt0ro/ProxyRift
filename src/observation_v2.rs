@@ -1616,7 +1616,7 @@ mod tests {
     }
 
     fn cleanup_store(path: &std::path::Path) {
-        cleanup_store(&path);
+        let _ = fs::remove_file(path);
         if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
             let _ = fs::remove_file(path.with_file_name(format!("{name}.lock")));
         }
