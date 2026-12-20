@@ -7119,9 +7119,10 @@ mod tests {
                 None,
             )
             .unwrap(),
-            super::create_light_observation_record(
+            super::create_light_observation_record_with_source(
                 &store,
                 config,
+                Some(&source_identity),
                 run_id,
                 now,
                 super::ObservationBackend::SingBox,
@@ -7136,9 +7137,10 @@ mod tests {
                 None,
             )
             .unwrap(),
-            super::create_light_observation_record(
+            super::create_light_observation_record_with_source(
                 &store,
                 config,
+                Some(&source_identity),
                 run_id,
                 now,
                 super::ObservationBackend::SingBox,
@@ -7153,9 +7155,10 @@ mod tests {
                 None,
             )
             .unwrap(),
-            super::create_light_observation_record(
+            super::create_light_observation_record_with_source(
                 &store,
                 config,
+                Some(&source_identity),
                 run_id,
                 now,
                 super::ObservationBackend::SingBox,
