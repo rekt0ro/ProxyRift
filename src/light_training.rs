@@ -784,14 +784,9 @@ mod tests {
             target_count,
             target_success_count,
         ) = match outcome {
-            super::ObservationOutcome::Pass => (
-                2,
-                2,
-                super::TargetHealth::Healthy,
-                None,
-                Some(2),
-                Some(2),
-            ),
+            super::ObservationOutcome::Pass => {
+                (2, 2, super::TargetHealth::Healthy, None, Some(2), Some(2))
+            }
             super::ObservationOutcome::Fail => (
                 2,
                 0,
@@ -800,22 +795,12 @@ mod tests {
                 Some(2),
                 Some(0),
             ),
-            super::ObservationOutcome::NotTested => (
-                0,
-                0,
-                super::TargetHealth::NotEvaluated,
-                None,
-                None,
-                None,
-            ),
-            super::ObservationOutcome::Unknown => (
-                1,
-                0,
-                super::TargetHealth::Unknown,
-                None,
-                None,
-                None,
-            ),
+            super::ObservationOutcome::NotTested => {
+                (0, 0, super::TargetHealth::NotEvaluated, None, None, None)
+            }
+            super::ObservationOutcome::Unknown => {
+                (1, 0, super::TargetHealth::Unknown, None, None, None)
+            }
             super::ObservationOutcome::TargetUnavailable => (
                 1,
                 0,
