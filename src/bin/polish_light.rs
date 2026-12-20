@@ -1021,7 +1021,15 @@ fn write_observation_v2_and_adapt_rows(
             history_rate,
             history_checks,
         );
-        match adapt_observation_v2_speed_row(store.key(), observations, features) {
+        let legacy_candidate_fingerprint = history_fingerprint(config);
+        let legacy_strict_checks = final_attempts.get(config).copied().unwrap_or_default() as u64;
+        match adapt_observation_v2_speed_row(
+            store.key(),
+            observations,
+            features,
+            &legacy_candidate_fingerprint,
+            legacy_strict_checks,
+        ) {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => {}
             Err(_) => {
@@ -6924,10 +6932,18 @@ mod tests {
             .cloned()
             .collect::<Vec<_>>();
         let features = super::light_training_features(config, Some(&precheck_metrics), 0.5, 5);
-        let row = super::adapt_observation_v2_speed_row(store.key(), &candidate_records, features)
-            .unwrap()
-            .unwrap();
+        let legacy_candidate_fingerprint = super::history_fingerprint(config);
+        let row = super::adapt_observation_v2_speed_row(
+            store.key(),
+            &candidate_records,
+            features,
+            &legacy_candidate_fingerprint,
+            2,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(row.features.len(), 19);
+        assert_eq!(row.candidate_fingerprint, legacy_candidate_fingerprint);
         assert!(row.strict_pass);
         assert_eq!(row.transfer_pass, Some(true));
         assert_eq!(row.stream_pass, Some(true));
