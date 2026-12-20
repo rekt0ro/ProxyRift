@@ -297,6 +297,7 @@ jobs:
 
       - name: Verify clean CI worktree status
         run: |
+          rm -rf scripts/__pycache__ scripts/update/__pycache__
           git status --short
           git log -5 --oneline --decorate
           git diff --stat
