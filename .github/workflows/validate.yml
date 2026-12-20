@@ -136,9 +136,6 @@ jobs:
       - name: Verify Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
 
-      - name: Build subscription encoder for consumer-contract fixtures
-        run: cargo build --release --bin encode_subscriptions
-
       - name: Shell syntax check
         run: |
           for script in scripts/*.sh scripts/update/*.sh; do
@@ -280,6 +277,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/install_lightgbm.py
 
+      - name: Build subscription encoder for consumer-contract fixtures
+        run: cargo build --release --bin encode_subscriptions
+
+      - name: Verify eight consumer-contract golden fixtures
+        run: python3 scripts/update/verify_consumer_contract_fixtures.py
+
       - name: Format check
         run: cargo fmt --all -- --check
 
@@ -291,6 +294,14 @@ jobs:
 
       - name: Check whitespace
         run: git diff --check
+
+      - name: Verify clean CI worktree status
+        run: |
+          git status --short
+          git log -5 --oneline --decorate
+          git diff --stat
+          git diff --cached --stat
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Save Rust registry cache
         if: steps.cargo-registry-restore.outputs.cache-hit != 'true'
