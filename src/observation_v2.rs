@@ -916,7 +916,13 @@ mod tests {
         input.outcome = ObservationOutcome::NotTested;
         input.target_health = TargetHealth::NotEvaluated;
         input.failure_category = None;
+        input.attempts = 0;
         input.successes = 0;
+        input.median_latency_ms = None;
+        input.jitter_ms = None;
+        input.throughput_kbps = None;
+        input.bytes_transferred = None;
+        input.duration_ms = None;
         assert!(key.create_record(input).is_ok());
     }
 
