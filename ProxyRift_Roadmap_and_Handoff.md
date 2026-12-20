@@ -807,6 +807,21 @@ These are audit findings, not authorization to change production behavior or thr
 
 **Phase 0 remains IN PROGRESS; acceptance is NOT passed.** No source, workflow, subscription, threshold, model, or production behavior was changed in this audit. `main` remained untouched. The next required action is to obtain a network-accessible checkout of the exact current `test` HEAD or an equivalent CI-capable workspace, record full Git status/diffs, add sanitized golden fixtures for all eight existing outputs, and execute the existing publication/validator tests plus the full CI-equivalent suite. Only then may Phase 0 be closed and Phase 1 begin.
 
+### 13.12 External hourly refresh scheduler — operator clarification
+
+The existing `.github/workflows/update.yml` explicitly documents that an external scheduler, `cron-job.org`, triggers its `workflow_dispatch` event. The user has confirmed that this scheduler dispatches the routine Update Configs workflow every one hour.
+
+Operational interpretation:
+
+- The hourly refresh is automatic and externally scheduled. Do not ask the user to dispatch it manually, approve each hourly run, or reconfirm the one-hour cadence in future sessions.
+- Routine refreshes are content refreshes, not engine/model/selection-policy releases. Do not require every hourly snapshot to outperform the previous snapshot.
+- For each audit/session, inspect GitHub Actions history for the latest `Update Configs` run, its event, branch, head SHA, conclusion, job steps, artifacts, output counts, and publication result. Treat `workflow_dispatch` runs from the external scheduler as normal routine operations.
+- The scheduler configuration itself is external to this repository. Do not claim to have inspected or modified the cron-job.org account/configuration unless separate authorized access is actually available.
+- Existing scheduled production refreshes may create subscription/state-only commits on `main`. These are automation-owned production snapshots, not permission to edit application code or workflows directly on `main`. Development changes remain on `test`.
+- Do not copy, cherry-pick, or merge hourly subscription snapshots between `main` and `test` merely to make the branch heads match. Compare their changed paths and preserve each branch's independent work.
+
+This clarification records the user's explicit confirmation of the external one-hour cadence. It does not change the workflow, its schedule, publication policy, or any production behavior.
+
 ## 14. Mandatory handoff continuity, branch ownership, and phase verification
 
 This section is an operational rule for every future chat, agent, or contributor working on ProxyRift. It overrides any stale "next action" wording in an older handoff snapshot.
@@ -854,3 +869,7 @@ After updating the file, fetch it back from test, verify the full content and co
 
 After Phase 8 is independently verified complete, update this handoff one final time on test with the final commit, tests/CI, scorecard, risks, and rollback status. Then delete ProxyRift_Roadmap_and_Handoff.md from branch test only, in a separate clearly identified cleanup commit. Verify that the file is absent from both test and main. Do not delete it earlier, and do not retain or publish it on main.
 
+
+### 14.6 Routine hourly scheduler rule
+
+The existing Update Configs workflow is dispatched automatically by the external `cron-job.org` scheduler every hour, as confirmed by the user. Do not ask the user to manually trigger or reconfirm routine hourly refreshes. At each session, inspect the latest GitHub Actions `Update Configs` workflow_dispatch run and report its actual status/result. Treat subscription/state-only commits produced by the existing scheduled workflow on `main` as normal production automation; never use that as permission to edit code or workflows on `main`. The external cron-job.org configuration is not stored in this repository, and must not be claimed as inspected or modified without authorized external access.
