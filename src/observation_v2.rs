@@ -71,6 +71,10 @@ pub enum TargetProfile {
 pub enum ProbeProfile {
     #[serde(rename = "transport_tcp_connect")]
     TransportTcpConnect,
+    #[serde(rename = "transport_quic_handshake")]
+    TransportQuicHandshake,
+    #[serde(rename = "transport_wireguard_handshake")]
+    TransportWireGuardHandshake,
     #[serde(rename = "http_handshake_204")]
     HttpHandshake204,
     #[serde(rename = "http_fallback_204")]
@@ -1011,6 +1015,8 @@ impl ProbeProfile {
             Self::SustainedStream9MiB => "sustained_stream_9_mib",
             Self::Reconnect => "reconnect",
             Self::TransportTcpConnect => "transport_tcp_connect",
+            Self::TransportQuicHandshake => "transport_quic_handshake",
+            Self::TransportWireGuardHandshake => "transport_wireguard_handshake",
         }
     }
 }
