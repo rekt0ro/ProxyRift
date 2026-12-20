@@ -1009,9 +1009,15 @@ mod tests {
             ),
             (ObservationStage::StrictValidation, "strict_validation"),
             (ObservationStage::Reconnect, "reconnect"),
-            (ObservationStage::PublicationEligibility, "publication_eligibility"),
+            (
+                ObservationStage::PublicationEligibility,
+                "publication_eligibility",
+            ),
         ] {
-            assert_eq!(serde_json::to_string(&stage).unwrap(), format!("\"{expected}\""));
+            assert_eq!(
+                serde_json::to_string(&stage).unwrap(),
+                format!("\"{expected}\"")
+            );
         }
     }
 
