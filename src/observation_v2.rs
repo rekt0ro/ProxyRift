@@ -106,7 +106,7 @@ impl ObservationKey {
             return Err("Observation HMAC key must contain at least 32 non-whitespace bytes and no control characters".to_string());
         }
 
-        let key = hmac::Key::new(&hmac::HMAC_SHA256, secret.as_bytes());
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
         let key_id_signature = hmac::sign(&key, b"ProxyRift observation V2 key identifier");
         let key_id = hex_encode(&key_id_signature.as_ref()[..8]);
 
