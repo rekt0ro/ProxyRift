@@ -11,6 +11,7 @@ pub const SCHEMA_VERSION: u8 = 2;
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_RECORDS: usize = 20_000;
+pub const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -351,9 +352,14 @@ impl ObservationRecord {
                     || self.successes != 0
                     || self.target_health != TargetHealth::NotEvaluated
                     || self.failure_category.is_some()
+                    || self.median_latency_ms.is_some()
+                    || self.jitter_ms.is_some()
+                    || self.throughput_kbps.is_some()
+                    || self.bytes_transferred.is_some()
+                    || self.duration_ms.is_some()
                 {
                     return Err(
-                        "Not-tested observations cannot carry test attempts or failure details"
+                        "Not-tested observations cannot carry attempts, measurements, or failure details"
                             .to_string(),
                     );
                 }
@@ -365,6 +371,7 @@ impl ObservationRecord {
             }
             ObservationOutcome::TargetUnavailable => {
                 if self.target_health != TargetHealth::Unavailable
+                    || self.successes != 0
                     || !matches!(
                         self.failure_category,
                         Some(
@@ -373,7 +380,7 @@ impl ObservationRecord {
                     )
                 {
                     return Err(
-                        "Target-unavailable observations require explicit target outage evidence"
+                        "Target-unavailable observations require explicit outage evidence and no successful probes"
                             .to_string(),
                     );
                 }
@@ -533,9 +540,21 @@ pub fn append_jsonl(
 ) -> Result<usize, String> {
     let mut by_id = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
+        let metadata = fs::metadata(path).map_err(|error| {
+            format!("cannot inspect observation store {}: {error}", path.display())
+        })?;
+        if metadata.len() > MAX_STORE_BYTES {
+            return Err(format!(
+                "observation store {} exceeds the {} byte limit",
+                path.display(),
+                MAX_STORE_BYTES
+            ));
+        }
+
         let existing = fs::read_to_string(path).map_err(|error| {
             format!("cannot read observation store {}: {error}", path.display())
         })?;
+        let mut existing_ids = HashMap::<String, ObservationRecord>::new();
         for (index, line) in existing.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
@@ -546,9 +565,23 @@ pub fn append_jsonl(
             record.validate().map_err(|error| {
                 format!("invalid observation record on line {}: {error}", index + 1)
             })?;
-            if record.observed_at <= now
-                && now.saturating_sub(record.observed_at) <= RETENTION_SECONDS
-            {
+            if record.observed_at > now {
+                return Err(format!(
+                    "observation record on line {} has a future timestamp",
+                    index + 1
+                ));
+            }
+            if let Some(previous) = existing_ids.get(&record.observation_id) {
+                if previous != &record {
+                    return Err(
+                        "Observation ID collision in existing store: identical IDs refer to different records"
+                            .to_string(),
+                    );
+                }
+            } else {
+                existing_ids.insert(record.observation_id.clone(), record.clone());
+            }
+            if now.saturating_sub(record.observed_at) <= RETENTION_SECONDS {
                 by_id.insert(record.observation_id.clone(), record);
             }
         }
@@ -557,7 +590,10 @@ pub fn append_jsonl(
     let mut incoming_ids = std::collections::HashSet::new();
     for record in records {
         record.validate()?;
-        if record.observed_at > now || now.saturating_sub(record.observed_at) > RETENTION_SECONDS {
+        if record.observed_at > now {
+            return Err("incoming observation has a future timestamp".to_string());
+        }
+        if now.saturating_sub(record.observed_at) > RETENTION_SECONDS {
             continue;
         }
         if let Some(existing) = by_id.get(&record.observation_id) {
@@ -605,18 +641,30 @@ pub fn append_jsonl(
             .map_err(|error| format!("cannot serialize observation record: {error}"))?;
         body.push(b'\n');
     }
+    if body.len() as u64 > MAX_STORE_BYTES {
+        return Err(format!(
+            "serialized observation store exceeds the {} byte limit",
+            MAX_STORE_BYTES
+        ));
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
     let temporary = path.with_file_name(format!(
-        "{}.tmp",
+        "{}.tmp-{}-{nonce}",
         path.file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("observations.jsonl")
+            .unwrap_or("observations.jsonl"),
+        std::process::id()
     ));
-    fs::write(&temporary, body).map_err(|error| {
-        format!(
+    if let Err(error) = fs::write(&temporary, body) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!(
             "cannot write temporary observation store {}: {error}",
             temporary.display()
-        )
-    })?;
+        ));
+    }
     fs::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         format!(
@@ -870,6 +918,40 @@ mod tests {
     }
 
     #[test]
+    fn not_tested_records_cannot_contain_measurements() {
+        let key = test_key(&"n".repeat(48));
+        let mut input = test_input("socks5://node.example:1080", 1_800_000_000);
+        input.outcome = ObservationOutcome::NotTested;
+        input.target_health = TargetHealth::NotEvaluated;
+        input.attempts = 0;
+        input.successes = 0;
+        input.median_latency_ms = None;
+        input.jitter_ms = None;
+        input.throughput_kbps = None;
+        input.bytes_transferred = None;
+        input.duration_ms = None;
+        assert!(key.create_record(input).is_ok());
+
+        input.median_latency_ms = Some(25.0);
+        assert!(key.create_record(input).is_err());
+    }
+
+    #[test]
+    fn target_unavailable_records_cannot_contain_successes() {
+        let key = test_key(&"u".repeat(48));
+        let mut input = test_input("socks5://node.example:1080", 1_800_000_000);
+        input.outcome = ObservationOutcome::TargetUnavailable;
+        input.target_health = TargetHealth::Unavailable;
+        input.failure_category = Some(FailureCategory::TargetUnavailable);
+        input.attempts = 1;
+        input.successes = 1;
+        assert!(key.create_record(input).is_err());
+
+        input.successes = 0;
+        assert!(key.create_record(input).is_ok());
+    }
+
+    #[test]
     fn observation_ids_include_outcome_and_measurement_values() {
         let key = test_key(&"i".repeat(48));
         let config = "socks5://node.example:1080";
@@ -906,6 +988,60 @@ mod tests {
         modified.median_latency_ms = Some(75.0);
         assert!(append_jsonl(&path, [modified], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_rejects_conflicting_duplicate_ids_already_in_store() {
+        let path = temp_path("existing-collision");
+        let key = test_key(&"e".repeat(48));
+        let now = 1_800_000_000;
+        let original = key
+            .create_record(test_input("socks5://node.example:1080", now - 1))
+            .unwrap();
+        let mut modified = original.clone();
+        modified.median_latency_ms = Some(75.0);
+        let existing = format!(
+            "{}\n{}\n",
+            serde_json::to_string(&original).unwrap(),
+            serde_json::to_string(&modified).unwrap()
+        );
+        fs::write(&path, existing).unwrap();
+        let new_record = key
+            .create_record(test_input("socks5://other.example:1080", now - 1))
+            .unwrap();
+
+        assert!(append_jsonl(&path, [new_record], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_rejects_future_timestamps_without_mutating_store() {
+        let path = temp_path("future");
+        let key = test_key(&"f".repeat(48));
+        let now = 1_800_000_000;
+        let current = key
+            .create_record(test_input("socks5://current.example:1080", now - 1))
+            .unwrap();
+        assert_eq!(append_jsonl(&path, [current], now).unwrap(), 1);
+        let original_body = fs::read_to_string(&path).unwrap();
+
+        let future = key
+            .create_record(test_input("socks5://future.example:1080", now + 1))
+            .unwrap();
+        assert!(append_jsonl(&path, [future], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_rejects_oversized_existing_store_without_mutating_it() {
+        let path = temp_path("oversized");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(super::MAX_STORE_BYTES + 1).unwrap();
+        assert!(append_jsonl(&path, [], 1_800_000_000).is_err());
+        assert_eq!(fs::metadata(&path).unwrap().len(), super::MAX_STORE_BYTES + 1);
         let _ = fs::remove_file(path);
     }
 
