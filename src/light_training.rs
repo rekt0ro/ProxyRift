@@ -824,7 +824,7 @@ mod tests {
                 Some(1),
                 Some(0),
             ),
-            };
+        };
         let sustained_pass = stage == super::ObservationStage::SustainedStream9MiB
             && outcome == super::ObservationOutcome::Pass;
         key.create_record_with_metadata(
