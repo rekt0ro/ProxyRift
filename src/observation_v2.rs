@@ -2089,11 +2089,9 @@ mod tests {
         deferred_handshake_input.target_health = TargetHealth::Healthy;
         deferred_handshake_input.target_identity = Some("https://target-deferred.invalid/");
         let deferred_handshake = key.create_record(deferred_handshake_input).unwrap();
-        assert!(super::validate_stage_transitions(&[
-            skipped_transport,
-            deferred_handshake
-        ])
-        .is_ok());
+        assert!(
+            super::validate_stage_transitions(&[skipped_transport, deferred_handshake]).is_ok()
+        );
 
         let mut unknown_transport_input = test_input(config, 1_800_000_002);
         unknown_transport_input.stage = ObservationStage::TransportReachability;
@@ -2127,11 +2125,7 @@ mod tests {
         invalid_advance_input.target_health = TargetHealth::Healthy;
         invalid_advance_input.target_identity = Some("https://target-invalid-advance.invalid/");
         let invalid_advance = key.create_record(invalid_advance_input).unwrap();
-        assert!(super::validate_stage_transitions(&[
-            unknown_transport,
-            invalid_advance
-        ])
-        .is_err());
+        assert!(super::validate_stage_transitions(&[unknown_transport, invalid_advance]).is_err());
 
         let mut regressed_input = test_input(config, 1_800_000_005);
         regressed_input.stage = ObservationStage::TransportReachability;

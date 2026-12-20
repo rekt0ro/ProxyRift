@@ -1249,15 +1249,7 @@ async fn write_observation_v2_and_adapt_rows(
             && strict_outcome == ObservationOutcome::Pass
             && stability_outcome == ObservationOutcome::Pass
             && stream_outcome == ObservationOutcome::Pass;
-        if publication_tested {
-            let selected_outcome = if selected.contains(config) {
-                ObservationOutcome::Pass
-            } else {
-                ObservationOutcome::Fail
-            };
-            let failure_category = (selected_outcome == ObservationOutcome::Fail)
-                .then_some(FailureCategory::SelectionPolicyRejected);
-            let (publication_outcome, publication_failure, publication_evidence) =
+        let (publication_outcome, publication_failure, publication_evidence) =
             if publication_tested {
                 if selected.contains(config) {
                     (
@@ -1299,8 +1291,6 @@ async fn write_observation_v2_and_adapt_rows(
             }
         };
         records.push(publication_record);
-
-
     }
 
     if records.is_empty() {
