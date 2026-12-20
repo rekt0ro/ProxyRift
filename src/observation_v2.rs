@@ -1420,6 +1420,76 @@ impl ObservationStore {
         append_jsonl(&self.path, &self.key, records, now)
     }
 
+    pub fn read(&self, now: u64) -> Result<Vec<ObservationRecord>, String> {
+        if !self.path.is_file() {
+            return Ok(Vec::new());
+        }
+
+        let _lock = StoreLock::acquire(&self.path)?;
+        let metadata = fs::metadata(&self.path).map_err(|error| {
+            format!(
+                "cannot inspect observation store {}: {error}",
+                self.path.display()
+            )
+        })?;
+        if metadata.len() > MAX_STORE_BYTES {
+            return Err(format!(
+                "observation store {} exceeds the {} byte limit",
+                self.path.display(),
+                MAX_STORE_BYTES
+            ));
+        }
+
+        let contents = fs::read_to_string(&self.path).map_err(|error| {
+            format!(
+                "cannot read observation store {}: {error}",
+                self.path.display()
+            )
+        })?;
+        let mut records = HashMap::<String, ObservationRecord>::new();
+        for (index, line) in contents.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record = serde_json::from_str::<ObservationRecord>(line).map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            self.key.verify_record(&record).map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            if record.observed_at > now {
+                return Err(format!(
+                    "observation record on line {} has a future timestamp",
+                    index + 1
+                ));
+            }
+            if let Some(previous) = records.get(&record.observation_id) {
+                if previous != &record {
+                    return Err(
+                        "Observation ID collision in store: identical IDs refer to different records"
+                            .to_string(),
+                    );
+                }
+                continue;
+            }
+            if now.saturating_sub(record.observed_at) <= RETENTION_SECONDS {
+                records.insert(record.observation_id.clone(), record);
+            }
+        }
+
+        let mut retained = records.into_values().collect::<Vec<_>>();
+        retained.sort_by(|left, right| {
+            left.observed_at
+                .cmp(&right.observed_at)
+                .then_with(|| left.observation_id.cmp(&right.observation_id))
+        });
+        if retained.len() > MAX_RECORDS {
+            retained.drain(..retained.len() - MAX_RECORDS);
+        }
+        validate_stage_transitions(&retained)?;
+        Ok(retained)
+    }
+
     pub fn key_id(&self) -> &str {
         self.key.key_id()
     }
@@ -1642,6 +1712,67 @@ mod tests {
         ));
         assert!(lock_path.is_file());
         drop(super::StoreLock::acquire(store.path()).unwrap());
+        cleanup_store(store.path());
+    }
+
+    #[test]
+    fn observation_store_read_verifies_records_and_applies_retention() {
+        let base_path = temp_path("store-read");
+        let key = test_key(&"r".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        let now = 1_800_000_000;
+        let old = store
+            .create_record(test_input(
+                "socks5://old.example:1080",
+                now - RETENTION_SECONDS - 1,
+            ))
+            .unwrap();
+        let recent = store
+            .create_record(test_input("socks5://recent.example:1080", now - 1))
+            .unwrap();
+        let body = [old, recent.clone()]
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .join("\\n");
+        fs::write(store.path(), format!("{body}\\n")).unwrap();
+
+        let records = store.read(now).unwrap();
+        assert_eq!(records, vec![recent]);
+        cleanup_store(store.path());
+    }
+
+    #[test]
+    fn observation_store_read_rejects_tampering_and_future_timestamps() {
+        let base_path = temp_path("store-read-invalid");
+        let key = test_key(&"t".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        let now = 1_800_000_000;
+        let record = store
+            .create_record(test_input("socks5://node.example:1080", now - 1))
+            .unwrap();
+        let original = serde_json::to_string(&record).unwrap();
+        let mut tampered = record.clone();
+        tampered.successes += 1;
+        fs::write(store.path(), format!("{}\\n", serde_json::to_string(&tampered).unwrap()))
+            .unwrap();
+        assert!(store.read(now).is_err());
+        assert_eq!(
+            fs::read_to_string(store.path()).unwrap(),
+            format!("{}\\n", serde_json::to_string(&tampered).unwrap())
+        );
+
+        let future = store
+            .create_record(test_input("socks5://future.example:1080", now + 1))
+            .unwrap();
+        fs::write(
+            store.path(),
+            format!("{}\\n", serde_json::to_string(&future).unwrap()),
+        )
+        .unwrap();
+        assert!(store.read(now).is_err());
+        assert_ne!(original, serde_json::to_string(&future).unwrap());
         cleanup_store(store.path());
     }
 
