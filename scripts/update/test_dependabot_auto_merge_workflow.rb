@@ -18,8 +18,27 @@ abort "Auto-merge workflow must serialize invocations that scan the same open PR
     concurrency["cancel-in-progress"] == false
 
 merge_job_condition = workflow.dig("jobs", "merge", "if")
-abort "Pull-request eligibility must not prevent GitHub Actions from starting the merge job" unless
-  merge_job_condition.nil?
+condition_tokens = [
+  "github.event.workflow_run.conclusion == 'success'",
+  "github.event.workflow_run.event == 'pull_request'",
+  "github.event.workflow_run.event == 'workflow_dispatch'",
+  "startsWith(github.event.workflow_run.head_branch, 'dependabot/github_actions/')",
+  "startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/')",
+  "github.event.workflow_run.head_branch == 'automation/update-core-pins'"
+]
+abort "Auto-merge must run only after successful CI for eligible automated-update branches" unless
+  merge_job_condition.is_a?(String) &&
+    condition_tokens.all? { |token| merge_job_condition.include?(token) }
+
+triggers = workflow["on"] || workflow[true]
+workflow_run = triggers&.fetch("workflow_run", nil)
+abort "Auto-merge must only react to the approved dependency/core-pin branches" unless
+  workflow_run.is_a?(Hash) &&
+    workflow_run["workflows"] == ["CI"] &&
+    workflow_run["types"] == ["completed"] &&
+    workflow_run["branches"] == ["dependabot/**", "automation/update-core-pins"]
+abort "Auto-merge must not expose an empty manual-dispatch path" if
+  triggers.key?("workflow_dispatch")
 
 checkout = steps.find { |step| step["name"] == "Checkout trusted merge-gate scripts" }
 abort "Auto-merge workflow must checkout trusted scripts from the default branch" unless
