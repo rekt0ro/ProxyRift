@@ -451,9 +451,22 @@ pub fn adapt_observation_v2_speed_row(
     key: &ObservationKey,
     records: &[ObservationRecord],
     features: BTreeMap<String, Value>,
+    legacy_candidate_fingerprint: &str,
+    legacy_strict_checks: u64,
 ) -> Result<Option<TrainingRow>, String> {
     if records.is_empty() {
         return Ok(None);
+    }
+    if legacy_candidate_fingerprint.len() != 32
+        || !legacy_candidate_fingerprint
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        || legacy_strict_checks == 0
+    {
+        return Err(
+            "Observation V2 adapter requires a valid legacy candidate fingerprint and strict-check count"
+                .to_string(),
+        );
     }
 
     for record in records {
@@ -562,11 +575,11 @@ pub fn adapt_observation_v2_speed_row(
     let row = TrainingRow {
         observed_at: sustained.observed_at,
         run_id: Some(run_id.to_string()),
-        candidate_fingerprint: sustained.candidate_fingerprint.clone(),
+        candidate_fingerprint: legacy_candidate_fingerprint.to_string(),
         observation_id: sustained.observation_id.clone(),
         features,
         strict_pass: true,
-        strict_checks: u64::from(strict.attempts),
+        strict_checks: legacy_strict_checks,
         transfer_tested: true,
         transfer_pass: Some(true),
         stream_tested: true,
@@ -754,6 +767,10 @@ mod tests {
         }
     }
 
+    fn legacy_fingerprint() -> &'static str {
+        "0123456789abcdef0123456789abcdef"
+    }
+
     fn observation_record(
         key: &super::ObservationKey,
         config: &str,
@@ -885,14 +902,22 @@ mod tests {
         let features = row("adapter", now).features;
         let records = successful_observation_records(&key, config, "test-run-1", now);
 
-        let adapted = super::adapt_observation_v2_speed_row(&key, &records, features)
-            .unwrap()
-            .unwrap();
+        let adapted = super::adapt_observation_v2_speed_row(
+            &key,
+            &records,
+            features,
+            legacy_fingerprint(),
+            7,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(adapted.observed_at, now);
         assert_eq!(adapted.run_id.as_deref(), Some("test-run-1"));
         assert_eq!(adapted.features.len(), FEATURE_COUNT);
+        assert_eq!(adapted.candidate_fingerprint, legacy_fingerprint());
+        assert_ne!(adapted.candidate_fingerprint, records[0].candidate_fingerprint);
         assert!(adapted.strict_pass);
-        assert_eq!(adapted.strict_checks, 2);
+        assert_eq!(adapted.strict_checks, 7);
         assert!(adapted.transfer_tested);
         assert_eq!(adapted.transfer_pass, Some(true));
         assert!(adapted.stream_tested);
@@ -969,7 +994,13 @@ mod tests {
                 super::ObservationStage::LightPrecheck,
                 outcome,
             );
-            let result = super::adapt_observation_v2_speed_row(&key, &records, features.clone());
+            let result = super::adapt_observation_v2_speed_row(
+                &key,
+                &records,
+                features.clone(),
+                legacy_fingerprint(),
+                1,
+            );
             assert!(result.map(|row| row.is_none()).unwrap_or(true));
         }
     }
@@ -993,9 +1024,15 @@ mod tests {
             super::ObservationOutcome::Pass,
         );
         assert!(
-            super::adapt_observation_v2_speed_row(&key, &records, features)
-                .unwrap()
-                .is_none()
+            super::adapt_observation_v2_speed_row(
+                &key,
+                &records,
+                features,
+                legacy_fingerprint(),
+                1,
+            )
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -1020,14 +1057,27 @@ mod tests {
             super::ObservationOutcome::Pass,
         );
         assert!(
-            super::adapt_observation_v2_speed_row(&key, &mixed, features.clone())
-                .unwrap()
-                .is_none()
+            super::adapt_observation_v2_speed_row(
+                &key,
+                &mixed,
+                features.clone(),
+                legacy_fingerprint(),
+                1,
+            )
+            .unwrap()
+            .is_none()
         );
 
         let mut incomplete = features;
         incomplete.remove("protocol");
-        assert!(super::adapt_observation_v2_speed_row(&key, &records, incomplete).is_err());
+        assert!(super::adapt_observation_v2_speed_row(
+            &key,
+            &records,
+            incomplete,
+            legacy_fingerprint(),
+            1,
+        )
+        .is_err());
     }
 
     #[test]
