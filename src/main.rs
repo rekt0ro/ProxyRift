@@ -2533,8 +2533,8 @@ mod tests {
         decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
-        wireguard_key, FailureCategory, ObservationOutcome, ObservationStage,
-        ObservationStore, TargetHealth, MAX_SOURCE_BYTES,
+        wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
+        TargetHealth, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
