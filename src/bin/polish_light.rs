@@ -970,6 +970,7 @@ fn classify_light_stage(
 
 #[allow(clippy::too_many_arguments)]
 async fn write_observation_v2_and_adapt_rows(
+    consumer_compatibility_results: &[(String, bool)],
     discovery_candidates: &[String],
     selected: &[String],
     history: &HashMap<String, HistoryEntry>,
@@ -1054,7 +1055,47 @@ async fn write_observation_v2_and_adapt_rows(
     }
 
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(6));
+    let mut records = Vec::with_capacity(
+        candidate_order
+            .len()
+            .saturating_mul(6)
+            .saturating_add(consumer_compatibility_results.len()),
+    );
+    for (config, compatible) in consumer_compatibility_results
+        .iter()
+        .take(MAX_OBSERVATION_CANDIDATES)
+    {
+        let failure_category =
+            (!compatible).then_some(FailureCategory::ConsumerIncompatible);
+        let record = match create_light_observation_record_with_source(
+            &store,
+            config,
+            source_identities.get(config).map(String::as_str),
+            &run_id,
+            observed_at,
+            observation_backend(config),
+            ObservationStage::LightConsumerCompatibility,
+            TargetProfile::None,
+            None,
+            if *compatible {
+                ObservationOutcome::Pass
+            } else {
+                ObservationOutcome::Fail
+            },
+            Some(EvidenceKind::DerivedSelection),
+            None,
+            None,
+            failure_category,
+            None,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize Light consumer compatibility evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(record);
+    }
     for config in &candidate_order {
         let backend = observation_backend(config);
         let source_identity = source_identities.get(config).map(String::as_str);
@@ -1113,12 +1154,7 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(precheck_record);
 
-        let strict_metrics = final_metadata.get(config);
-        let strict_outcome = if strict_metrics.is_some() {
-            ObservationOutcome::Pass
-        } else {
-            ObservationOutcome::NotTested
-        };
+        let strict_stage = classify_light_stage(false, false, &precheck_target_health);
         let strict_record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -1127,18 +1163,18 @@ async fn write_observation_v2_and_adapt_rows(
             observed_at,
             backend,
             ObservationStage::StrictValidation,
-            precheck_target_profile,
-            strict_metrics.map(|_| ProbeProfile::LightPrecheck),
-            strict_outcome,
-            strict_metrics.map(|_| EvidenceKind::ReusedPrecheck),
-            strict_metrics,
+            TargetProfile::None,
+            None,
+            strict_stage.outcome,
+            strict_stage.evidence_kind,
             None,
             None,
-            strict_metrics.and(probe_vantage.as_ref()),
+            strict_stage.failure_category,
+            None,
         ) {
             Ok(record) => record,
             Err(_) => {
-                println!("[WARN] [Observation V2] Could not normalize strict-validation evidence; retaining the existing training path.");
+                println!("[WARN] [Observation V2] Could not normalize strict-validation state; retaining the existing training path.");
                 return None;
             }
         };
@@ -1246,26 +1282,27 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(reconnect_record);
 
         let publication_tested = precheck_outcome == ObservationOutcome::Pass
-            && strict_outcome == ObservationOutcome::Pass
             && stability_outcome == ObservationOutcome::Pass
             && stream_outcome == ObservationOutcome::Pass;
-        let (publication_outcome, publication_failure, publication_evidence) = if publication_tested {
-                if selected.contains(config) {
-                    (
-                        ObservationOutcome::Pass,
-                        None,
-                        Some(EvidenceKind::DerivedSelection),
-                    )
-                } else {
-                    (
-                        ObservationOutcome::Fail,
-                        Some(FailureCategory::SelectionPolicyRejected),
-                        Some(EvidenceKind::DerivedSelection),
-                    )
-                }
+        let publication_decision = if publication_tested {
+            if selected.contains(config) {
+                (
+                    ObservationOutcome::Pass,
+                    None,
+                    Some(EvidenceKind::DerivedSelection),
+                )
             } else {
-                (ObservationOutcome::NotTested, None, None)
-            };
+                (
+                    ObservationOutcome::Fail,
+                    Some(FailureCategory::SelectionPolicyRejected),
+                    Some(EvidenceKind::DerivedSelection),
+                )
+            }
+        } else {
+            (ObservationOutcome::NotTested, None, None)
+        };
+        let (publication_outcome, publication_failure, publication_evidence) =
+            publication_decision;
         let publication_record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -1360,6 +1397,7 @@ async fn write_observation_v2_and_adapt_rows(
 #[allow(clippy::too_many_arguments)]
 async fn persist_light_result(
     output: &str,
+    consumer_compatibility_results: &[(String, bool)],
     selected: &[String],
     discovery_candidates: &[String],
     history_path: &str,
@@ -1378,6 +1416,7 @@ async fn persist_light_result(
 ) -> Result<(), String> {
     write_light_lines(output, selected)?;
     let v2_training_rows = write_observation_v2_and_adapt_rows(
+        consumer_compatibility_results,
         discovery_candidates,
         selected,
         history,
@@ -4551,6 +4590,15 @@ async fn main() -> Result<(), String> {
 
     let raw_candidates = read_lines(&candidates_path)?;
     let input_candidate_count = raw_candidates.len();
+    let mut consumer_compatibility_results = raw_candidates
+        .iter()
+        .map(|config| {
+            (
+                config.clone(),
+                !has_disabled_tls_verification(config) && is_light_consumer_compatible(config),
+            )
+        })
+        .collect::<Vec<_>>();
     let current_candidates = raw_candidates
         .into_iter()
         .filter(|config| !has_disabled_tls_verification(config))
@@ -4599,12 +4647,21 @@ async fn main() -> Result<(), String> {
     );
     let mut cohort_configs_loaded = 0usize;
 
+    let mut recorded_compatibility_candidates = consumer_compatibility_results
+        .iter()
+        .map(|(config, _)| config.clone())
+        .collect::<HashSet<_>>();
     for cohort in &light_cohorts {
         for config in cohort {
             if !seen_candidates.insert(config.clone()) {
                 continue;
             }
-            if !has_disabled_tls_verification(config) && is_light_consumer_compatible(config) {
+            let compatible =
+                !has_disabled_tls_verification(config) && is_light_consumer_compatible(config);
+            if recorded_compatibility_candidates.insert(config.clone()) {
+                consumer_compatibility_results.push((config.clone(), compatible));
+            }
+            if compatible {
                 candidates.push(config.clone());
                 cohort_configs_loaded += 1;
             }
@@ -5461,6 +5518,7 @@ async fn main() -> Result<(), String> {
 
     persist_light_result(
         &output,
+        &consumer_compatibility_results,
         &selected,
         &discovery_candidates,
         history_path,
@@ -5524,6 +5582,7 @@ mod tests {
         select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
         selection_additional_potential_count, selection_eligible_count, selection_potential_count,
         selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
+        classify_light_stage,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
@@ -5537,6 +5596,66 @@ mod tests {
     use base64::Engine;
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn light_stage_classifier_preserves_all_five_observation_outcomes() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 3,
+            target_success_count: 3,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 3,
+            target_success_count: 0,
+            unavailable_count: 3,
+            unknown_count: 0,
+            rate_limited_count: 1,
+            target_identity: None,
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 3,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 2,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        assert_eq!(
+            classify_light_stage(true, true, &healthy).outcome,
+            ObservationOutcome::Pass
+        );
+        let failed = classify_light_stage(true, false, &healthy);
+        assert_eq!(failed.outcome, ObservationOutcome::Fail);
+        assert_eq!(
+            failed.failure_category,
+            Some(FailureCategory::HardValidationFailed)
+        );
+        let not_tested = classify_light_stage(false, false, &healthy);
+        assert_eq!(not_tested.outcome, ObservationOutcome::NotTested);
+        assert_eq!(not_tested.failure_category, None);
+        let target_unavailable = classify_light_stage(true, false, &unavailable);
+        assert_eq!(
+            target_unavailable.outcome,
+            ObservationOutcome::TargetUnavailable
+        );
+        assert_eq!(
+            target_unavailable.failure_category,
+            Some(FailureCategory::TargetRateLimited)
+        );
+        let unresolved = classify_light_stage(true, false, &unknown);
+        assert_eq!(unresolved.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            unresolved.failure_category,
+            Some(FailureCategory::MeasurementError)
+        );
+    }
 
     #[test]
     fn history_records_full_path_pass_and_failure_results() {

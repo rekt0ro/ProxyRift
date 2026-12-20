@@ -15,7 +15,8 @@ use proxyrift::source_discovery::{
 };
 use proxyrift::validator::{
     cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
-    endpoint, is_locally_supported_config, is_public_ip, resolve_public_tcp_host, ProxyMetrics,
+    endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
+    resolve_public_tcp_host, ProxyMetrics, TargetHealthEvidence,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Endpoint};
@@ -152,6 +153,81 @@ impl RuntimeObservationEvent {
             target_count: None,
             target_success_count: None,
         }
+    }
+}
+
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct HttpHandshakeObservation {
+    outcome: ObservationOutcome,
+    target_health: TargetHealth,
+    failure_category: Option<FailureCategory>,
+}
+
+fn classify_http_handshake_observation(
+    attempted: bool,
+    passed: bool,
+    target_health: &TargetHealthEvidence,
+) -> HttpHandshakeObservation {
+    if passed {
+        return HttpHandshakeObservation {
+            outcome: ObservationOutcome::Pass,
+            target_health: TargetHealth::NotEvaluated,
+            failure_category: None,
+        };
+    }
+    if !attempted {
+        return HttpHandshakeObservation {
+            outcome: ObservationOutcome::NotTested,
+            target_health: TargetHealth::NotEvaluated,
+            failure_category: None,
+        };
+    }
+
+    match target_health.health {
+        TargetHealth::Unavailable => HttpHandshakeObservation {
+            outcome: ObservationOutcome::TargetUnavailable,
+            target_health: TargetHealth::Unavailable,
+            failure_category: Some(if target_health.rate_limited_count > 0 {
+                FailureCategory::TargetRateLimited
+            } else {
+                FailureCategory::TargetUnavailable
+            }),
+        },
+        TargetHealth::Healthy => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Unknown,
+            target_health: TargetHealth::Healthy,
+            failure_category: Some(FailureCategory::MeasurementIncomplete),
+        },
+        TargetHealth::Unknown | TargetHealth::NotEvaluated => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Unknown,
+            target_health: TargetHealth::Unknown,
+            failure_category: Some(FailureCategory::MeasurementError),
+        },
+    }
+}
+
+fn observation_target_pool_identity(evidence: &TargetHealthEvidence) -> Option<String> {
+    evidence.target_identity.map(|identity| {
+        identity
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    })
+}
+
+fn attach_target_health_metadata(
+    event: &mut RuntimeObservationEvent,
+    evidence: &TargetHealthEvidence,
+) {
+    event.target_identity = observation_target_pool_identity(evidence);
+    if evidence.target_count == 0 {
+        return;
+    }
+    event.target_count = Some(u32::try_from(evidence.target_count).unwrap_or(u32::MAX));
+    let successes = u32::try_from(evidence.target_success_count).unwrap_or(u32::MAX);
+    if event.outcome != ObservationOutcome::Pass || successes > 0 {
+        event.target_success_count = Some(successes);
     }
 }
 
@@ -1397,15 +1473,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut seen_http_candidates = HashSet::with_capacity(http_handshake_candidates.len());
     http_handshake_candidates.retain(|config| seen_http_candidates.insert(dedup_key(config)));
 
-    let http_candidate_set = http_handshake_candidates
-        .iter()
-        .cloned()
-        .collect::<HashSet<_>>();
     let mut eligibility_events =
         Vec::with_capacity(configs.len().min(MAX_MAIN_OBSERVATION_CANDIDATES));
-    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
-        let eligible = http_candidate_set.contains(config);
-        let mut event = RuntimeObservationEvent::new(
+    for (config, transport_result) in configs.iter().zip(transport_results.iter()).take(
+        MAX_MAIN_OBSERVATION_CANDIDATES,
+    ) {
+        let eligible = matches!(transport_result, TransportProbeResult::Pass(_));
+        let event = RuntimeObservationEvent::new(
             config,
             named_config_sources.get(config),
             ObservationStage::CandidateEligibility,
@@ -1418,9 +1492,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             None,
             Some(EvidenceKind::DerivedSelection),
         );
-        if eligible {
-            event.backend = Some(observation_backend_for_config(config));
-        }
         eligibility_events.push(event);
     }
     write_runtime_observations(eligibility_events);
@@ -1439,7 +1510,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         HTTP_HANDSHAKE_MAX_LATENCY_MS
     );
 
-    let http_probe_results = match test_http_handshakes(&http_handshake_candidates).await {
+    let http_health_targets = [HTTP_HANDSHAKE_TARGET, HTTP_HANDSHAKE_FALLBACK_TARGET];
+    let (http_target_health, http_probe_results) = tokio::join!(
+        inspect_target_health(&http_health_targets),
+        test_http_handshakes(&http_handshake_candidates),
+    );
+    let http_probe_results = match http_probe_results {
         Ok((results, passed)) => {
             let mut events = Vec::with_capacity(
                 http_handshake_candidates
@@ -1450,25 +1526,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .iter()
                 .take(MAX_MAIN_OBSERVATION_RECORDS)
             {
-                let mut event = if let Some(metrics) = results.get(config).filter(|metrics| {
+                let metrics = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
-                }) {
-                    let fallback_target = metrics
+                });
+                let classification =
+                    classify_http_handshake_observation(true, metrics.is_some(), &http_target_health);
+                let mut event = RuntimeObservationEvent::new(
+                    config,
+                    named_config_sources.get(config),
+                    ObservationStage::HttpHandshake,
+                    classification.outcome,
+                    classification.target_health,
+                    classification.failure_category,
+                    Some(EvidenceKind::DirectProbe),
+                );
+                event.backend = Some(observation_backend_for_config(config));
+                event.probe_profile = Some(ProbeProfile::HttpHandshake204);
+                attach_target_health_metadata(&mut event, &http_target_health);
+                if let Some(metrics) = metrics {
+                    let used_fallback = metrics
                         .successful_targets
                         .iter()
-                        .find(|target| target.as_str() == HTTP_HANDSHAKE_FALLBACK_TARGET);
-                    let target = fallback_target.or_else(|| metrics.successful_targets.first());
-                    let used_fallback = fallback_target.is_some();
-                    let mut event = RuntimeObservationEvent::new(
-                        config,
-                        named_config_sources.get(config),
-                        ObservationStage::HttpHandshake,
-                        ObservationOutcome::Pass,
-                        TargetHealth::Healthy,
-                        None,
-                        Some(EvidenceKind::DirectProbe),
-                    );
-                    event.target_identity = target.cloned();
+                        .any(|target| target.as_str() == HTTP_HANDSHAKE_FALLBACK_TARGET);
                     event.target_profile = if used_fallback {
                         TargetProfile::HttpHandshakeFallback
                     } else {
@@ -1479,29 +1558,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     } else {
                         ProbeProfile::HttpHandshake204
                     });
-                    event.backend = Some(observation_backend_for_config(config));
                     event.attempts = u32::try_from(metrics.attempts).unwrap_or(u32::MAX);
                     event.successes = u32::try_from(metrics.successes).unwrap_or(u32::MAX);
                     event.median_latency_ms = (metrics.median_ms.is_finite()
                         && metrics.median_ms >= 0.0)
                         .then_some(metrics.median_ms);
-                    event.jitter_ms = (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                    event.jitter_ms = (metrics.jitter_ms.is_finite()
+                        && metrics.jitter_ms >= 0.0)
                         .then_some(metrics.jitter_ms);
-                    event
-                } else {
-                    let mut event = RuntimeObservationEvent::new(
-                        config,
-                        named_config_sources.get(config),
-                        ObservationStage::HttpHandshake,
-                        ObservationOutcome::Unknown,
-                        TargetHealth::Unknown,
-                        Some(FailureCategory::MeasurementIncomplete),
-                        Some(EvidenceKind::DirectProbe),
-                    );
-                    event.backend = Some(observation_backend_for_config(config));
-                    event.probe_profile = Some(ProbeProfile::HttpHandshake204);
-                    event
-                };
+                }
                 events.push(event);
             }
             write_runtime_observations(events);
@@ -1512,16 +1577,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .iter()
                 .take(MAX_MAIN_OBSERVATION_RECORDS)
                 .map(|config| {
+                    let classification =
+                        classify_http_handshake_observation(true, false, &http_target_health);
                     let mut event = RuntimeObservationEvent::new(
                         config,
                         named_config_sources.get(config),
                         ObservationStage::HttpHandshake,
-                        ObservationOutcome::Unknown,
-                        TargetHealth::Unknown,
-                        Some(FailureCategory::MeasurementError),
+                        classification.outcome,
+                        classification.target_health,
+                        classification.failure_category,
                         Some(EvidenceKind::DirectProbe),
                     );
                     event.backend = Some(observation_backend_for_config(config));
+                    event.probe_profile = Some(ProbeProfile::HttpHandshake204);
+                    attach_target_health_metadata(&mut event, &http_target_health);
                     event
                 })
                 .collect();
@@ -1597,40 +1666,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let light_candidates = light_candidate_configs(&ranked_working_configs);
 
-    let light_candidate_set = light_candidates.iter().cloned().collect::<HashSet<_>>();
-    let mut light_compatibility_events = Vec::with_capacity(
-        http_handshake_candidates
-            .len()
-            .min(MAX_MAIN_OBSERVATION_RECORDS),
-    );
-    for config in http_handshake_candidates
-        .iter()
-        .take(MAX_MAIN_OBSERVATION_RECORDS)
-    {
-        let outcome = if !http_probe_results.contains_key(config) {
-            ObservationOutcome::NotTested
-        } else if light_candidate_set.contains(config) {
-            ObservationOutcome::Pass
-        } else {
-            ObservationOutcome::Fail
-        };
-        let failure_category =
-            (outcome == ObservationOutcome::Fail).then_some(FailureCategory::ConsumerIncompatible);
-        let mut event = RuntimeObservationEvent::new(
-            config,
-            named_config_sources.get(config),
-            ObservationStage::LightConsumerCompatibility,
-            outcome,
-            TargetHealth::NotEvaluated,
-            failure_category,
-            Some(EvidenceKind::DerivedSelection),
-        );
-        event.backend = Some(observation_backend_for_config(config));
-        light_compatibility_events.push(event);
-    }
-    write_runtime_observations(light_compatibility_events);
-
-    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();
+    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();    let selected_light_candidates = light_candidates.iter().cloned().collect::<HashSet<_>>();
     deferred_transport_candidates.retain(|config| selected_light_candidates.contains(config));
 
     let mut light_source_map = serde_json::Map::new();
@@ -5542,6 +5578,78 @@ mod transport_observation_tests {
     use std::net::SocketAddr;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn http_handshake_outcomes_keep_candidate_and_target_failures_distinct() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 1,
+            target_identity: None,
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 1,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        assert_eq!(
+            classify_http_handshake_observation(true, true, &unavailable),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Pass,
+                target_health: TargetHealth::NotEvaluated,
+                failure_category: None,
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(false, false, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::NotTested,
+                target_health: TargetHealth::NotEvaluated,
+                failure_category: None,
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, &unavailable),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::TargetUnavailable,
+                target_health: TargetHealth::Unavailable,
+                failure_category: Some(FailureCategory::TargetRateLimited),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Unknown,
+                target_health: TargetHealth::Healthy,
+                failure_category: Some(FailureCategory::MeasurementIncomplete),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, &unknown),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Unknown,
+                target_health: TargetHealth::Unknown,
+                failure_category: Some(FailureCategory::MeasurementError),
+            }
+        );
+    }
 
     #[tokio::test]
     async fn transport_observations_preserve_pass_fail_unknown_and_not_tested() {
