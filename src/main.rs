@@ -312,24 +312,20 @@ fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<Stri
     )
 }
 
-fn observation_backend(config: &str) -> ObservationBackend {
-    match backend_for_config(config) {
-        "xray" => ObservationBackend::Xray,
-        "fallback" => ObservationBackend::Fallback,
-        _ => ObservationBackend::SingBox,
-    }
-}
-
 fn create_transport_observation_record(
     store: &ObservationStore,
     config: &str,
     source_identity: Option<&str>,
     run_id: &str,
     observed_at: u64,
-    backend: ObservationBackend,
     latency_ms: Option<u64>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
+    let backend = match backend_for_config(config) {
+        "xray" => ObservationBackend::Xray,
+        "fallback" => ObservationBackend::Fallback,
+        _ => ObservationBackend::SingBox,
+    };
     let (outcome, attempts, successes, median_latency_ms, failure_category) = match latency_ms {
         Some(latency) => (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None),
         None => (
@@ -439,7 +435,6 @@ fn write_transport_observations(
             source_identity.as_deref(),
             &run_id,
             observed_at,
-            observation_backend(config),
             *latency_ms,
             probe_vantage.as_ref(),
         ) {
@@ -2538,7 +2533,7 @@ mod tests {
         decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
-        wireguard_key, FailureCategory, ObservationBackend, ObservationOutcome, ObservationStage,
+        wireguard_key, FailureCategory, ObservationOutcome, ObservationStage,
         ObservationStore, TargetHealth, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
@@ -2592,7 +2587,6 @@ mod tests {
             Some(&source_identity),
             "transport-observation-test_1",
             1_800_000_000,
-            ObservationBackend::SingBox,
             Some(42),
             None,
         )
@@ -2603,7 +2597,6 @@ mod tests {
             Some(&source_identity),
             "transport-observation-test_1",
             1_800_000_001,
-            ObservationBackend::SingBox,
             None,
             None,
         )
