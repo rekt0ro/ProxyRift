@@ -902,6 +902,48 @@ The GitHub connector can inspect remote Git objects and workflow records but is 
 
 **Phase 0 acceptance remains pending.** The current source code has a recent successful CI-equivalent baseline by exact changed-path comparison, but this does not add the missing sanitized golden consumer-contract fixtures or provide an exact current worktree status. No local tests were executed in this attempt; no golden fixture was added; no production code, workflow, output, threshold, or model was changed. Do not mark Phase 0 complete until a checkout/CI-capable workspace is available and the remaining acceptance evidence is produced.
 
+### 13.15 Renewed Phase 0 audit — GitHub connector access restored, local checkout still unavailable — 2026-12-20
+
+A fresh continuation attempt was made. GitHub API access through the connected GitHub integration is currently working, allowing read-only inspection of refs, commits, files, comparisons, and Actions. This does **not** mean the shell/runtime has network access or a usable local checkout.
+
+**Live refs and handoff ownership:**
+
+| Item | Verified state |
+|---|---|
+| `main` HEAD | `a9a337df3349843df5a62de34423d06e0cc7a54e` |
+| `test` HEAD before this handoff update | `f02cb56f2c8ebe3f300600e6e6f1e2fbbedb83a7` |
+| Current `test` tip signature | GitHub commit API reports `verified=true`, reason `valid`. |
+| Current handoff blob before this update | `a6bd769ad7615bf4effeadecb556c0a3c454581e` |
+| `main` vs `test` | Diverged: `test` ahead by 6 and behind by 1; merge base `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`. |
+| Changed paths | The handoff plus 13 paths under `subscriptions/*`; no `src/**`, `scripts/**`, Cargo manifest/lock, or workflow path is present. |
+| Handoff on `main` | Confirmed absent: GitHub contents API returned 404 for this exact path on `main`. |
+
+No branch was reset, force-updated, cherry-picked, merged, or reconciled. The 13 subscription/state snapshot paths remain independently owned by their respective branch histories.
+
+**Current test commit and workflow evidence:**
+
+- Commit `f02cb56f2c8ebe3f300600e6e6f1e2fbbedb83a7` changes only `ProxyRift_Roadmap_and_Handoff.md` (45 additions, 1 deletion).
+- Sign commits run `50631707389` for that exact SHA completed successfully. Its job succeeded; the sign-and-push step was skipped because the commit was already signed. GitHub independently reports the commit signature as valid.
+- This is not a functional CI run. No functional CI run was observed for the current `test` HEAD.
+- Comparing the successful CI baseline `55c01edab4cf02c1373b0956e7d22c98e478cd75` (run `50549638076`) with current `test` returned 20 commits ahead, 0 behind. The entire changed-path set remains the handoff plus the same 13 `subscriptions/*` snapshot/state files. Therefore application, scripts, manifests, lockfile, and workflow code remain path-equivalent to that CI-green baseline. This is code-equivalence evidence only; it is not a claim that CI executed on current `test`.
+
+**Latest automatic hourly refresh at the latest Actions observation:**
+
+- Latest `Update Configs` run: `50631504244`, event `workflow_dispatch`, branch `main`, head `a9a337df3349843df5a62de34423d06e0cc7a54e`.
+- Its observed status was `in_progress`. Job `Collect & Validate` had completed setup, checkout, environment preparation, and GitHub source discovery successfully; `Collect & transport-test configs` was still in progress. Light build, generation, output preparation, publication, and state persistence had not yet run. No success/failure or new output count is inferred.
+- Previous completed routine run `50625371057` remains `success`; its recorded outputs were All=2,000 and Light=122. This previous result is not substituted for the currently running refresh.
+- The hourly dispatch remains automatic via the user's confirmed cron-job.org schedule. No manual dispatch was requested or performed.
+
+**Local execution limitation re-tested:**
+
+- `getent ahostsv4 github.com` and `getent ahostsv4 api.github.com` returned no addresses.
+- `curl -I https://api.github.com/repos/rekt0ro/ProxyRift` failed with curl exit 6, `Could not resolve host: api.github.com`.
+- No `.git` directory was found under `/mnt/data`, `/workspace`, `/workspaces`, or `/root`.
+- Consequently, no local branch/worktree status, staged or unstaged diff, repository test command, golden fixture generation, or full CI-equivalent suite could be run. Do not describe the worktree as clean or tests as passing.
+
+**Acceptance state:** Phase 0 remains IN PROGRESS / NOT ACCEPTED. The GitHub connector restores read-only repository and Actions audit capability, but does not provide a writable local checkout or a way to dispatch the validation workflow for the current `test` SHA. Remaining acceptance items are unchanged: obtain a real checkout or CI-capable workspace, inspect its exact status and diffs, create sanitized golden consumer-contract fixtures for the eight existing outputs, run the publication/validator tests and full CI-equivalent suite, and record exact results. No source, workflow, threshold, model, subscription, or production behavior was changed in this attempt. Phase 1 remains NOT STARTED; do not begin it.
+
+
 ## 14. Mandatory handoff continuity, branch ownership, and phase verification
 
 This section is an operational rule for every future chat, agent, or contributor working on ProxyRift. It overrides any stale "next action" wording in an older handoff snapshot.
