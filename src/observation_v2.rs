@@ -318,15 +318,30 @@ impl ObservationRecord {
                 }
             }
             ObservationOutcome::Fail => {
-                if self.attempts == 0
-                    || self.failure_category.is_none()
-                    || !matches!(
-                        self.target_health,
-                        TargetHealth::Healthy | TargetHealth::NotEvaluated
-                    )
-                {
+                let Some(category) = self.failure_category else {
                     return Err(
-                        "Fail observations require an attempted test, a failure category, and no known target outage"
+                        "Fail observations require an explicit failure category".to_string(),
+                    );
+                };
+                let target_health_matches = match category {
+                    FailureCategory::MalformedConfig
+                    | FailureCategory::UnsupportedProtocol
+                    | FailureCategory::ConsumerIncompatible => {
+                        self.target_health == TargetHealth::NotEvaluated
+                    }
+                    FailureCategory::ProxyConnection
+                    | FailureCategory::ProxyTimeout
+                    | FailureCategory::MeasurementIncomplete => {
+                        self.target_health == TargetHealth::Healthy
+                    }
+                    FailureCategory::TargetRateLimited
+                    | FailureCategory::TargetUnavailable
+                    | FailureCategory::CoreUnavailable
+                    | FailureCategory::Unknown => false,
+                };
+                if self.attempts == 0 || self.successes != 0 || !target_health_matches {
+                    return Err(
+                        "Fail observations require deterministic local rejection or proxy failure against a healthy target"
                             .to_string(),
                     );
                 }
@@ -800,24 +815,98 @@ mod tests {
         let config = "socks5://node.example:1080";
         let mut input = test_input(config, 1_800_000_000);
         input.outcome = ObservationOutcome::Fail;
-        input.target_health = TargetHealth::Unknown;
+        input.successes = 0;
         input.failure_category = Some(FailureCategory::ProxyTimeout);
-        assert!(key.create_record(input).is_err());
 
+        input.target_health = TargetHealth::Unknown;
+        assert!(key.create_record(input).is_err());
+        input.target_health = TargetHealth::Unavailable;
+        assert!(key.create_record(input).is_err());
+        input.target_health = TargetHealth::NotEvaluated;
+        assert!(key.create_record(input).is_err());
         input.target_health = TargetHealth::Healthy;
         assert!(key.create_record(input).is_ok());
+
+        for category in [
+            FailureCategory::MalformedConfig,
+            FailureCategory::UnsupportedProtocol,
+            FailureCategory::ConsumerIncompatible,
+        ] {
+            input.failure_category = Some(category);
+            input.target_health = TargetHealth::NotEvaluated;
+            assert!(key.create_record(input).is_ok());
+            input.target_health = TargetHealth::Healthy;
+            assert!(key.create_record(input).is_err());
+        }
+
+        input.target_health = TargetHealth::Healthy;
+        input.successes = 1;
+        input.failure_category = Some(FailureCategory::ProxyTimeout);
+        assert!(key.create_record(input).is_err());
+        input.successes = 0;
+
+        input.target_health = TargetHealth::NotEvaluated;
+        for category in [
+            FailureCategory::TargetRateLimited,
+            FailureCategory::TargetUnavailable,
+            FailureCategory::CoreUnavailable,
+            FailureCategory::Unknown,
+        ] {
+            input.failure_category = Some(category);
+            assert!(key.create_record(input).is_err());
+        }
 
         input.outcome = ObservationOutcome::TargetUnavailable;
         input.target_health = TargetHealth::Unavailable;
         input.failure_category = Some(FailureCategory::TargetRateLimited);
         input.attempts = 0;
-        input.successes = 0;
         assert!(key.create_record(input).is_ok());
 
         input.outcome = ObservationOutcome::NotTested;
         input.target_health = TargetHealth::NotEvaluated;
         input.failure_category = None;
+        input.successes = 0;
         assert!(key.create_record(input).is_ok());
+    }
+
+    #[test]
+    fn observation_ids_include_outcome_and_measurement_values() {
+        let key = test_key(&"i".repeat(48));
+        let config = "socks5://node.example:1080";
+        let pass = key
+            .create_record(test_input(config, 1_800_000_000))
+            .unwrap();
+
+        let mut failed_input = test_input(config, 1_800_000_000);
+        failed_input.outcome = ObservationOutcome::Fail;
+        failed_input.target_health = TargetHealth::Healthy;
+        failed_input.failure_category = Some(FailureCategory::ProxyTimeout);
+        failed_input.successes = 0;
+        let failed = key.create_record(failed_input).unwrap();
+        assert_ne!(pass.observation_id, failed.observation_id);
+
+        let mut slower_input = test_input(config, 1_800_000_000);
+        slower_input.median_latency_ms = Some(80.0);
+        let slower = key.create_record(slower_input).unwrap();
+        assert_ne!(pass.observation_id, slower.observation_id);
+    }
+
+    #[test]
+    fn append_rejects_reused_ids_with_modified_payloads() {
+        let path = temp_path("collision");
+        let key = test_key(&"x".repeat(48));
+        let now = 1_800_000_000;
+        let original = key
+            .create_record(test_input("socks5://node.example:1080", now - 1))
+            .unwrap();
+        assert_eq!(append_jsonl(&path, [original.clone()], now).unwrap(), 1);
+        let original_body = fs::read_to_string(&path).unwrap();
+
+        let mut modified = original;
+        modified.median_latency_ms = Some(75.0);
+        assert!(append_jsonl(&path, [modified], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -891,5 +980,21 @@ mod tests {
         assert_eq!(value["outcome"], "pass");
         assert_eq!(value["stage"], "light_precheck");
         assert_eq!(value["protocol"], "trojan");
+
+        let mut stability_input = test_input("socks5://node.example:1080", 1_800_000_000);
+        stability_input.stage = ObservationStage::Stability1MiB;
+        let stability = key.create_record(stability_input).unwrap();
+        assert_eq!(
+            serde_json::to_value(stability).unwrap()["stage"],
+            "stability_1_mib"
+        );
+
+        let mut stream_input = test_input("socks5://node.example:1080", 1_800_000_000);
+        stream_input.stage = ObservationStage::SustainedStream9MiB;
+        let stream = key.create_record(stream_input).unwrap();
+        assert_eq!(
+            serde_json::to_value(stream).unwrap()["stage"],
+            "sustained_stream_9_mib"
+        );
     }
 }
