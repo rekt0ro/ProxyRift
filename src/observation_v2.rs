@@ -3,8 +3,7 @@ use base64::Engine;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1430,10 +1429,9 @@ impl ObservationStore {
 }
 
 const STORE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
-const STORE_LOCK_STALE_AGE: Duration = Duration::from_secs(120);
 
 struct StoreLock {
-    path: PathBuf,
+    _file: fs::File,
 }
 
 impl StoreLock {
@@ -1443,64 +1441,33 @@ impl StoreLock {
             .and_then(|value| value.to_str())
             .ok_or_else(|| "Observation store path must have a valid file name".to_string())?;
         let path = store_path.with_file_name(format!("{file_name}.lock"));
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .map_err(|error| {
+                format!(
+                    "cannot open observation store lock {}: {error}",
+                    path.display()
+                )
+            })?;
         let started = Instant::now();
 
         loop {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    let owner = format!("{}\n", std::process::id());
-                    if let Err(error) = file
-                        .write_all(owner.as_bytes())
-                        .and_then(|_| file.sync_all())
-                    {
-                        let _ = fs::remove_file(&path);
-                        return Err(format!("cannot initialize observation store lock: {error}"));
-                    }
-                    return Ok(Self { path });
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if lock_is_stale(&path) {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(TryLockError::WouldBlock) => {
                     if started.elapsed() >= STORE_LOCK_TIMEOUT {
                         return Err("timed out waiting for observation store lock".to_string());
                     }
                     thread::sleep(Duration::from_millis(20));
                 }
-                Err(error) => {
+                Err(TryLockError::Error(error)) => {
                     return Err(format!("cannot acquire observation store lock: {error}"));
                 }
             }
         }
-    }
-}
-
-impl Drop for StoreLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn lock_is_stale(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
-        return true;
-    };
-    let age = metadata
-        .modified()
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
-    if !age.is_some_and(|age| age >= STORE_LOCK_STALE_AGE) {
-        return false;
-    }
-    let owner = fs::read_to_string(path)
-        .ok()
-        .and_then(|value| value.trim().parse::<u32>().ok());
-    match owner {
-        Some(pid) if Path::new("/proc").is_dir() => {
-            !Path::new(&format!("/proc/{pid}")).exists()
-        }
-        _ => owner.is_none(),
     }
 }
 
@@ -1648,6 +1615,13 @@ mod tests {
         ))
     }
 
+    fn cleanup_store(path: &std::path::Path) {
+        cleanup_store(&path);
+        if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+            let _ = fs::remove_file(path.with_file_name(format!("{name}.lock")));
+        }
+    }
+
     #[test]
     fn observation_store_scopes_paths_and_appends_verified_records() {
         let base_path = temp_path("store-wrapper");
@@ -1664,8 +1638,9 @@ mod tests {
             "{}.lock",
             store.path().file_name().unwrap().to_string_lossy()
         ));
-        assert!(!lock_path.exists());
-        let _ = fs::remove_file(store.path());
+        assert!(lock_path.is_file());
+        drop(super::StoreLock::acquire(store.path()).unwrap());
+        cleanup_store(store.path());
     }
 
     #[test]
@@ -1705,8 +1680,9 @@ mod tests {
             "{}.lock",
             path.file_name().unwrap().to_string_lossy()
         ));
-        assert!(!lock_path.exists());
-        let _ = fs::remove_file(path);
+        assert!(lock_path.is_file());
+        drop(super::StoreLock::acquire(&path).unwrap());
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2356,7 +2332,7 @@ mod tests {
 
         assert!(append_jsonl(&path, &key, [], 1_800_000_000).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2376,7 +2352,7 @@ mod tests {
 
         assert!(append_jsonl(&path, &new_key, [new_record], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2397,7 +2373,7 @@ mod tests {
         modified.median_latency_ms = Some(75.0);
         assert!(append_jsonl(&path, &key, [modified], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2422,7 +2398,7 @@ mod tests {
 
         assert!(append_jsonl(&path, &key, [new_record], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), existing);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2443,7 +2419,7 @@ mod tests {
 
         assert!(append_jsonl(&path, &key, [modified], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), existing);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2462,7 +2438,7 @@ mod tests {
             .unwrap();
         assert!(append_jsonl(&path, &key, [future], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2476,7 +2452,7 @@ mod tests {
             fs::metadata(&path).unwrap().len(),
             super::MAX_STORE_BYTES + 1
         );
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2501,7 +2477,7 @@ mod tests {
         assert_eq!(body.lines().count(), 1);
         let stored: super::ObservationRecord = serde_json::from_str(body.trim()).unwrap();
         assert_eq!(stored.candidate_fingerprint, current.candidate_fingerprint);
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2523,7 +2499,7 @@ mod tests {
             fs::read_to_string(&path).unwrap().lines().count(),
             MAX_RECORDS
         );
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
@@ -2536,7 +2512,7 @@ mod tests {
             .unwrap();
         assert!(append_jsonl(&path, &key, [record], 1_800_000_000).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{invalid json}\n");
-        let _ = fs::remove_file(path);
+        cleanup_store(&path);
     }
 
     #[test]
