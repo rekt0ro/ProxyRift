@@ -337,8 +337,7 @@ fn create_transport_observation_record(
     probe_result: TransportProbeResult,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
-    let (outcome, attempts, successes, median_latency_ms, failure_category) =
-        match probe_result {
+    let (outcome, attempts, successes, median_latency_ms, failure_category) = match probe_result {
             TransportProbeResult::Pass(latency) => {
                 (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None)
             }
@@ -3898,7 +3897,9 @@ async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResu
         Ok(Ok(latency)) => TransportProbeResult::Pass(latency),
         Ok(Err(failures))
             if !failures.is_empty()
-                && failures.iter().all(|kind| *kind == std::io::ErrorKind::ConnectionRefused) =>
+                && failures
+                    .iter()
+                    .all(|kind| *kind == std::io::ErrorKind::ConnectionRefused) =>
         {
             TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
         }
@@ -5080,12 +5081,11 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_transport_observations, tcp_latency_addresses, FailureCategory,
-        TransportProbeResult,
+        append_transport_observations, tcp_latency_addresses, FailureCategory, TransportProbeResult,
     };
     use proxyrift::observation_v2::{
-        ObservationKey, ObservationOutcome, ObservationStage, ObservationStore,
-        ProbeProfile, TargetHealth,
+        ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
+        TargetHealth,
     };
     use std::collections::HashMap;
     use std::net::SocketAddr;
@@ -5094,8 +5094,8 @@ mod transport_observation_tests {
 
     #[tokio::test]
     async fn transport_observations_preserve_pass_fail_unknown_and_not_tested() {
-        let controlled_artifact = std::env::var_os("PROXYRIFT_TRANSPORT_OBSERVATION_TEST_ARTIFACT")
-            .map(PathBuf::from);
+        let controlled_artifact =
+            std::env::var_os("PROXYRIFT_TRANSPORT_OBSERVATION_TEST_ARTIFACT").map(PathBuf::from);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -5109,7 +5109,8 @@ mod transport_observation_tests {
                     std::process::id()
                 ))
             });
-        let key = ObservationKey::from_secret(&"transport-observation-test-key-".repeat(2)).unwrap();
+        let key =
+            ObservationKey::from_secret(&"transport-observation-test-key-".repeat(2)).unwrap();
         let store = ObservationStore::with_key(&base_path, key).unwrap();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -5173,9 +5174,7 @@ mod transport_observation_tests {
         assert!(records
             .iter()
             .all(|record| record.target_health == TargetHealth::NotEvaluated));
-        assert!(records
-            .iter()
-            .all(|record| record.backend.is_none()));
+        assert!(records.iter().all(|record| record.backend.is_none()));
         assert!(records.iter().any(|record| {
             record.outcome == ObservationOutcome::Pass
                 && record.probe_profile == Some(ProbeProfile::TransportTcpConnect)
