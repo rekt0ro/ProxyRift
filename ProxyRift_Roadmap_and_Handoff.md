@@ -26,7 +26,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 7. Do not store raw proxy URIs, usernames, passwords, tokens, full credentials, or user traffic in telemetry or training data. Use privacy-conscious identifiers and synthetic tests.
 8. Connectivity, speed, stability, privacy, anonymity, and trustworthiness are different properties. Do not infer the latter three from a successful connection test.
 9. Do not claim that a proxy works from a country or ISP without measurements from that region or ISP profile.
-10. Do not create a PR, merge, or auto-merge unless the user explicitly asks.
+10. Keep every implementation, engine, model, validation-policy, selection-policy, and workflow change on `test` through the individually verified completion of **every phase: Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8**. Do not promote or deploy any of this work to `main`, and do not run the production Update Configs workflow against code from `test`, until all nine phase gates have independently passed and the final Phase 8 report has been recorded. Existing scheduled refreshes on `main` may continue using the already-deployed `main` implementation; their subscription/state-only commits are routine production snapshots, not promotion of `test` code. After all phase gates pass, promote only reviewed implementation changes through the protected-main process, preserve production-generated `subscriptions/*` state, exclude this handoff file, verify CI on the exact promoted SHA, and only then run/allow production Update Configs on `main` with that code. Never bypass branch protection. No PR, merge, or auto-merge is to be created before the full gate; use the approved protected-main release path after the gate.
 
 ## 3. Global engineering principles
 
@@ -38,6 +38,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 - Avoid leakage: model features must only contain information available at prediction time.
 - Prefer reversible changes: feature flags, shadow mode, canaries, and rollback paths for changes to scoring or selection.
 - Separate routine scheduled subscription refreshes from releases of engine, model, or selection-policy changes. A routine refresh does not need to outperform the previous hourly snapshot; it must meet that subscription's safety, integrity, compatibility, and minimum-viability gates.
+- Enforce a production deployment freeze for roadmap changes: every Phase 0–8 gate must be passed individually before any roadmap implementation/workflow change is promoted to `main` or used by production Update Configs. The existing hourly workflow may continue on the already-deployed `main` code during development; this is not a deployment of `test`. After all nine phase gates and the final Phase 8 report pass, promote only reviewed implementation changes, preserve main's generated subscription snapshots, omit the test-only handoff, verify exact-SHA functional CI, and then execute/allow the production update. Never bypass branch protection or reconcile divergent branches blindly.
 - Evaluate and publish each existing subscription independently. A failed gate for one subscription must not block unrelated subscriptions from refreshing.
 - Preserve the last-known-good version only for the specific subscription whose new output fails its required gates.
 - Do not silently change existing subscription contracts.
@@ -952,9 +953,11 @@ This section is an operational rule for every future chat, agent, or contributor
 
 1. The sole canonical project handoff is ProxyRift_Roadmap_and_Handoff.md at the repository root on branch test.
 2. Read and update it on test only. Never create this file on main; never copy it to main; never cherry-pick or merge a handoff-only commit to main.
-3. Code and workflow changes are also developed on test, subject to the existing no-PR/no-merge-unless-requested rule. If a later code-only PR is explicitly authorized, exclude the handoff file from that PR.
-4. If main and test diverge, inspect both unique commit ranges and every changed path first. Preserve test-branch work; do not force-reset, overwrite subscription snapshots, or merge divergent refresh snapshots blindly. Reconcile only after reviewing the exact differences and ensuring no unverified changes are lost.
-5. The handoff is intentionally temporary. Keep it on test throughout Phases 0–8 and all required verification. Only after Phase 8's acceptance gate is fully passed and the final report is recorded may the handoff file be deleted from test. It must never be moved to main before or after deletion.
+3. All implementation and workflow changes are developed on `test`. No roadmap changes may be promoted to `main` before **each of Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8 has individually passed its complete acceptance gate**, and the final Phase 8 report is recorded. Do not run production Update Configs against code from `test` before that point.
+4. Routine scheduled Update Configs runs on `main` may continue against the already-deployed `main` implementation while the roadmap is in progress. Their output/state-only commits are normal refreshes and must be preserved; they do not authorize deployment of `test` code.
+5. After all nine phase gates pass, perform a controlled promotion of reviewed implementation/workflow changes only. Re-inspect the then-current main/test divergence and every unique commit/path. Preserve the latest production-generated `subscriptions/*` snapshots; do not overwrite or replace them with test-branch snapshots. Exclude `ProxyRift_Roadmap_and_Handoff.md` from all promotion commits. Respect current main branch protection; never force-push, disable protections, or use an unreviewed blanket merge.
+6. Verify functional CI on the exact promoted `main` SHA. Only after it passes, run/allow production Update Configs on `main` with the promoted implementation and verify the run conclusion, artifacts, output gates, and resulting subscription snapshot. If a gate fails, retain that subscription's own last-known-good output; do not rerun with relaxed thresholds.
+7. The handoff is intentionally temporary. Keep it on `test` throughout Phases 0–8 and all required verification. Only after all nine phase gates have individually passed and the final Phase 8 report is recorded may the handoff file be deleted from test. It must never be moved to main before or after deletion.
 
 ### 14.2 Mandatory start-of-session procedure
 
@@ -984,7 +987,7 @@ After updating the file, fetch it back from test, verify the full content and co
 ### 14.4 Current phase gate state
 
 - Phase 0 — COMPLETE / acceptance passed on 2026-12-20. Section 13.16 records the verified test implementation SHA, full CI run, all eight synthetic golden-output checks, existing publication/validator test results, clean CI-worktree evidence, current production-refresh evidence, and unresolved limitations. The local container still has no repository checkout and cannot resolve GitHub, so no local-shell git status is claimed; the equivalent GitHub Actions checkout at the exact test SHA reported empty git status --short, git diff --stat, and git diff --cached --stat, and passed the explicit clean-worktree assertion. The existing publication gate and the current cross-subscription coupling remain unchanged; they are baseline findings, not implementation authorization.
-- Phase 1 — IN PROGRESS / acceptance NOT passed. The older NOT STARTED status in this bullet is superseded by Section 14.7. Observation V2 schema and privacy-safe keyed storage primitives now exist on test, but there is no production writer, no runtime ingestion, no success-only LightGBM adapter, and no controlled-run evidence. Keep Phase 1 open until every acceptance criterion in Sections 4–5 is evidenced; do not start Phase 2.
+- Phase 1 — IN PROGRESS / acceptance NOT passed. Sections 14.7–14.10 supersede earlier implementation summaries. On `test`, schema V2, HMAC-keyed identifiers/storage, Light-stage runtime recording, the success-only backward-compatible LightGBM adapter, native transport writer, and workflow HMAC environment wiring are present. However, the transport boundary still reduces attempted probe results to success latency or absence: absent latency is currently recorded as `unknown` / `measurement_error`, not a well-supported transport failure category. Native DNS/connect/QUIC/WireGuard causes are not yet structured end-to-end; several pipeline stages remain unwired; no controlled real transport observation artifact has been produced; and the repository API cannot establish whether the production HMAC secret is provisioned. The existing CI artifact is synthetic and Light-stage-only. Keep Phase 1 open until all acceptance criteria, including a safe real controlled run and privacy inspection, are evidenced; do not start Phase 2.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
 ### 14.5 Final cleanup rule
@@ -1362,3 +1365,44 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 3. Introduce structured per-candidate probe results and independent target-health evidence so DNS/connection/TLS/authentication/protocol/timeout/reset outcomes are represented without guessing from absent metrics.
 4. Wire discovery, parse, protocol compatibility, HTTP handshake, candidate eligibility, strict validation, and reconnect observations from actual runtime events; add deterministic transition tests for all five outcomes.
 5. Keep existing LightGBM behavior, subscription contracts, hard-validation gates, and publication gates unchanged. Do not begin Phase 2 until Phase 1 has real runtime and privacy evidence.
+
+
+### 14.11 Explicit all-phases deployment freeze — 2026-12-21
+
+This section records the operator's clarification: the deployment gate applies to **all phases, not Phase 8 alone**. It is mandatory for every future session and contributor.
+
+**Required completion before promotion**
+
+- Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8 must each be completed and independently verified against their own acceptance criteria. A later phase being complete does not waive an earlier gate. Phase 0 is currently recorded as accepted in Section 13.16, but its evidence must still be re-verified at final release time.
+- Each phase must have its evidence recorded in this canonical handoff: implementation commit(s), changed paths, exact test commands/counts/results, skipped tests and reasons, exact-SHA CI run IDs and outcomes, artifacts, before/after metrics with denominators/windows/vantage, compatibility and privacy review, rollback/fallback, risks, and unresolved items.
+- If any phase is incomplete, regresses, or lacks verifiable evidence, the deployment freeze remains active. Keep all roadmap code/workflow changes on `test`; do not promote any subset of them to `main` and do not use them in production Update Configs.
+- Phase 8's final report is an additional final-release record; it does not replace the requirement that **every phase from 0 through 8** has separately passed.
+
+**What may continue during the freeze**
+
+- The existing automatic hourly Update Configs workflow on `main` may continue against the already-deployed `main` implementation. Its routine refreshes and subscription/state-only commits are production operation, not a rollout of the roadmap changes. Preserve those commits and snapshots.
+- No source, workflow, model, validator, threshold, or selection-policy change developed on `test` may be included in those production runs before the complete Phase 0–8 gate. Do not dispatch the production workflow as a test of code on `test`; its publisher targets the production subscription paths.
+- Do not add a subscription or alter existing names, paths, formats, schedules, publication locations, or consumer contracts during the rollout.
+
+**Post-gate release sequence**
+
+1. Verify the acceptance evidence for Phase 0 and every phase through Phase 8 individually, then record the final Phase 8 report and an explicit all-gates-passed release checklist in this handoff on `test`.
+2. Re-fetch the handoff and live refs. Re-inspect the current main/test HEADs, both unique commit ranges, every changed path, current production subscription snapshots, branch protection, and CI. Do not rely on the current divergence snapshot for a future release.
+3. Promote only the reviewed implementation/workflow changes via the approved protected-main process. Preserve the latest production-generated `subscriptions/*` snapshots; do not promote test subscription snapshots or overwrite production learning/registry state. The handoff remains test-only and must be excluded from promotion.
+4. Run functional CI on the exact promoted `main` SHA and require success. Do not treat signing-only or administrative workflows as functional CI.
+5. Only after exact-SHA CI passes, allow/run production Update Configs on `main` with the promoted code. Verify the run SHA, workflow result, artifacts, all existing subscription-specific safety/integrity/compatibility/hard-validation/minimum-viability gates, and published snapshot commit. Keep a subscription's own last-known-good output if its gate fails; unrelated subscriptions should not be blocked unnecessarily.
+6. Record the promotion SHA, CI run IDs, production Update Configs run ID/result, artifacts, resulting subscription counts/contracts, rollback status, and confirmation that `main` received no handoff file. Only then complete the production-release record.
+7. Delete the canonical handoff from `test` only in the separate Phase 8 cleanup commit after the full release report is recorded; verify it is absent from both branches. Never move it to `main`.
+
+**Live branch snapshot when this rule was recorded**
+
+- `main`: `1f8ab751c4a03dcf593b740ed12b8190820afa1d`, protected.
+- `test`: `2e96e53c95ceb8871fd3f63ec08df93ad3e18848`, unprotected.
+- Merge base: `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`; `test` is 114 commits ahead and 11 behind `main`.
+- The 11 commits unique to `main` were reviewed; the live comparison lists 13 changed paths, all under `subscriptions/*`, and the latest main commit `1f8ab751...` changes only those subscription/state snapshots. They were not merged, copied, reset, or overwritten.
+- The canonical handoff path is present on `test` and returns 404 on `main`.
+- The latest inspected production Update Configs run at this audit was run `50688851718`, event `workflow_dispatch`, triggered at `c11fc520907f2307c3350eeb5274a94837bab5f7`, completed successfully; its Collect & Validate, Cleanup Caches, and Complete Update Configs Status jobs succeeded. Its latest main snapshot commit is `1f8ab751...`. This is a routine main-branch refresh using the existing production code; it is not evidence that any test-branch roadmap changes were deployed.
+- Latest exact test CI inspected in this audit: run `50689949854`, branch `test`, SHA `0ff607572abb045ace342e4adfab60d02d9a10cd`, functional CI success. The current handoff-only HEAD `2e96e53...` has a successful signing workflow, but this audit has not established a new functional CI run on that exact later HEAD. Do not misstate the older CI as exact-HEAD evidence.
+- No local `.git` checkout is available in this environment. No local branch, staged/unstaged diff, or clean-working-tree claim is made; GitHub refs, commit diffs, and the recorded exact-head CI workspace evidence are the available verification sources.
+
+**Current rollout decision:** deployment freeze ACTIVE. Phase 0 is recorded complete, Phase 1 remains in progress, and Phases 2–8 remain not started unless a later evidence-backed handoff section explicitly changes their status. No roadmap implementation change is authorized on `main` before every phase gate passes.
