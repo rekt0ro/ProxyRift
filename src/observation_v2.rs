@@ -678,6 +678,7 @@ mod tests {
     use super::{
         append_jsonl, FailureCategory, ObservationInput, ObservationKey, ObservationOutcome,
         ObservationStage, TargetHealth, TargetProfile, MAX_RECORDS, RETENTION_SECONDS,
+        SCHEMA_VERSION,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
