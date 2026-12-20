@@ -1181,3 +1181,74 @@ No new subscription was added. This continuation changed no subscription outputs
 Rollback/fallback: the source change is isolated to src/observation_v2.rs on test and is not activated in production. Reverting the two source commits would remove this hardening helper without changing current subscriptions. Keep existing main snapshots and the last-known-good publication behavior untouched. No unresolved production rollback action is required because no runtime activation occurred.
 
 **Next action:** continue Phase 1 on test by extending schema tests for optional coarse vantage metadata and stage-specific failure evidence, then improve validator result reporting so candidate failures can be separated from target failures. Only after that, wire a key-scoped writer and success-only LightGBM adapter behind explicit secret provisioning and a controlled-run gate. Do not start Phase 2 until all Phase 1 acceptance criteria have concrete tests, CI evidence, privacy review, and compatibility proof.
+
+## 14.8 Live continuation audit — 2026-12-20
+
+This section records a fresh live audit after the earlier Phase 1 integration work. It supersedes any older statement in sections 14.5–14.7 that the Observation V2 writer is not connected to the Light build. It does not mark Phase 1 complete.
+
+### Live repository and branch state
+
+- The canonical handoff was fetched from `test` before this update. Previous handoff blob: `c6ad2bbf72cc87d7c44011a8881a760e8f3448db`.
+- Live `main` HEAD at update time: `00f7368da23264367551aac6fb66419096b29687`.
+- Live `test` HEAD at update time: `6a62e5e586fa08850adacb138fe414a82f94942e`.
+- Common ancestor: `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`. GitHub compare reports `test` ahead by 83 commits and behind by 8. The eight commits unique to `main` are routine subscription/state snapshots under `subscriptions/`; they were not copied, cherry-picked, merged, or overwritten. The most recent is `00f7368`, created by the scheduled update run below. The `test`-only range includes the handoff, Phase 0 fixtures/CI, Observation V2 work, and the security correction recorded below.
+- GitHub reports `main` protected (active ruleset 24042978); `test` is not protected. The handoff path is present on `test` and absent on `main`. No PR, merge, or main-branch edit was made.
+- A local repository checkout and local `.git` worktree are not available in this execution environment. Therefore no local `git status` or local diff is claimed. The exact-head GitHub Actions CI checkout is the available CI-capable workspace; its clean-worktree check passed on the commit recorded below.
+
+### Phase 0 — live verification and baseline
+
+Phase 0 remains accepted based on the earlier acceptance evidence recorded in this file and the live checks below. No subscription names, paths, formats, schedules, publication locations, selection thresholds, or runtime publication behavior were changed by this continuation.
+
+The existing consumer contract remains the same eight outputs:
+`subscriptions/all.txt`, `light.txt`, `all-base64.txt`, `light-base64.txt`, `all-clash.yaml`, `light-clash.yaml`, `all-singbox.json`, and `light-singbox.json`. On the latest live `main` snapshot, Light contains 121 unique entries and All contains 2,000. Both Base64 files decode to byte-for-byte copies of their corresponding text files (excluding trailing CR/LF). Clash contains 121/2,000 proxies. sing-box contains 121/1,999 outbounds: one All outbound was omitted by rendering/validation in the latest run. This passed the current publication gate and was published as 1,999; it must not be reported as 2,000/2,000. These are counts and format-consistency checks, not claims about privacy, anonymity, ISP coverage, or regional availability.
+
+The live production publication gates were re-read from `scripts/update/prepare_published_outputs.py` and `scripts/update/publish_common.py` on `main`:
+
+- Light is required to contain 50–200 entries; All is required to contain 1,000–2,000. Both subscriptions are checked in the same gate.
+- The six core files (Light and All text, Base64, and sing-box) plus the format-count manifest are required. Base64 must decode to the exact text content. sing-box JSON schema/counts must match the manifest; the pinned sing-box validator is run. Incompatible outbounds may be filtered, but an empty remaining subscription is a hard failure.
+- Clash validation checks YAML structure, manifest counts, and Mihomo acceptance. If either Clash output fails, both Clash files are excluded together and their previous published versions are retained. The other six core files may still publish when their shared core gate passes.
+- The publisher snapshots selected files, fetches current `origin/main`, stages only the selected subscription and optional state paths, and pushes a normal commit with bounded retries. There is no remote force-push. Missing/invalid required outputs, a Light or All count failure, Base64 mismatch, an invalid manifest, or zero valid sing-box outbounds aborts the core publication and leaves the previous remote outputs untouched.
+- The current publication unit is therefore the six core outputs together, plus the Clash pair as an all-or-nothing optional group and optional learning/source state files. Source discovery, collection/transport testing, Light construction, encoding, the combined gate, and publishing are shared upstream dependencies. A failure in either Light or All currently blocks the six core outputs for both. The requested independent per-subscription gates and last-known-good fallbacks are not implemented; this is a documented architecture gap, not a Phase 0 compliance claim.
+
+Five recent successful `main` refreshes provide a reproducible baseline. All were successful workflow runs from the GitHub Actions runner vantage. Denominators below are the observed stage attempts, not the number of all discovered candidates.
+
+| Run ID | Light published / target 200 | HTTP precheck | 1 MiB stability | 9 MiB sustained | All Clash / sing-box | Pipeline | Temporal holdout MAE vs baseline | Top-20% holdout speed lift |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50644151395 | 127/200 | 369 | 284/369 | 148/197 | 2000/2000; 1997/2000 | 33.4 min | 0.574 vs 0.626 (8.3% lower) | 1.48x |
+| 50650616559 | 106/200 | 412 | 312/412 | 220/261 | 2000/2000; 1985/2000 | 30.2 min | 0.582 vs 0.632 (7.9% lower) | 1.40x |
+| 50657040482 | 152/200 | 414 | 339/414 | 215/250 | 1999/2000; 1942/2000 | 31.0 min | 0.575 vs 0.642 (10.5% lower) | 1.41x |
+| 50663482269 | 142/200 | 352 | 285/352 | 159/202 | 2000/2000; 2000/2000 | 27.1 min | 0.565 vs 0.645 (12.4% lower) | 1.50x |
+| 50669892671 | 121/200 | 349 | 272/349 | 144/198 | 2000/2000; 1999/2000 | 28.8 min | 0.587 vs 0.668 (12.1% lower) | 1.58x |
+
+Metric definitions: Light published is the number surviving hard validation, freshness, and selection, against the 200 target (publication minimum 50); HTTP precheck is the number tested; 1 MiB stability and 9 MiB sustained are successful probes over the recorded tested denominator; All Clash/sing-box values are validated/rendered output counts against 2,000 source configs; MAE is the temporal holdout model error versus the corresponding baseline model; top-20% lift is the holdout speed ratio for the highest-scored fifth. Holdout/training rows respectively were 846/12,081; 810/12,070; 769/12,005; 734/11,967; and 717/11,918. These metrics describe only the Actions-runner measurement vantage and do not establish service reliability from other regions or networks. Routine hourly refreshes are not expected to beat the previous snapshot on every run.
+
+The latest routine update was run `50669892671` (workflow head SHA `b2185a8b5b00b1372a2fd5bb0e7550a31c360e03`), completed successfully at `2026-12-20T20:00:02Z`. Its publication commit is `00f7368da23264367551aac6fb66419096b29687`. Artifacts: `light-validation-report-50669892671-1` (ID `17385146506`), `lightgbm-evaluation-50669892671-1` (ID `17384149609`), and `compatibility-rejections-50669892671-1` (ID `17385340216`); all were present and unexpired at verification. The run summary reported 11,918 training rows / 717 temporal holdout rows, model MAE 0.587 vs 0.668 baseline (12.1% lower), and 1.58x top-20% holdout lift.
+
+### Phase 1 — live implementation status
+
+Phase 1 remains **IN PROGRESS**. The current `test` code has progressed beyond the previous handoff snapshot:
+
+- `src/observation_v2.rs` defines the five distinct outcomes (Pass, Fail, NotTested, Unknown, TargetUnavailable), HMAC-keyed candidate/source/target identities, optional validated coarse vantage metadata, record signing/verification, retention, bounded storage, lock and atomic-write behavior. The configured limits are seven days, 20,000 records, and 32 MiB.
+- `src/bin/polish_light.rs` now calls the Observation V2 writer during the Light build, writes a key-scoped JSONL store, verifies it by reading it back, and adapts eligible records into the existing Light training path. The test-branch workflow passes the HMAC secret only to the Light build step; its artifact upload includes only the key-scoped JSONL file, excludes its lock file, is optional when no file exists, and has seven-day retention.
+- The current writer still cannot preserve actual validator failure causes. `ProxyMetrics` is success-only; validator entry points return no metrics for unsuccessful candidates. The writer maps a tested stage with no successful metrics to `Unknown`, an unattempted stage to `NotTested`, and emits `Fail` only when all preceding hard stages passed but selection policy rejected publication eligibility. It does not currently emit `TargetUnavailable` from an independently measured target-health result. Therefore the schema supports all five states, but runtime capture of failed outcomes and target unavailability is not yet complete.
+- The success-only adapter requires the relevant hard stages to be Pass with healthy target evidence and complete speed metrics before producing a legacy training row. Non-pass, untested, unknown, and target-unavailable observations cannot be promoted by model scores. The current LightGBM speed model and its training feature compatibility remain unchanged.
+- The test-branch writer is not evidence of production activation. The live `main` update workflow does not wire the Observation V2 key or writer, the existence/value of the repository secret cannot be verified through this API, and no controlled Observation V2 artifact was observed. Do not infer cross-run data retention or a working production observation pipeline from the test-branch code.
+
+### Privacy/security correction
+
+The live code audit found two Xray error paths in `src/validator.rs` that printed a raw log tail. The existing helper redacted UUIDs and selected key/value secret fields but not complete proxy URIs. The correction was made only on `test`:
+
+- Implementation commit: `81ff57a0ecc18b97085417de7d2257749528d237` (signed and verified). It adds generic URI redaction to the helper, retains UUID and selected key/value redaction, and replaces both raw-tail call sites with the redacting helper.
+- Regression-format commit: `6a62e5e586fa08850adacb138fe414a82f94942e` (signed and verified), removing the only rustfmt discrepancy.
+- Regression test: `xray_log_tail_redacts_proxy_uris_and_secret_fields`, using reserved `.invalid` hosts and fake credentials only. It asserts that URI contents, host, user ID, token, UUID, and sample secrets do not remain in the returned diagnostic string.
+- Functional CI run `50672533548` on exact HEAD `6a62e5e586fa08850adacb138fe414a82f94942e`: success. Separate signing workflow `50672533470`: success. Commands included `cargo fmt --all -- --check`, `cargo test --release --all-targets` (559 passed, 0 failed, 0 ignored; one target reported zero tests), `cargo clippy --release --all-targets -- -D warnings`, whitespace check, and clean CI worktree check. CI also passed 65 Python tests, Ruby syntax/Clash validation, Observation V2 runtime-wiring validation, and all 8 consumer-contract golden fixtures. No CI artifacts were produced by this run.
+- The first unsigned attempt failed the format check only; Rust tests and Clippy were skipped on that attempt. The correction was formatted and the exact signed HEAD passed the full CI run above. Superseded/cancelled runs are not counted as successful evidence.
+- `main` still has the pre-correction `src/validator.rs` and the old raw-tail call sites. Do not claim production logs are protected until an authorized release carries this fix to production. No main change was made.
+- Remaining privacy risk: `compatibility-rejections.jsonl` records a BLAKE2b digest of the full candidate string without a secret key. It does not store the URI itself and its diagnostic fields are allowlisted/presence-only for credential fields, but an unkeyed digest is more susceptible to dictionary matching than the Observation V2 HMAC identity. Review this before expanding or reusing the artifact as telemetry.
+
+### Change management, fallback, and next action
+
+- This continuation changed only `src/validator.rs` on `test`; the two commits above are the complete source-change set. No subscription file, workflow schedule, output format, LightGBM model, or `main` ref was modified.
+- Rollback: the log-redaction correction is isolated to the `test` branch. Reverting the implementation commit removes the helper use and regression test; no production rollback is required because the patch has not shipped to `main`. The current production LKG files remain untouched.
+- Phase 1 remains open. Next action: introduce structured per-candidate probe results and independent target-health evidence so the writer can reliably record Fail versus TargetUnavailable (and preserve failure categories) without guessing from a missing `ProxyMetrics`. Add tests for all five runtime transitions, verify target failure isolation, then run a small explicitly opted-in controlled test-branch run and inspect the redacted artifact before considering Phase 1 acceptance. Keep the LightGBM adapter success-only and do not begin Phase 2 until every Phase 1 acceptance criterion has evidence.
+
