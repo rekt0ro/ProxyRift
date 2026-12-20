@@ -289,7 +289,18 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Rust tests
+        env:
+          PROXYRIFT_OBSERVATION_TEST_ARTIFACT: /tmp/proxyrift/observations-v2-controlled.jsonl
         run: cargo test --release --all-targets
+
+      - name: Upload Observation V2 synthetic controlled-run records
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: observation-v2-controlled-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/proxyrift/observations-v2-controlled.jsonl
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Run Clippy
         run: cargo clippy --release --all-targets -- -D warnings

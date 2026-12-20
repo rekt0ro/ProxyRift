@@ -746,10 +746,7 @@ impl ObservationRecord {
                     | FailureCategory::MeasurementError
                     | FailureCategory::Unknown => false,
                 };
-                if self.attempts == 0
-                    || self.successes != 0
-                    || !target_health_matches
-                {
+                if self.attempts == 0 || self.successes != 0 || !target_health_matches {
                     return Err(
                         "Fail observations require deterministic local rejection or proxy failure against a healthy target"
                             .to_string(),
@@ -1183,7 +1180,9 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
             }
             if previous_stage.is_some_and(|previous| stage > previous) {
                 if previous_stage_blocked && record.outcome != ObservationOutcome::NotTested {
-                    return Err("candidate advanced after a non-pass validation outcome".to_string());
+                    return Err(
+                        "candidate advanced after a non-pass validation outcome".to_string(),
+                    );
                 }
                 previous_stage_blocked |= record.outcome != ObservationOutcome::Pass;
             } else {

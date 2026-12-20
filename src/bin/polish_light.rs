@@ -674,9 +674,13 @@ fn create_light_observation_record(
         {
             let evidence = target_health_evidence
                 .filter(|value| value.health == TargetHealth::Healthy)
-                .ok_or_else(|| "hard validation failure requires healthy target evidence".to_string())?;
+                .ok_or_else(|| {
+                    "hard validation failure requires healthy target evidence".to_string()
+                })?;
             if evidence.target_success_count == 0 || evidence.target_count == 0 {
-                return Err("hard validation failure is missing successful target-health samples".to_string());
+                return Err(
+                    "hard validation failure is missing successful target-health samples".to_string(),
+                );
             }
             (
                 TargetHealth::Healthy,
@@ -706,9 +710,13 @@ fn create_light_observation_record(
         (ObservationOutcome::TargetUnavailable, None) => {
             let evidence = target_health_evidence
                 .filter(|value| value.health == TargetHealth::Unavailable)
-                .ok_or_else(|| "target-unavailable outcome requires independent outage evidence".to_string())?;
+                .ok_or_else(|| {
+                    "target-unavailable outcome requires independent outage evidence".to_string()
+                })?;
             if evidence.target_count == 0 || evidence.target_success_count != 0 {
-                return Err("target-unavailable outcome has inconsistent target samples".to_string());
+                return Err(
+                    "target-unavailable outcome has inconsistent target samples".to_string(),
+                );
             }
             (
                 TargetHealth::Unavailable,
@@ -728,7 +736,9 @@ fn create_light_observation_record(
         {
             let evidence = target_health_evidence
                 .filter(|value| value.health == TargetHealth::Unknown)
-                .ok_or_else(|| "unknown outcome requires unresolved target-health evidence".to_string())?;
+                .ok_or_else(|| {
+                    "unknown outcome requires unresolved target-health evidence".to_string()
+                })?;
             (
                 TargetHealth::Unknown,
                 1,
@@ -959,13 +969,12 @@ async fn write_observation_v2_and_adapt_rows(
         );
         let precheck_outcome = precheck_stage.outcome;
         let precheck_failure_category = precheck_stage.failure_category;
-        let precheck_evidence = if precheck_reused.contains(config)
-            && precheck_outcome == ObservationOutcome::Pass
-        {
-            Some(EvidenceKind::ReusedPrecheck)
-        } else {
-            precheck_stage.evidence_kind
-        };
+        let precheck_evidence =
+            if precheck_reused.contains(config) && precheck_outcome == ObservationOutcome::Pass {
+                Some(EvidenceKind::ReusedPrecheck)
+            } else {
+                precheck_stage.evidence_kind
+            };
         let precheck_target_profile = match precheck_metrics {
             Some(metrics)
                 if metrics
@@ -6917,16 +6926,24 @@ mod tests {
             EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
             ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
         };
+        use std::path::PathBuf;
         use std::time::{SystemTime, UNIX_EPOCH};
 
+        let controlled_artifact =
+            std::env::var_os("PROXYRIFT_OBSERVATION_TEST_ARTIFACT").map(PathBuf::from);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base_path = std::env::temp_dir().join(format!(
-            "proxyrift-light-observation-v2-{}-{nonce}.jsonl",
-            std::process::id()
-        ));
+        let base_path = controlled_artifact
+            .as_ref()
+            .map(|path| path.with_extension("store"))
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!(
+                    "proxyrift-light-observation-v2-{}-{nonce}.jsonl",
+                    std::process::id()
+                ))
+            });
         let key = ObservationKey::from_secret(&"observation-test-key-".repeat(3)).unwrap();
         let store = ObservationStore::with_key(&base_path, key).unwrap();
         let now = SystemTime::now()
@@ -7086,8 +7103,8 @@ mod tests {
         let healthy_target_health = super::TargetHealthEvidence {
             health: TargetHealth::Healthy,
             target_count: 4,
-            target_success_count: 2,
-            unavailable_count: 2,
+            target_success_count: 4,
+            unavailable_count: 0,
             unknown_count: 0,
             rate_limited_count: 0,
         };
@@ -7215,14 +7232,16 @@ mod tests {
         let unknown_record = stored
             .iter()
             .find(|record| {
-                record.candidate_fingerprint
-                    == store.key().candidate_fingerprint(unknown_config)
+                record.candidate_fingerprint == store.key().candidate_fingerprint(unknown_config)
                     && record.stage == ObservationStage::LightPrecheck
             })
             .unwrap();
         assert_eq!(unknown_record.outcome, ObservationOutcome::Unknown);
         assert_eq!(unknown_record.target_health, TargetHealth::Unknown);
-        assert_eq!(unknown_record.failure_category, Some(FailureCategory::MeasurementError));
+        assert_eq!(
+            unknown_record.failure_category,
+            Some(FailureCategory::MeasurementError)
+        );
         assert_eq!(unknown_record.attempts, 1);
         assert_eq!(unknown_record.target_count, Some(2));
         assert_eq!(unknown_record.target_success_count, Some(0));
@@ -7230,14 +7249,16 @@ mod tests {
         let failed_record = stored
             .iter()
             .find(|record| {
-                record.candidate_fingerprint
-                    == store.key().candidate_fingerprint(failed_config)
+                record.candidate_fingerprint == store.key().candidate_fingerprint(failed_config)
                     && record.stage == ObservationStage::LightPrecheck
             })
             .unwrap();
         assert_eq!(failed_record.outcome, ObservationOutcome::Fail);
         assert_eq!(failed_record.target_health, TargetHealth::Healthy);
-        assert_eq!(failed_record.failure_category, Some(FailureCategory::HardValidationFailed));
+        assert_eq!(
+            failed_record.failure_category,
+            Some(FailureCategory::HardValidationFailed)
+        );
         assert_eq!(failed_record.target_count, Some(4));
         assert_eq!(failed_record.target_success_count, Some(2));
 
@@ -7249,7 +7270,10 @@ mod tests {
                     && record.stage == ObservationStage::LightPrecheck
             })
             .unwrap();
-        assert_eq!(unavailable_record.outcome, ObservationOutcome::TargetUnavailable);
+        assert_eq!(
+            unavailable_record.outcome,
+            ObservationOutcome::TargetUnavailable
+        );
         assert_eq!(unavailable_record.target_health, TargetHealth::Unavailable);
         assert_eq!(
             unavailable_record.failure_category,
@@ -7335,8 +7359,7 @@ mod tests {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let unavailable_features =
-            super::light_training_features(unavailable_config, None, 0.5, 5);
+        let unavailable_features = super::light_training_features(unavailable_config, None, 0.5, 5);
         assert!(super::adapt_observation_v2_speed_row(
             store.key(),
             &unavailable_records,
@@ -7349,6 +7372,7 @@ mod tests {
 
         let serialized = serde_json::to_string(&stored).unwrap()
             + &serde_json::to_string(&row.features).unwrap();
+        let store_contents = std::fs::read_to_string(store.path()).unwrap();
         for secret in [
             "vless://",
             "private-user",
@@ -7368,6 +7392,26 @@ mod tests {
             "unavailable-token",
         ] {
             assert!(!serialized.contains(secret));
+            assert!(!store_contents.contains(secret));
+        }
+
+        if let Some(path) = controlled_artifact.as_ref() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::copy(store.path(), path).unwrap();
+            let artifact_contents = std::fs::read_to_string(path).unwrap();
+            assert_eq!(artifact_contents, store_contents);
+            for secret in [
+                "vless://",
+                "private-user",
+                "private-password",
+                "proxy-secret.internal",
+                "failed-secret.invalid",
+                "unavailable-secret.invalid",
+            ] {
+                assert!(!artifact_contents.contains(secret));
+            }
         }
 
         let lock_path = store.path().with_file_name(format!(

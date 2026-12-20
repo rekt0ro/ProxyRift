@@ -1,5 +1,5 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use crate::observation_v2::TargetHealth;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
@@ -4697,7 +4697,6 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
     requested.max(1).min(worker_scaled).min(total).max(1)
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TargetHealthEvidence {
     pub health: TargetHealth,
@@ -4716,7 +4715,11 @@ impl TargetHealthEvidence {
         unknown_count: usize,
         rate_limited_count: usize,
     ) -> Self {
-        let health = if target_success_count > 0 {
+        let health = if target_count > 0
+            && target_success_count == target_count
+            && unavailable_count == 0
+            && unknown_count == 0
+        {
             TargetHealth::Healthy
         } else if target_count > 0 && unavailable_count == target_count && unknown_count == 0 {
             TargetHealth::Unavailable
@@ -4764,13 +4767,7 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
     {
         Ok(client) => client,
         Err(_) => {
-            return TargetHealthEvidence::from_counts(
-                target_count,
-                0,
-                0,
-                target_count,
-                0,
-            );
+            return TargetHealthEvidence::from_counts(target_count, 0, 0, target_count, 0);
         }
     };
 
@@ -6251,7 +6248,7 @@ mod tests {
             rate_limited_url.as_str(),
         ])
         .await;
-        assert_eq!(mixed.health, crate::observation_v2::TargetHealth::Healthy);
+        assert_eq!(mixed.health, crate::observation_v2::TargetHealth::Unknown);
         assert_eq!(mixed.target_count, 3);
         assert_eq!(mixed.target_success_count, 1);
         assert_eq!(mixed.unavailable_count, 2);
