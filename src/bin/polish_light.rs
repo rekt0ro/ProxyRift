@@ -24,7 +24,6 @@ use proxyrift::validator::{
     validate_candidates_with_target_pool_once_with_sustained_stream, write_lines, ProxyMetrics,
     TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
     LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
-    STRICT_THROUGHPUT_TARGETS,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -917,11 +916,12 @@ async fn write_observation_v2_and_adapt_rows(
         .unwrap_or_else(|| format!("local_{}_{}", observed_at, std::process::id()));
 
     let precheck_targets = [PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
-    let (precheck_target_health, stability_target_health, stream_target_health) = tokio::join!(
+    let (precheck_target_health, transfer_target_health) = tokio::join!(
         inspect_target_health(&precheck_targets),
         inspect_target_health(LIGHT_TRANSFER_STABILITY_TARGETS),
-        inspect_target_health(STRICT_THROUGHPUT_TARGETS),
     );
+    let stability_target_health = transfer_target_health;
+    let stream_target_health = transfer_target_health;
 
     let mut candidate_order = Vec::new();
     let mut seen_candidates = HashSet::new();
@@ -7038,6 +7038,14 @@ mod tests {
         ];
 
         let unknown_config = "socks5://unknown-outcome.invalid:1080";
+        let unknown_target_health = super::TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 1,
+            unknown_count: 1,
+            rate_limited_count: 0,
+        };
         let unknown = super::create_light_observation_record(
             &store,
             unknown_config,
@@ -7050,8 +7058,8 @@ mod tests {
             ObservationOutcome::Unknown,
             Some(EvidenceKind::DirectProbe),
             None,
-            None,
-            None,
+            Some(&unknown_target_health),
+            Some(FailureCategory::MeasurementError),
             None,
         )
         .unwrap();
@@ -7073,12 +7081,110 @@ mod tests {
         )
         .unwrap();
 
+        let failed_config =
+            "vless://failed-user:failed-password@failed-secret.invalid:443?token=failed-token";
+        let healthy_target_health = super::TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 4,
+            target_success_count: 2,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 0,
+        };
+        let failed = super::create_light_observation_record(
+            &store,
+            failed_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::LightPrecheck,
+            TargetProfile::LightPrecheckPrimary,
+            Some(ProbeProfile::LightPrecheck),
+            ObservationOutcome::Fail,
+            Some(EvidenceKind::DirectProbe),
+            None,
+            Some(&healthy_target_health),
+            Some(FailureCategory::HardValidationFailed),
+            None,
+        )
+        .unwrap();
+        let failed_not_tested = super::create_light_observation_record(
+            &store,
+            failed_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::Stability1MiB,
+            TargetProfile::TransferStabilityPool,
+            Some(ProbeProfile::Stability1MiB),
+            ObservationOutcome::NotTested,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let unavailable_config =
+            "socks5://unavailable-user:unavailable-password@unavailable-secret.invalid:1080?token=unavailable-token";
+        let unavailable_target_health = super::TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 4,
+            target_success_count: 0,
+            unavailable_count: 4,
+            unknown_count: 0,
+            rate_limited_count: 1,
+        };
+        let target_unavailable = super::create_light_observation_record(
+            &store,
+            unavailable_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::LightPrecheck,
+            TargetProfile::LightPrecheckPrimary,
+            Some(ProbeProfile::LightPrecheck),
+            ObservationOutcome::TargetUnavailable,
+            Some(EvidenceKind::DirectProbe),
+            None,
+            Some(&unavailable_target_health),
+            Some(FailureCategory::TargetRateLimited),
+            None,
+        )
+        .unwrap();
+        let unavailable_not_tested = super::create_light_observation_record(
+            &store,
+            unavailable_config,
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::Stability1MiB,
+            TargetProfile::TransferStabilityPool,
+            Some(ProbeProfile::Stability1MiB),
+            ObservationOutcome::NotTested,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
         let mut all_records = records.clone();
-        all_records.extend([unknown, not_tested]);
-        assert_eq!(store.append(all_records, now).unwrap(), 6);
+        all_records.extend([
+            unknown,
+            not_tested,
+            failed,
+            failed_not_tested,
+            target_unavailable,
+            unavailable_not_tested,
+        ]);
+        assert_eq!(store.append(all_records, now).unwrap(), 10);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 6);
+        assert_eq!(stored.len(), 10);
+        proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
             .find(|record| {
@@ -7106,13 +7212,52 @@ mod tests {
             .unwrap();
         assert_eq!(stream_record.target_count, Some(1));
         assert_eq!(stream_record.target_success_count, Some(1));
-        assert!(stored.iter().any(|record| {
-            record.outcome == ObservationOutcome::Unknown
-                && record.target_health == TargetHealth::Unknown
-                && record.attempts == 0
-                && record.successes == 0
-                && record.target_fingerprint.is_none()
-        }));
+        let unknown_record = stored
+            .iter()
+            .find(|record| {
+                record.candidate_fingerprint
+                    == store.key().candidate_fingerprint(unknown_config)
+                    && record.stage == ObservationStage::LightPrecheck
+            })
+            .unwrap();
+        assert_eq!(unknown_record.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unknown_record.target_health, TargetHealth::Unknown);
+        assert_eq!(unknown_record.failure_category, Some(FailureCategory::MeasurementError));
+        assert_eq!(unknown_record.attempts, 1);
+        assert_eq!(unknown_record.target_count, Some(2));
+        assert_eq!(unknown_record.target_success_count, Some(0));
+
+        let failed_record = stored
+            .iter()
+            .find(|record| {
+                record.candidate_fingerprint
+                    == store.key().candidate_fingerprint(failed_config)
+                    && record.stage == ObservationStage::LightPrecheck
+            })
+            .unwrap();
+        assert_eq!(failed_record.outcome, ObservationOutcome::Fail);
+        assert_eq!(failed_record.target_health, TargetHealth::Healthy);
+        assert_eq!(failed_record.failure_category, Some(FailureCategory::HardValidationFailed));
+        assert_eq!(failed_record.target_count, Some(4));
+        assert_eq!(failed_record.target_success_count, Some(2));
+
+        let unavailable_record = stored
+            .iter()
+            .find(|record| {
+                record.candidate_fingerprint
+                    == store.key().candidate_fingerprint(unavailable_config)
+                    && record.stage == ObservationStage::LightPrecheck
+            })
+            .unwrap();
+        assert_eq!(unavailable_record.outcome, ObservationOutcome::TargetUnavailable);
+        assert_eq!(unavailable_record.target_health, TargetHealth::Unavailable);
+        assert_eq!(
+            unavailable_record.failure_category,
+            Some(FailureCategory::TargetRateLimited)
+        );
+        assert_eq!(unavailable_record.attempts, 0);
+        assert_eq!(unavailable_record.target_count, Some(4));
+        assert_eq!(unavailable_record.target_success_count, Some(0));
         assert!(stored
             .iter()
             .filter(|record| {
@@ -7163,6 +7308,45 @@ mod tests {
         assert_eq!(row.transfer_pass, Some(true));
         assert_eq!(row.stream_pass, Some(true));
         assert_eq!(row.stream_throughput_kbps, 42_000.0);
+
+        let failed_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint == store.key().candidate_fingerprint(failed_config)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let failed_features = super::light_training_features(failed_config, None, 0.5, 5);
+        assert!(super::adapt_observation_v2_speed_row(
+            store.key(),
+            &failed_records,
+            failed_features,
+            &super::history_fingerprint(failed_config),
+            2,
+        )
+        .unwrap()
+        .is_none());
+
+        let unavailable_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint
+                    == store.key().candidate_fingerprint(unavailable_config)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let unavailable_features =
+            super::light_training_features(unavailable_config, None, 0.5, 5);
+        assert!(super::adapt_observation_v2_speed_row(
+            store.key(),
+            &unavailable_records,
+            unavailable_features,
+            &super::history_fingerprint(unavailable_config),
+            2,
+        )
+        .unwrap()
+        .is_none());
+
         let serialized = serde_json::to_string(&stored).unwrap()
             + &serde_json::to_string(&row.features).unwrap();
         for secret in [
@@ -7174,6 +7358,14 @@ mod tests {
             "precheck-secret.invalid",
             "stability-secret-a.invalid",
             "stream-secret.invalid",
+            "failed-user",
+            "failed-password",
+            "failed-secret.invalid",
+            "failed-token",
+            "unavailable-user",
+            "unavailable-password",
+            "unavailable-secret.invalid",
+            "unavailable-token",
         ] {
             assert!(!serialized.contains(secret));
         }

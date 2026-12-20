@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
-use base64::Engine;
 use crate::observation_v2::TargetHealth;
+use base64::Engine;
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use reqwest::Client;
@@ -4778,15 +4778,17 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
         .map(|target| {
             let client = client.clone();
             async move {
-                match client.get(target.as_str()).send().await {
+                match client
+                    .get(target.as_str())
+                    .header(reqwest::header::RANGE, "bytes=0-0")
+                    .send()
+                    .await
+                {
                     Ok(response) => {
                         let status = response.status().as_u16();
                         if target_status_is_healthy(status) {
                             (true, false, false)
                         } else {
-                            if status == 429 {
-                                record_target_rate_limit(target.as_str());
-                            }
                             (false, true, status == 429)
                         }
                     }
@@ -6217,7 +6219,6 @@ mod tests {
         assert!(!target_status_is_healthy(404));
     }
 
-
     async fn serve_target_status(status: u16) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -6256,8 +6257,12 @@ mod tests {
         assert_eq!(mixed.unavailable_count, 2);
         assert_eq!(mixed.rate_limited_count, 1);
 
-        let unavailable = inspect_target_health(&[unavailable_url.as_str()]).await;
-        assert_eq!(unavailable.health, crate::observation_v2::TargetHealth::Unavailable);
+        let (unavailable_only_url, unavailable_only_task) = serve_target_status(503).await;
+        let unavailable = inspect_target_health(&[unavailable_only_url.as_str()]).await;
+        assert_eq!(
+            unavailable.health,
+            crate::observation_v2::TargetHealth::Unavailable
+        );
         assert_eq!(unavailable.target_count, 1);
         assert_eq!(unavailable.target_success_count, 0);
         assert_eq!(unavailable.unavailable_count, 1);
@@ -6275,6 +6280,7 @@ mod tests {
         healthy_task.await.unwrap();
         unavailable_task.await.unwrap();
         rate_limited_task.await.unwrap();
+        unavailable_only_task.await.unwrap();
     }
 
     #[test]
