@@ -2404,10 +2404,9 @@ mod tests {
             ..ObservationMetadata::default()
         };
         assert!(key.create_record(input).is_err());
-        assert!(
-            key.create_record_with_metadata(input, outage_metadata.clone())
-                .is_ok()
-        );
+        assert!(key
+            .create_record_with_metadata(input, outage_metadata.clone())
+            .is_ok());
 
         input.outcome = ObservationOutcome::NotTested;
         input.target_health = TargetHealth::NotEvaluated;
@@ -2450,18 +2449,20 @@ mod tests {
         input.failure_category = Some(FailureCategory::TargetUnavailable);
         input.attempts = 1;
         input.successes = 1;
-        assert!(key.create_record(input).is_err());
-
-        input.successes = 0;
         let outage_metadata = ObservationMetadata {
             target_count: Some(1),
             target_success_count: Some(0),
             ..ObservationMetadata::default()
         };
         assert!(
-            key.create_record_with_metadata(input, outage_metadata)
-                .is_ok()
+            key.create_record_with_metadata(input, outage_metadata.clone())
+                .is_err()
         );
+
+        input.successes = 0;
+        assert!(key
+            .create_record_with_metadata(input, outage_metadata)
+            .is_ok());
     }
 
     #[test]
