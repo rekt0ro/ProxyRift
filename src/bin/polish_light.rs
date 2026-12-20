@@ -1039,6 +1039,7 @@ fn write_observation_v2_and_adapt_rows(
     Some(rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn persist_light_result(
     output: &str,
     selected: &[String],
