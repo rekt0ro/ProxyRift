@@ -125,7 +125,11 @@ pub struct ObservationKey {
 
 impl ObservationKey {
     pub fn from_secret(secret: &str) -> Result<Self, String> {
-        if secret.len() < 32 || secret.chars().any(|character| character.is_whitespace() || character.is_control()) {
+        if secret.len() < 32
+            || secret
+                .chars()
+                .any(|character| character.is_whitespace() || character.is_control())
+        {
             return Err("Observation HMAC key must contain at least 32 bytes and no whitespace or control characters".to_string());
         }
 
@@ -867,7 +871,10 @@ pub fn append_jsonl(
     Ok(accepted)
 }
 
-pub fn key_scoped_store_path(path: &Path, key: &ObservationKey) -> Result<std::path::PathBuf, String> {
+pub fn key_scoped_store_path(
+    path: &Path,
+    key: &ObservationKey,
+) -> Result<std::path::PathBuf, String> {
     let file_name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -1023,7 +1030,9 @@ mod tests {
         assert!(ObservationKey::from_secret("too-short").is_err());
         assert!(ObservationKey::from_secret(&"a".repeat(32)).is_ok());
         assert!(ObservationKey::from_secret(&format!("{}\n", "a".repeat(32))).is_err());
-        assert!(ObservationKey::from_secret(&format!("{} {}", "a".repeat(16), "b".repeat(16))).is_err());
+        assert!(
+            ObservationKey::from_secret(&format!("{} {}", "a".repeat(16), "b".repeat(16))).is_err()
+        );
     }
 
     #[test]
