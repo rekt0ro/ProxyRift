@@ -1299,3 +1299,66 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 3. Add deterministic tests for each runtime transition and verify a failed candidate cannot advance or become eligible through model scores.
 4. Run an explicitly controlled test-branch validation that uses safe synthetic requests and the opt-in HMAC key; inspect the redacted artifact before considering Phase 1 acceptance.
 5. Keep the existing LightGBM model and consumer gates unchanged. Do not begin Phase 2 until every Phase 1 acceptance criterion has real runtime and privacy evidence.
+
+
+### 14.10 Live continuation audit — 2026-12-21
+
+#### Live repository state and branch preservation
+
+- Verified live `main`: `c11fc520907f2307c3350eeb5274a94837bab5f7`; branch protection is active under ruleset `24042978` ("Protect main").
+- Verified live `test`: `0ff607572abb045ace342e4adfab60d02d9a10cd`; `test` remains unprotected.
+- Live comparison: `test` is 113 commits ahead of `main` and 10 commits behind, with common ancestor `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`.
+- All 10 commits unique to `main` were inspected. Each is a routine "Update subscriptions and validation state" snapshot, and each touches only files under `subscriptions/*` (the existing text/Base64/Clash/sing-box outputs and Light/source state). No main-only source, workflow, or roadmap commit was found.
+- The canonical handoff remains present on `test` only; fetching it from `main` returns 404. No PR, merge, cherry-pick, or main update was performed.
+- No local checkout is available in this environment, so no local working-tree status claim is made. The exact-head CI runner's clean-worktree check passed.
+
+#### Native transport observation writer
+
+- The transport collector now invokes the Observation V2 writer immediately after `test_transport_configs(&configs)` completes. It records only candidates for which a transport probe key exists and skips explicitly deferred/non-applicable transport candidates.
+- A successful direct probe produces `TransportReachability / Pass` with its measured latency. A candidate for which an attempted probe returns no latency is kept as `Unknown` with `MeasurementError`; absence of a successful `ProxyMetrics` value is not re-labelled as a deterministic proxy failure.
+- Native transport probe profiles now identify the actual probe method:
+  - TCP endpoint connect: `transport_tcp_connect`.
+  - Hysteria/Hysteria2/TUIC QUIC handshake: `transport_quic_handshake`.
+  - WireGuard handshake: `transport_wireguard_handshake`.
+  - KCP and deferred VLESS/VMess QUIC transport candidates are not counted as tested by this collector and are skipped.
+- These probes are performed directly by ProxyRift's Rust collector, not by the Sing-box or Xray candidate validators. Accordingly, the transport observation records use `backend: null`; they do not attribute native TCP/QUIC/WireGuard measurements to Sing-box or Xray.
+- The source-set identity is built from a deterministic sorted source set and then HMACed by the Observation V2 store. Candidate and source identities remain HMAC-keyed; no raw source URL, proxy URI, username, password, UUID, or proxy host is intended to be serialized.
+- Transport target health is left `not_evaluated` because this collector does not yet have independent target-health evidence. It does not infer `TargetUnavailable` from a failed proxy transport probe. Structured per-candidate probe causes are still needed before the runtime can distinguish DNS failure, refused connection, timeout, reset, protocol failure, and measurement error.
+
+#### Production workflow HMAC wiring
+
+- The `Collect & transport-test configs` step in `.github/workflows/update.yml` now receives `PROXYRIFT_OBSERVATION_HMAC_KEY`, `PROXYRIFT_TMP_DIR`, and the same optional coarse-vantage variables as `Build Light subscription`.
+- The runtime wiring validator `scripts/update/test_observation_v2_runtime.rb` now requires the HMAC environment to appear on exactly those two execution steps, checks that their values match, confirms the collector runs the expected binary, rejects use of `GITHUB_TOKEN` as the HMAC key, and retains the existing JSONL-only artifact path/7-day/optional-upload checks.
+- This fixes the previous code/configuration mismatch where the collector's Observation V2 writer existed but the production update workflow exposed the HMAC key only to the Light builder.
+- The repository API does not expose whether `PROXYRIFT_OBSERVATION_HMAC_KEY` is provisioned or what its value is. Do not claim that a real production observation stream is active solely because the workflow now passes the secret expression. If the secret is unset, the writer safely returns without persisting observations.
+- Signing caveat: workflow commit `ee0fcf09d00450142f4bb22a7afa9ffbb6937106` (the `update.yml` environment wiring) is an unsigned parent commit. The following validator commit `0ff607572abb045ace342e4adfab60d02d9a10cd` is signed and verified, and its CI run passed. The repository's signer workflow amended the latest commit, not that earlier parent. Do not describe the entire two-commit range as fully signed.
+
+#### Exact-head CI and synthetic artifact evidence
+
+- Final source/workflow HEAD: `0ff607572abb045ace342e4adfab60d02d9a10cd`; signature verification is true.
+- Signing workflow `50689949914`: success. Functional CI run `50689949854` on that exact SHA: success.
+- CI passed `cargo fmt --all -- --check`; `cargo test --release --all-targets` (565 passed, 0 failed, 0 ignored across Cargo targets: 380 + 77 + 3 + 0 + 6 + 99); and `cargo clippy --release --all-targets -- -D warnings`. One Cargo target reported zero tests and is not included in the pass total.
+- CI also passed 65 Python tests (groups 7 + 5 + 14 + 8 + 29 + 2), shell/YAML and Ruby checks, Observation V2 runtime wiring validation, workflow/publisher/network retry tests, pinned Sing-box and Mihomo validation, Light learning-state-only publishing checks, encoder build, all eight consumer-contract golden fixtures, whitespace validation, and clean CI worktree verification.
+- Synthetic Observation V2 artifact `observation-v2-controlled-50689949854-1`: artifact ID `17391941248`, 1,873 bytes, retained until `2026-12-27T22:42:57Z`. The artifact was downloaded and inspected as one JSONL file with 10 records, no JSON parse failures, and 64-hex-character candidate/observation identifier shapes.
+- The 10 records cover only Light-side stages: `light_precheck` (4), `stability_1_mib` (4), `sustained_stream_9_mib` (1), and `publication_eligibility` (1). Outcomes were `pass` (3), `fail` (2), `not_tested` (3), `unknown` (1), and `target_unavailable` (1). Target-health values were `healthy` (4), `not_evaluated` (4), `unknown` (1), and `unavailable` (1).
+- No `TransportReachability` record appears in this artifact. Its `backend` values are `sing_box` because these are synthetic Light-writer fixtures; they are not output from the new native transport collector. Do not use this artifact as evidence that the transport writer ran in production.
+- The artifact scan found no raw proxy URI, UUID, credential, or raw proxy-host markers. This is inspection of the artifact contents, not independent re-verification of each record's HMAC signature with the repository secret (which is not exposed).
+- Earlier failed or cancelled CI attempts are not acceptance evidence. The successful exact-head run above is the validation evidence.
+
+#### Phase 1 status and remaining acceptance gaps
+
+- Phase 1 remains **in progress**. The production workflow now passes HMAC/vantage configuration to both the collector and Light builder, and CI verifies that scope. Native TCP/QUIC/WireGuard transport observations are implemented with typed probe profiles and conservative outcome handling.
+- A real controlled run has not yet been performed. The inspected artifact is synthetic and Light-only. The existence/value of the repository HMAC secret cannot be verified through the repository API. Do not initiate the normal `update.yml` publisher as a test because its routine publish step targets the production subscription path; a dedicated test-only execution path is needed to validate transport records without risking `main` outputs.
+- Runtime observations for discovery, parse, protocol compatibility, HTTP handshake, strict candidate eligibility, and reconnect are still not wired end-to-end.
+- Runtime failure details remain too coarse. Introduce structured per-candidate outcomes at the probe boundary so deterministic local rejection and proxy failures against independently healthy targets can produce explicit failure categories. Keep target outages distinct, and preserve `unknown` when evidence cannot support a stronger conclusion.
+- The direct transport collector currently records `Unknown` when an attempted probe yields no latency and leaves target health `not_evaluated`. This is intentionally conservative, but it does not yet distinguish connection refused, DNS failure, timeout, reset, malformed response, and measurement/setup error.
+- Existing LightGBM training remains success-only, and the model itself is unchanged. No model score bypasses hard validation or publication gates.
+- Existing residual privacy risk remains: `compatibility-rejections.jsonl` contains an unkeyed BLAKE2b fingerprint of the full candidate string. It does not include the raw URI, but the digest remains more susceptible to dictionary matching than Observation V2 HMAC fingerprints.
+
+#### Next actions
+
+1. Add an isolated, test-only execution path that exercises the real collector writer with a local synthetic endpoint and a test HMAC key, without invoking production subscription publishing or touching `main`.
+2. Inspect the resulting TransportReachability JSONL record and assert the TCP/QUIC/WireGuard probe profile, `backend: null`, HMAC identity shape, redaction, and `Unknown` versus `Pass` behavior.
+3. Introduce structured per-candidate probe results and independent target-health evidence so DNS/connection/TLS/authentication/protocol/timeout/reset outcomes are represented without guessing from absent metrics.
+4. Wire discovery, parse, protocol compatibility, HTTP handshake, candidate eligibility, strict validation, and reconnect observations from actual runtime events; add deterministic transition tests for all five outcomes.
+5. Keep existing LightGBM behavior, subscription contracts, hard-validation gates, and publication gates unchanged. Do not begin Phase 2 until Phase 1 has real runtime and privacy evidence.
