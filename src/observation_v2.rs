@@ -926,9 +926,7 @@ fn signing_message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
 }
 
 fn hex_decode(value: &str) -> Result<Vec<u8>, String> {
-    if !value.len().is_multiple_of(2)
-        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("Observation signature is not valid hexadecimal".to_string());
     }
     value
@@ -1429,9 +1427,7 @@ mod tests {
             '0'
         };
         let replacement = replacement.to_string();
-        tampered_id
-            .observation_id
-            .replace_range(0..1, &replacement);
+        tampered_id.observation_id.replace_range(0..1, &replacement);
         assert!(key.verify_record(&tampered_id).is_err());
     }
 
