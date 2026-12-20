@@ -136,6 +136,9 @@ jobs:
       - name: Verify Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
 
+      - name: Build subscription encoder for consumer-contract fixtures
+        run: cargo build --release --bin encode_subscriptions
+
       - name: Shell syntax check
         run: |
           for script in scripts/*.sh scripts/update/*.sh; do
@@ -217,10 +220,20 @@ jobs:
           "$HOME/.local/bin/sing-box" check -c subscriptions/light-singbox.json
           "$HOME/.local/bin/sing-box" check -c subscriptions/all-singbox.json
 
+      - name: Validate golden sing-box consumer-contract fixtures
+        run: |
+          "$HOME/.local/bin/sing-box" check -c scripts/update/fixtures/consumer-contract/expected/light-singbox.json
+          "$HOME/.local/bin/sing-box" check -c scripts/update/fixtures/consumer-contract/expected/all-singbox.json
+
       - name: Install pinned Mihomo core for Clash export validation
         env:
           MIHOMO_REPOSITORY: "MetaCubeX/mihomo"
         run: bash scripts/update/install_mihomo.sh
+
+      - name: Validate golden Clash consumer-contract fixtures with Mihomo
+        run: |
+          "$HOME/.local/bin/mihomo" -t -f scripts/update/fixtures/consumer-contract/expected/light-clash.yaml
+          "$HOME/.local/bin/mihomo" -t -f scripts/update/fixtures/consumer-contract/expected/all-clash.yaml
 
       - name: Smoke-test Mihomo validation on Clash proxy output
         shell: bash
