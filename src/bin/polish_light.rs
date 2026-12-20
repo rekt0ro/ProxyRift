@@ -716,7 +716,9 @@ fn create_light_observation_record(
         ObservationInput {
             config,
             source_identity: None,
-            target_identity: None,
+            target_identity: metrics
+                .and_then(|value| value.successful_targets.first())
+                .map(String::as_str),
             pipeline_version: Some("2"),
             validator_version: Some("2"),
             model_version: None,
@@ -842,6 +844,18 @@ fn write_observation_v2_and_adapt_rows(
             }
             _ => None,
         };
+        let precheck_target_profile = match precheck_metrics {
+            Some(metrics)
+                if metrics
+                    .successful_targets
+                    .iter()
+                    .any(|target| target == LIGHT_PRECHECK_FALLBACK_TARGET) =>
+            {
+                TargetProfile::LightPrecheckFallback
+            }
+            Some(_) => TargetProfile::LightPrecheckPrimary,
+            None => TargetProfile::None,
+        };
         let precheck_vantage = (precheck_outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
@@ -852,7 +866,7 @@ fn write_observation_v2_and_adapt_rows(
             observed_at,
             backend,
             ObservationStage::LightPrecheck,
-            TargetProfile::LightPrecheckPrimary,
+            precheck_target_profile,
             Some(ProbeProfile::LightPrecheck),
             precheck_outcome,
             precheck_evidence,
@@ -6908,7 +6922,16 @@ mod tests {
                 && record.target_health == TargetHealth::Unknown
                 && record.attempts == 0
                 && record.successes == 0
+                && record.target_fingerprint.is_none()
         }));
+        assert!(stored.iter().filter(|record| {
+            matches!(
+                record.stage,
+                ObservationStage::LightPrecheck
+                    | ObservationStage::Stability1MiB
+                    | ObservationStage::SustainedStream9MiB
+            ) && record.outcome == ObservationOutcome::Pass
+        }).all(|record| record.target_fingerprint.is_some()));
         assert!(stored.iter().any(|record| {
             record.outcome == ObservationOutcome::NotTested
                 && record.target_health == TargetHealth::NotEvaluated
