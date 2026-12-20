@@ -984,7 +984,7 @@ After updating the file, fetch it back from test, verify the full content and co
 ### 14.4 Current phase gate state
 
 - Phase 0 — COMPLETE / acceptance passed on 2026-12-20. Section 13.16 records the verified test implementation SHA, full CI run, all eight synthetic golden-output checks, existing publication/validator test results, clean CI-worktree evidence, current production-refresh evidence, and unresolved limitations. The local container still has no repository checkout and cannot resolve GitHub, so no local-shell git status is claimed; the equivalent GitHub Actions checkout at the exact test SHA reported empty git status --short, git diff --stat, and git diff --cached --stat, and passed the explicit clean-worktree assertion. The existing publication gate and the current cross-subscription coupling remain unchanged; they are baseline findings, not implementation authorization.
-- Phase 1 — NOT STARTED / dependency now satisfied. Begin Observation Data Architecture V2 incrementally from the verified test branch. First inspect the existing Light history, training JSONL/stats, candidate ledger, Rust/Python readers/writers, and compatibility tests. Design a separate versioned observation store and success-only adapter before changing ingestion; preserve pass, fail, not_tested, unknown, and target_unavailable as distinct states, protect credentials and user traffic, and prove LightGBM v5 / 61-feature training compatibility.
+- Phase 1 — IN PROGRESS / acceptance NOT passed. The older NOT STARTED status in this bullet is superseded by Section 14.7. Observation V2 schema and privacy-safe keyed storage primitives now exist on test, but there is no production writer, no runtime ingestion, no success-only LightGBM adapter, and no controlled-run evidence. Keep Phase 1 open until every acceptance criterion in Sections 4–5 is evidenced; do not start Phase 2.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
 ### 14.5 Final cleanup rule
@@ -1089,3 +1089,95 @@ Artifacts for run 50631504244: LightGBM evaluation 17369940838; compatibility re
 
 **Next phase:** Phase 1 — Observation Data Architecture V2. Start by inspecting the existing light-history.json, light-training.jsonl, light-training-stats.json, candidate ledger, Rust/Python readers and writers, and training compatibility tests at the current test implementation base. Design a separate versioned observation store and adapter before changing production ingestion. Keep all five outcome states distinct, record target unavailability separately from proxy failure, add privacy/redaction tests, and preserve the LightGBM v5 / 61-feature speed-training path. Phase 1 was NOT started by this acceptance update.
 
+
+
+### 14.7 Live Phase 1 continuation audit — 2026-12-20
+
+This section supersedes the older Phase 1 NOT STARTED status in Section 14.4 and records the verified live state after the first Observation V2 hardening change. It does not declare Phase 1 complete and does not authorize activation of observation collection in the scheduled production workflow.
+
+**Live repository state immediately before this handoff-only update:**
+
+| Item | Verified state |
+|---|---|
+| test source/CI HEAD | 10af811f3484fb43581c93ae393b0e1ebda6d170 |
+| test HEAD signature | GitHub reports verified=true, reason=valid. |
+| main HEAD | 3510696ba6b645c4cd8644ee36200e9eeb368a5c |
+| Merge base | d840fc9f7fe964e97c286e1f0b2c155d07bff77a |
+| Divergence | test is 34 commits ahead of main; main is 4 commits ahead of test's merge base. |
+| Main-only commits | a9a337df3349843df5a62de34423d06e0cc7a54e; 54afaa9a8a0b4094a0fcc09d64a664131d0f590f; 43db6edb753b1ab1b64d155f3a4b291703f058fc; 3510696ba6b645c4cd8644ee36200e9eeb368a5c. All four are routine Update subscriptions and validation state commits. |
+| Main-only changed paths | Exactly 13 paths, all under subscriptions/: all-base64.txt, all-clash.yaml, all-singbox.json, all.txt, light-base64.txt, light-candidate-ledger.json, light-clash.yaml, light-history.json, light-singbox.json, light-training-stats.json, light-training.jsonl, light.txt, source-registry.json. |
+| Main protection | Active ruleset Protect main, ID 24042978, scoped to the default branch, with deletion and non-fast-forward protections. test is not protected by this ruleset. |
+| Handoff before this update | Blob SHA 0169f17b150f1069449ff5c97c469248e478fdd8 on test; confirmed absent from main by GitHub contents API (404). |
+| Local checkout | No local .git checkout is available in this runtime. No local branch, worktree, staged-diff, or unstaged-diff status is claimed. |
+
+Both unique commit ranges and all changed paths were inspected. The four main-only commits modify only the 13 subscription/state snapshot paths listed above. They were not merged, copied, reset, or overwritten. No direct source or workflow changes were made on main. The source change recorded below is on test only; no PR or merge was created.
+
+**Phase 0 status and current publication baseline:**
+
+Phase 0 remains COMPLETE / ACCEPTANCE PASSED as evidenced in Section 13.16. This continuation rechecked the live workflow implementation and extended the routine-refresh evidence; it did not alter the Phase 0 acceptance result or change publication gates.
+
+The actual publication architecture still has the cross-subscription coupling documented in Sections 13.3–13.4. The current prepare step requires the All and Light core text/Base64/sing-box representations together and any All or Light core gate failure blocks the generated publication unit. A Clash/Mihomo validation failure omits both Clash files as a pair while the six core formats may publish, leaving the previous Clash pair in place. The state-only recovery path can persist Light learning state if Light building succeeds but output preparation fails. The shared discovery and collection steps remain upstream dependencies for both subscriptions. No independent per-subscription publication change was made.
+
+Three recent successful main Update Configs workflow_dispatch runs, all on 2026-12-20, extend the baseline:
+
+| Run | Started–completed UTC | All published | Light published / target | Discovery unique candidates | HTTP handshake | 1 MiB stability | 9 MiB sustained | LightGBM evaluation |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| 50631504244 | 13:30:29–14:04:58 | 2,000 | 115 / 200 | 1,558 | 3,854 candidates passed; 15,767 unique probe identities | 277 / 365 | 193 / 237 | MAE 0.584 vs 0.624 baseline; top-20% holdout speed lift 1.45x |
+| 50637727752 | 14:30:29–15:07:06 | 2,000 | 122 / 200 | 1,793 | 4,063 candidates passed; 16,744 unique probe identities | 312 / 399 | 216 / 258 | MAE 0.576 vs 0.624 baseline; top-20% holdout speed lift 1.44x |
+| 50644151395 | 15:30:29–16:04:34 | 2,000 | 127 / 200 | 1,627 | 3,822 candidates passed; 16,783 unique probe identities | 284 / 369 | 148 / 197 | MAE 0.574 vs 0.626 baseline; top-20% holdout speed lift 1.48x |
+
+The two denominator-bearing Light stages are distinct pipeline populations and must not be combined: the 1 MiB stability denominator is the candidates tested at that stage, while the 9 MiB sustained denominator is the separate subset reaching that stage. The Light selection target remains 200 and the pre-existing minimum publication floor remains 50; no threshold changed. Each run's All output remained at 2,000. These are routine refreshes, not engine/model releases, and no per-hour improvement requirement applies.
+
+Measurement vantage is the central GitHub Actions runner. Discovery counts, host/IP-network diversity, handshake, stability, throughput, and LightGBM evaluation do not establish regional/ISP availability, privacy, anonymity, trustworthiness, or target reachability from other vantage points.
+
+Artifacts remain available for the three refresh runs:
+- 50631504244: LightGBM evaluation 17369940838; compatibility rejections 17369821247; Light validation report 17369258897.
+- 50637727752: LightGBM evaluation 17372098555; compatibility rejections 17372088623; Light validation report 17372371612.
+- 50644151395: LightGBM evaluation 17374377593; compatibility rejections 17374342716; Light validation report 17373719366.
+
+The latest main refresh run 50644151395 published main snapshot HEAD 3510696ba6b645c4cd8644ee36200e9eeb368a5c. The three recent runs all completed successfully. Their artifacts contain the workflow's evaluation, rejection, and validation reports; no raw proxy URI, credential, token, or user traffic was used as a metric or copied into this handoff.
+
+**Phase 1 implementation evidence on test:**
+
+Phase 1 Observation Data Architecture V2 work was already present in the test history before this continuation. The module src/observation_v2.rs is exported from src/lib.rs and implements schema version 2, keyed candidate/source/target fingerprints, HMAC-signed records, append-style JSONL storage, seven-day retention, a 20,000-record cap, a 32 MiB store-size cap, duplicate/collision handling, future-timestamp rejection, and atomic replacement of the JSONL file. It defines separate pass, fail, not_tested, unknown, and target_unavailable outcomes plus stage, target-health, backend, protocol, failure-category, provenance, and measurement fields. Existing tests exercise signature verification, tampering, privacy-safe serialization, state distinctions, retention/deduplication, record limits, and malformed outcomes.
+
+This continuation made the following source change on test:
+- a40ffa6e443f38a442a7698b38ce8f09c0e48e93 — Harden Observation V2 key rotation boundaries. Changed only src/observation_v2.rs. HMAC key validation now rejects any whitespace or control character and still requires at least 32 bytes. Added key_scoped_store_path so callers can partition observation files by the HMAC key ID, and added tests for key separation, path handling, and embedded whitespace.
+- 10af811f3484fb43581c93ae393b0e1ebda6d170 — Format Observation V2 key rotation changes. Rustfmt-only correction in src/observation_v2.rs. This is the current signed source/CI HEAD.
+
+Both commits report verified signatures. The key-scoped path helper is only a primitive: no production call site currently uses it, so key rotation is not yet integrated into a live writer. The HMAC secret environment variable is PROXYRIFT_OBSERVATION_HMAC_KEY. The current .github/workflows/update.yml does not reference or provision this secret.
+
+**Exact CI and test evidence:**
+
+- Functional CI run 50650476571, run number 2432, event push, branch test, exact HEAD 10af811f3484fb43581c93ae393b0e1ebda6d170, completed success. Validate job 156290720423 completed successfully.
+- Signing workflow run 50650476542 on the same HEAD completed success. GitHub commit verification for the HEAD is verified=true, reason=valid.
+- Python unit tests: test_install_lightgbm.py (7), test_lightgbm_report.py (5), test_publication_gate.py (14), test_resolve_stable_rust.py (8), test_update_core_pins.py (29), and test_write_run_summary.py (2): 65 passed.
+- Rust cargo test --release --all-targets passed all reported groups: 363 + 74 + 3 + 0 + 6 + 97 = 543 passed, 0 failed, 0 ignored. One target contains zero tests.
+- cargo fmt --all -- --check passed; cargo clippy --release --all-targets -- -D warnings passed; whitespace validation passed.
+- Ruby source syntax and Clash validator tests, shell syntax, workflow/action YAML validation, Dependabot checks, CI trigger policy, Update Configs status workflow, Light timeout checks, pinned core checks, publisher retry, runner network retry, and Light learning-state-only publishing tests all passed.
+- Native LightGBM runtime installation succeeded before building encode_subscriptions. The real encoder matched all eight synthetic consumer-contract golden outputs; pinned sing-box and Mihomo accepted the golden and current published outputs.
+- The clean CI worktree step removed only scripts/__pycache__/ and scripts/update/__pycache__/, then ran git status --short, git log -5, git diff --stat, git diff --cached --stat, and test -z "$(git status --porcelain=v1 --untracked-files=all)". The assertion passed on the exact CI HEAD. This is CI-workspace evidence only; it is not a claim about a local shell checkout.
+- Expected non-test skips: the legacy x64 Rust cache restore was skipped by its architecture/cache condition and the Rust registry-cache save was skipped on a cache hit. The Rust test groups report zero ignored tests.
+- An earlier CI attempt on the unformatted implementation commit failed at cargo fmt --all -- --check, before Rust tests or Clippy ran. The formatting-only commit was then applied; an intermediate unsigned-commit CI run was cancelled when the signing workflow replaced that commit with the signed HEAD. The final exact-HEAD run 50650476571 passed. Do not count the failed/cancelled attempts as passing test evidence.
+- The CI run produced no downloadable artifacts.
+
+**Phase 1 gaps and safety review:**
+
+Phase 1 is IN PROGRESS / ACCEPTANCE NOT PASSED. The existing schema/store tests are not evidence of production ingestion. Current runtime files src/main.rs, src/bin/polish_light.rs, src/light_training.rs, and src/light_gbm.rs have no call site for ObservationKey, ObservationInput, append_jsonl, or observation_v2. The current Light pipeline still writes its existing positive/eligibility training rows through the legacy training path. The LightGBM speed model remains version 5 with 61 input features (53 structural plus 8 speed-history features); this continuation did not change that model, feature vector, training file, or compatibility contract.
+
+Outstanding Phase 1 work:
+1. Implement a runtime writer at a stage boundary using observed per-candidate evidence. The current validator often collapses candidate failures into missing metadata or generic errors; do not convert those missing results into proxy Fail without independent target-health evidence. Use Unknown or TargetUnavailable when evidence does not justify a deterministic proxy failure.
+2. Provision PROXYRIFT_OBSERVATION_HMAC_KEY as a GitHub Actions secret through an authorized secret-management path. Do not hardcode it, print it, or add it to files. Until it is provisioned and tested, the scheduled Update Configs workflow must not activate observation storage.
+3. Use key_scoped_store_path at the actual writer boundary, document rotation/retirement and migration behavior, and test failure handling when a key is absent or rotated. The existing append path has atomic replacement but no demonstrated inter-process locking; add a concurrency safeguard/test or prove single-writer serialization before production use.
+4. Expand and validate the failure taxonomy (for example DNS, refused connection, TLS, authentication, protocol mismatch, upstream block, proxy reset, malformed response, rate limiting, target failure, and measurement error) using actual structured validator signals.
+5. Add opt-in coarse probe-vantage metadata only; do not add exact IP addresses, coordinates, proxy URIs, credentials, or user traffic.
+6. Validate stage transitions, duplicate and future timestamps, incomplete measurements, sample counts, target-health evidence, retention, bounded storage, and concurrent writes.
+7. Extend privacy tests to cover runtime logs, telemetry, build artifacts, and the unchanged training pipeline end to end. Existing record-serialization tests alone do not satisfy this.
+8. Add a success-only compatibility adapter to the existing LightGBM v5 / 61-feature path. Prove training compatibility and prove failed, untested, unknown, or target-unavailable observations cannot become eligible through model scores.
+9. Populate the store during a small controlled run only after key provisioning, writer tests, redaction tests, and rollback behavior have passed.
+
+No new subscription was added. This continuation changed no subscription outputs, names, paths, formats, schedules, publication locations, selection thresholds, validation gates, production workflow behavior, Light history/training state, or LightGBM model. No raw proxy URI, credential, token, or user traffic was written by the new helper; end-to-end runtime telemetry remains unverified because the writer is not integrated.
+
+Rollback/fallback: the source change is isolated to src/observation_v2.rs on test and is not activated in production. Reverting the two source commits would remove this hardening helper without changing current subscriptions. Keep existing main snapshots and the last-known-good publication behavior untouched. No unresolved production rollback action is required because no runtime activation occurred.
+
+**Next action:** continue Phase 1 on test by extending schema tests for optional coarse vantage metadata and stage-specific failure evidence, then improve validator result reporting so candidate failures can be separated from target failures. Only after that, wire a key-scoped writer and success-only LightGBM adapter behind explicit secret provisioning and a controlled-run gate. Do not start Phase 2 until all Phase 1 acceptance criteria have concrete tests, CI evidence, privacy review, and compatibility proof.
