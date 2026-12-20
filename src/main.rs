@@ -88,6 +88,14 @@ impl ProbeObfuscation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransportProbeResult {
+    Pass(u64),
+    Fail(FailureCategory),
+    NotTested,
+    Unknown(FailureCategory),
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum TransportProbeKey {
     Tcp {
@@ -326,18 +334,28 @@ fn create_transport_observation_record(
     source_identity: Option<&str>,
     run_id: &str,
     observed_at: u64,
-    latency_ms: Option<u64>,
+    probe_result: TransportProbeResult,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
-    let (outcome, attempts, successes, median_latency_ms, failure_category) = match latency_ms {
-        Some(latency) => (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None),
-        None => (
-            ObservationOutcome::Unknown,
-            1,
-            0,
-            None,
-            Some(FailureCategory::MeasurementError),
-        ),
+    let (outcome, attempts, successes, median_latency_ms, failure_category) =
+        match probe_result {
+            TransportProbeResult::Pass(latency) => {
+                (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None)
+            }
+            TransportProbeResult::Fail(category) => {
+                (ObservationOutcome::Fail, 1, 0, None, Some(category))
+            }
+            TransportProbeResult::NotTested => {
+                (ObservationOutcome::NotTested, 0, 0, None, None)
+            }
+            TransportProbeResult::Unknown(category) => {
+                (ObservationOutcome::Unknown, 1, 0, None, Some(category))
+            }
+        };
+    let evidence_kind = if outcome == ObservationOutcome::NotTested {
+        None
+    } else {
+        Some(EvidenceKind::DirectProbe)
     };
     store.create_record_with_metadata(
         ObservationInput {
@@ -368,16 +386,61 @@ fn create_transport_observation_record(
         },
         ObservationMetadata {
             probe_vantage: probe_vantage.cloned(),
-            evidence_kind: Some(EvidenceKind::DirectProbe),
+            evidence_kind,
             ..ObservationMetadata::default()
         },
     )
 }
 
+fn append_transport_observations(
+    store: &ObservationStore,
+    configs: &[String],
+    transport_results: &[TransportProbeResult],
+    source_map: &HashMap<String, HashSet<String>>,
+    run_id: &str,
+    observed_at: u64,
+    probe_vantage: Option<&ProbeVantage>,
+) {
+    if configs.len() != transport_results.len() {
+        println!("[WARN] [Observation V2] Transport result count did not match the candidate count; skipping transport observations.");
+        return;
+    }
+
+    let mut records = Vec::new();
+    for (config, probe_result) in configs
+        .iter()
+        .zip(transport_results.iter())
+        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+    {
+        let source_identity = observation_source_identity(source_map.get(config));
+        match create_transport_observation_record(
+            store,
+            config,
+            source_identity.as_deref(),
+            run_id,
+            observed_at,
+            *probe_result,
+            probe_vantage,
+        ) {
+            Ok(record) => records.push(record),
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize a transport result; continuing without this record.");
+            }
+        }
+    }
+
+    if records.is_empty() {
+        return;
+    }
+    match store.append(records, observed_at) {
+        Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
+        Err(_) => println!("[WARN] [Observation V2] Transport observation append failed; normal validation continues."),
+    }
+}
+
 fn write_transport_observations(
     configs: &[String],
-    transport_results: &[Option<u64>],
-    deferred_candidates: &HashSet<String>,
+    transport_results: &[TransportProbeResult],
     source_map: &HashMap<String, HashSet<String>>,
 ) {
     if configs.len() != transport_results.len() {
@@ -422,39 +485,15 @@ fn write_transport_observations(
         }
     };
 
-    let mut records = Vec::new();
-    for (config, latency_ms) in configs
-        .iter()
-        .zip(transport_results.iter())
-        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
-    {
-        if deferred_candidates.contains(config) || transport_probe_key(config).is_none() {
-            continue;
-        }
-        let source_identity = observation_source_identity(source_map.get(config));
-        match create_transport_observation_record(
-            &store,
-            config,
-            source_identity.as_deref(),
-            &run_id,
-            observed_at,
-            *latency_ms,
-            probe_vantage.as_ref(),
-        ) {
-            Ok(record) => records.push(record),
-            Err(_) => {
-                println!("[WARN] [Observation V2] Could not normalize a transport result; continuing without this record.");
-            }
-        }
-    }
-
-    if records.is_empty() {
-        return;
-    }
-    match store.append(records, observed_at) {
-        Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
-        Err(_) => println!("[WARN] [Observation V2] Transport observation append failed; normal validation continues."),
-    }
+    append_transport_observations(
+        &store,
+        configs,
+        transport_results,
+        source_map,
+        &run_id,
+        observed_at,
+        probe_vantage.as_ref(),
+    );
 }
 
 #[tokio::main]
@@ -987,15 +1026,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_results = test_transport_configs(&configs).await;
-    write_transport_observations(
-        &configs,
-        &transport_results,
-        &deferred_transport_candidates.iter().cloned().collect(),
-        &named_config_sources,
-    );
+    write_transport_observations(&configs, &transport_results, &named_config_sources);
     let reachable_probes = transport_results
         .iter()
-        .filter(|latency| latency.is_some())
+        .filter(|result| matches!(result, TransportProbeResult::Pass(_)))
         .count();
 
     println!(
@@ -1007,7 +1041,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let transport_reachable_configs = transport_results
         .into_iter()
         .zip(configs.iter())
-        .filter_map(|(latency, config)| latency.map(|latency| (config.clone(), latency)))
+        .filter_map(|(result, config)| match result {
+            TransportProbeResult::Pass(latency) => Some((config.clone(), latency)),
+            TransportProbeResult::Fail(_)
+            | TransportProbeResult::NotTested
+            | TransportProbeResult::Unknown(_) => None,
+        })
         .collect::<Vec<_>>();
 
     let mut transport_tested_by_source = sources
@@ -3825,31 +3864,82 @@ async fn resolve_host_ips(host: &str, port: u16) -> Option<Vec<IpAddr>> {
     Some(ips)
 }
 
-async fn tcp_latency_endpoint(host: &str, port: u16) -> Option<u64> {
-    let addresses = resolve_host_addresses(host, port).await?;
+async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResult {
+    if addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::DnsFailure);
+    }
 
-    let start = Instant::now();
-
-    let probe = stream::iter(addresses)
+    let started = Instant::now();
+    let mut probes = stream::iter(addresses)
         .map(|address| async move {
             match TcpStream::connect(address).await {
                 Ok(stream) => {
                     drop(stream);
-                    Some(start.elapsed().as_millis() as u64)
+                    Ok(started.elapsed().as_millis() as u64)
                 }
-
-                Err(_) => None,
+                Err(error) => Err(error.kind()),
             }
         })
-        .buffer_unordered(MAX_TCP_ADDRESS_CONCURRENCY)
-        .filter_map(|result| async move { result });
+        .buffer_unordered(MAX_TCP_ADDRESS_CONCURRENCY);
 
-    futures::pin_mut!(probe);
+    let probe = async {
+        let mut failures = Vec::new();
+        while let Some(result) = probes.next().await {
+            match result {
+                Ok(latency) => return Ok(latency),
+                Err(kind) => failures.push(kind),
+            }
+        }
+        Err(failures)
+    };
 
-    timeout(Duration::from_secs(TCP_TIMEOUT_SECS), probe.next())
-        .await
-        .ok()
-        .flatten()
+    match timeout(Duration::from_secs(TCP_TIMEOUT_SECS), probe).await {
+        Ok(Ok(latency)) => TransportProbeResult::Pass(latency),
+        Ok(Err(failures))
+            if !failures.is_empty()
+                && failures.iter().all(|kind| *kind == std::io::ErrorKind::ConnectionRefused) =>
+        {
+            TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
+        }
+        Ok(Err(failures))
+            if failures
+                .iter()
+                .any(|kind| *kind == std::io::ErrorKind::TimedOut) =>
+        {
+            TransportProbeResult::Unknown(FailureCategory::ConnectionTimeout)
+        }
+        Ok(Err(_)) => TransportProbeResult::Unknown(FailureCategory::ProxyConnection),
+        Err(_) => TransportProbeResult::Unknown(FailureCategory::ConnectionTimeout),
+    }
+}
+
+async fn tcp_latency_endpoint(host: &str, port: u16) -> TransportProbeResult {
+    let addresses = match timeout(
+        Duration::from_secs(TCP_TIMEOUT_SECS),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    {
+        Ok(Ok(addresses)) => addresses.collect::<Vec<_>>(),
+        Ok(Err(_)) => return TransportProbeResult::Unknown(FailureCategory::DnsFailure),
+        Err(_) => return TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+    };
+
+    if addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::DnsFailure);
+    }
+
+    let mut seen = HashSet::new();
+    let public_addresses = addresses
+        .into_iter()
+        .filter(|address| is_public_ip(&address.ip()) && seen.insert(*address))
+        .collect::<Vec<_>>();
+
+    if public_addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::MeasurementError);
+    }
+
+    tcp_latency_addresses(public_addresses).await
 }
 
 async fn transport_reachable(config: &str) -> bool {
@@ -3938,7 +4028,7 @@ fn transport_probe_key(config: &str) -> Option<TransportProbeKey> {
     }
 }
 
-async fn test_transport_configs(configs: &[String]) -> Vec<Option<u64>> {
+async fn test_transport_configs(configs: &[String]) -> Vec<TransportProbeResult> {
     let mut probe_groups = HashMap::<TransportProbeKey, Vec<usize>>::new();
 
     for (index, config) in configs.iter().enumerate() {
@@ -3958,25 +4048,23 @@ async fn test_transport_configs(configs: &[String]) -> Vec<Option<u64>> {
             let representative = configs[indices[0]].clone();
 
             async move {
-                let latency = transport_latency(&representative).await;
-                (indices, latency)
+                let result = transport_probe_result(&representative).await;
+                (indices, result)
             }
         })
         .buffer_unordered(TEST_CONNECTION_CONCURRENCY)
         .collect::<Vec<_>>()
         .await;
 
-    let mut latencies = vec![None; configs.len()];
+    let mut results = vec![TransportProbeResult::NotTested; configs.len()];
 
-    for (indices, latency) in probe_results {
-        if let Some(latency) = latency {
-            for index in indices {
-                latencies[index] = Some(latency);
-            }
+    for (indices, result) in probe_results {
+        for index in indices {
+            results[index] = result;
         }
     }
 
-    latencies
+    results
 }
 
 fn validation_binary_path(name: &str) -> String {
@@ -4903,21 +4991,33 @@ async fn wireguard_latency(config: &str) -> Option<u64> {
         .flatten()
 }
 
-async fn transport_latency(config: &str) -> Option<u64> {
+async fn transport_probe_result(config: &str) -> TransportProbeResult {
     if is_kcp_transport_config(config) || is_quic_transport_config(config) {
-        return None;
+        return TransportProbeResult::NotTested;
     }
 
     match config_scheme(config).as_str() {
-        "hysteria" | "hysteria2" | "hy2" | "tuic" => quic_latency(config).await,
+        "hysteria" | "hysteria2" | "hy2" | "tuic" => match quic_latency(config).await {
+            Some(latency) => TransportProbeResult::Pass(latency),
+            None => TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+        },
+        "wg" => match wireguard_latency(config).await {
+            Some(latency) => TransportProbeResult::Pass(latency),
+            None => TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+        },
+        _ => match endpoint(config) {
+            Some((host, port)) => tcp_latency_endpoint(&host, port).await,
+            None => TransportProbeResult::NotTested,
+        },
+    }
+}
 
-        "wg" => wireguard_latency(config).await,
-
-        _ => {
-            let (host, port) = endpoint(config)?;
-
-            tcp_latency_endpoint(&host, port).await
-        }
+async fn transport_latency(config: &str) -> Option<u64> {
+    match transport_probe_result(config).await {
+        TransportProbeResult::Pass(latency) => Some(latency),
+        TransportProbeResult::Fail(_)
+        | TransportProbeResult::NotTested
+        | TransportProbeResult::Unknown(_) => None,
     }
 }
 
@@ -4973,6 +5073,170 @@ async fn diagnose_configs(configs: &[String]) {
                 "FAIL"
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod transport_observation_tests {
+    use super::{
+        append_transport_observations, tcp_latency_addresses, FailureCategory,
+        TransportProbeResult,
+    };
+    use proxyrift::observation_v2::{
+        ObservationKey, ObservationOutcome, ObservationStage, ObservationStore,
+        ProbeProfile, TargetHealth,
+    };
+    use std::collections::HashMap;
+    use std::net::SocketAddr;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn transport_observations_preserve_pass_fail_unknown_and_not_tested() {
+        let controlled_artifact = std::env::var_os("PROXYRIFT_TRANSPORT_OBSERVATION_TEST_ARTIFACT")
+            .map(PathBuf::from);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = controlled_artifact
+            .as_ref()
+            .map(|path| path.with_extension("store"))
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!(
+                    "proxyrift-transport-observation-v2-{}-{nonce}.jsonl",
+                    std::process::id()
+                ))
+            });
+        let key = ObservationKey::from_secret(&"transport-observation-test-key-".repeat(2)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pass_address = listener.local_addr().unwrap();
+        let accept_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let pass_result = tcp_latency_addresses(vec![pass_address]).await;
+        accept_task.await.unwrap();
+        assert!(matches!(pass_result, TransportProbeResult::Pass(_)));
+
+        let refused_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused_address: SocketAddr = refused_listener.local_addr().unwrap();
+        drop(refused_listener);
+        let refused_result = tcp_latency_addresses(vec![refused_address]).await;
+        assert_eq!(
+            refused_result,
+            TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
+        );
+
+        let configs = vec![
+            format!(
+                "socks5://private-user:private-password@127.0.0.1:{}#private-label",
+                pass_address.port()
+            ),
+            format!(
+                "socks5://failed-user:failed-password@127.0.0.1:{}#failed-label",
+                refused_address.port()
+            ),
+            "socks5://unknown-user:unknown-password@does-not-resolve.invalid:1080#unknown-label"
+                .to_string(),
+            "vless://00000000-0000-0000-0000-000000000001@not-tested.invalid:443?type=kcp"
+                .to_string(),
+        ];
+        let results = vec![
+            pass_result,
+            refused_result,
+            TransportProbeResult::Unknown(FailureCategory::DnsFailure),
+            TransportProbeResult::NotTested,
+        ];
+        append_transport_observations(
+            &store,
+            &configs,
+            &results,
+            &HashMap::new(),
+            "transport-observation-test-run",
+            now,
+            None,
+        );
+
+        let records = store.read(now).unwrap();
+        assert_eq!(records.len(), 4);
+        assert!(records
+            .iter()
+            .all(|record| record.stage == ObservationStage::TransportReachability));
+        assert!(records
+            .iter()
+            .all(|record| record.target_health == TargetHealth::NotEvaluated));
+        assert!(records
+            .iter()
+            .all(|record| record.backend.is_none()));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::Pass
+                && record.probe_profile == Some(ProbeProfile::TransportTcpConnect)
+                && record.median_latency_ms.is_some()
+        }));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::Fail
+                && record.failure_category == Some(FailureCategory::ConnectionRefused)
+                && record.attempts == 1
+                && record.successes == 0
+        }));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::Unknown
+                && record.failure_category == Some(FailureCategory::DnsFailure)
+        }));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::NotTested
+                && record.attempts == 0
+                && record.failure_category.is_none()
+        }));
+
+        let serialized = serde_json::to_string(&records).unwrap();
+        let stored = std::fs::read_to_string(store.path()).unwrap();
+        for secret in [
+            "socks5://",
+            "private-user",
+            "private-password",
+            "private-label",
+            "failed-user",
+            "failed-password",
+            "failed-label",
+            "unknown-user",
+            "unknown-password",
+            "not-tested.invalid",
+        ] {
+            assert!(!serialized.contains(secret));
+            assert!(!stored.contains(secret));
+        }
+
+        if let Some(path) = controlled_artifact.as_ref() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::copy(store.path(), path).unwrap();
+            let artifact = std::fs::read_to_string(path).unwrap();
+            assert_eq!(artifact, stored);
+            for secret in [
+                "socks5://",
+                "private-password",
+                "failed-password",
+                "unknown-password",
+            ] {
+                assert!(!artifact.contains(secret));
+            }
+        }
+
+        let lock_path = store.path().with_file_name(format!(
+            "{}.lock",
+            store.path().file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_file(store.path());
+        let _ = std::fs::remove_file(lock_path);
     }
 }
 

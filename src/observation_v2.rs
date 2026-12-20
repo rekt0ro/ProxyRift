@@ -730,7 +730,6 @@ impl ObservationRecord {
                         self.target_health == TargetHealth::NotEvaluated
                     }
                     FailureCategory::DnsFailure
-                    | FailureCategory::ConnectionRefused
                     | FailureCategory::ConnectionTimeout
                     | FailureCategory::ProxyConnection
                     | FailureCategory::ProxyTimeout
@@ -743,6 +742,13 @@ impl ObservationRecord {
                     | FailureCategory::MeasurementIncomplete
                     | FailureCategory::HardValidationFailed => {
                         self.target_health == TargetHealth::Healthy
+                    }
+                    FailureCategory::ConnectionRefused => {
+                        if self.stage == ObservationStage::TransportReachability {
+                            self.target_health == TargetHealth::NotEvaluated
+                        } else {
+                            self.target_health == TargetHealth::Healthy
+                        }
                     }
                     FailureCategory::TargetRateLimited
                     | FailureCategory::TargetUnavailable
