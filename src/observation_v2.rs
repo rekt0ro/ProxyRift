@@ -1230,8 +1230,6 @@ pub fn append_jsonl(
         })?;
     }
     let _lock = StoreLock::acquire(path)?;
-    let mut by_id = HashMap::<String, ObservationRecord>::new();
-    let mut existing_ids = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
         let metadata = fs::metadata(path).map_err(|error| {
             format!(
@@ -1450,7 +1448,7 @@ impl StoreLock {
         loop {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
-                    let owner = format!("{}\\n", std::process::id());
+                    let owner = format!("{}\n", std::process::id());
                     if let Err(error) = file
                         .write_all(owner.as_bytes())
                         .and_then(|_| file.sync_all())
