@@ -539,6 +539,7 @@ pub fn append_jsonl(
     now: u64,
 ) -> Result<usize, String> {
     let mut by_id = HashMap::<String, ObservationRecord>::new();
+    let mut existing_ids = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
         let metadata = fs::metadata(path).map_err(|error| {
             format!(
@@ -557,7 +558,6 @@ pub fn append_jsonl(
         let existing = fs::read_to_string(path).map_err(|error| {
             format!("cannot read observation store {}: {error}", path.display())
         })?;
-        let mut existing_ids = HashMap::<String, ObservationRecord>::new();
         for (index, line) in existing.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
