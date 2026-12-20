@@ -1048,12 +1048,11 @@ async fn write_observation_v2_and_adapt_rows(
     }
 
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    let mut records = Vec::with_capacity(
-        candidate_order
+    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(6).saturating_add(
+        consumer_compatibility_results
             .len()
-            .saturating_mul(6)
-            .saturating_add(consumer_compatibility_results.len().min(MAX_OBSERVATION_CANDIDATES)),
-    );
+            .min(MAX_OBSERVATION_CANDIDATES),
+    ));
     for (config, compatible) in consumer_compatibility_results
         .iter()
         .take(MAX_OBSERVATION_CANDIDATES)
