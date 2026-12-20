@@ -908,6 +908,32 @@ mod tests {
             Some(FEATURE_EXTRACTION_VERSION)
         );
         assert_eq!(value["features"].as_object().unwrap().len(), FEATURE_COUNT);
+
+        let path = temp_path();
+        let stats = persist_at(&path, &[adapted], now).expect("persist adapted legacy row");
+        assert_eq!(stats.rows, 1);
+        assert_eq!(stats.new_rows, 1);
+        let loaded = super::load_compatible_rows_for_training(&path)
+            .expect("load adapted row through the existing training reader");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0]["label"]["strict_pass"].as_bool(), Some(true));
+        assert_eq!(loaded[0]["label"]["transfer_pass"].as_bool(), Some(true));
+        assert_eq!(loaded[0]["label"]["stream_pass"].as_bool(), Some(true));
+        assert_eq!(
+            loaded[0]["features"].as_object().unwrap().len(),
+            FEATURE_COUNT
+        );
+        let stored = fs::read_to_string(&path).expect("read adapted training row");
+        for secret in [
+            "vless://",
+            "user",
+            "password",
+            "node.example",
+            "private-label",
+        ] {
+            assert!(!stored.contains(secret));
+        }
+        let _ = fs::remove_file(path);
     }
 
     #[test]
