@@ -162,8 +162,14 @@ impl ObservationKey {
         append_component(&mut identity, input.target_profile.as_str().as_bytes());
         append_component(&mut identity, input.target_health.as_str().as_bytes());
         append_component(&mut identity, backend_as_str(input.backend).as_bytes());
-        append_component(&mut identity, protocol_from_config(input.config).as_str().as_bytes());
-        append_component(&mut identity, failure_category_as_str(input.failure_category).as_bytes());
+        append_component(
+            &mut identity,
+            protocol_from_config(input.config).as_str().as_bytes(),
+        );
+        append_component(
+            &mut identity,
+            failure_category_as_str(input.failure_category).as_bytes(),
+        );
         append_component(&mut identity, &input.observed_at.to_be_bytes());
         append_component(&mut identity, &input.attempt_index.to_be_bytes());
         append_component(&mut identity, &input.attempts.to_be_bytes());
@@ -253,7 +259,10 @@ pub struct ObservationRecord {
 impl ObservationRecord {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION {
-            return Err(format!("Unsupported observation schema version {}", self.schema_version));
+            return Err(format!(
+                "Unsupported observation schema version {}",
+                self.schema_version
+            ));
         }
         if !is_hex(&self.key_id, 16)
             || !is_hex(&self.observation_id, 64)
@@ -280,30 +289,46 @@ impl ObservationRecord {
             ("duration", self.duration_ms),
         ] {
             if value.is_some_and(|number| !number.is_finite() || number < 0.0) {
-                return Err(format!("Observation {name} must be finite and non-negative"));
+                return Err(format!(
+                    "Observation {name} must be finite and non-negative"
+                ));
             }
         }
         if self.throughput_kbps.is_some_and(|value| value == 0.0)
             || self.duration_ms.is_some_and(|value| value == 0.0)
         {
-            return Err("Observation throughput and duration must be positive when present".to_string());
+            return Err(
+                "Observation throughput and duration must be positive when present".to_string(),
+            );
         }
 
         match self.outcome {
             ObservationOutcome::Pass => {
                 if self.successes == 0
-                    || !matches!(self.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+                    || !matches!(
+                        self.target_health,
+                        TargetHealth::Healthy | TargetHealth::NotEvaluated
+                    )
                     || self.failure_category.is_some()
                 {
-                    return Err("Pass observations require success evidence and no failure category".to_string());
+                    return Err(
+                        "Pass observations require success evidence and no failure category"
+                            .to_string(),
+                    );
                 }
             }
             ObservationOutcome::Fail => {
                 if self.attempts == 0
                     || self.failure_category.is_none()
-                    || !matches!(self.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+                    || !matches!(
+                        self.target_health,
+                        TargetHealth::Healthy | TargetHealth::NotEvaluated
+                    )
                 {
-                    return Err("Fail observations require an attempted test, a failure category, and no known target outage".to_string());
+                    return Err(
+                        "Fail observations require an attempted test, a failure category, and no known target outage"
+                            .to_string(),
+                    );
                 }
             }
             ObservationOutcome::NotTested => {
@@ -312,7 +337,10 @@ impl ObservationRecord {
                     || self.target_health != TargetHealth::NotEvaluated
                     || self.failure_category.is_some()
                 {
-                    return Err("Not-tested observations cannot carry test attempts or failure details".to_string());
+                    return Err(
+                        "Not-tested observations cannot carry test attempts or failure details"
+                            .to_string(),
+                    );
                 }
             }
             ObservationOutcome::Unknown => {
@@ -324,10 +352,15 @@ impl ObservationRecord {
                 if self.target_health != TargetHealth::Unavailable
                     || !matches!(
                         self.failure_category,
-                        Some(FailureCategory::TargetRateLimited | FailureCategory::TargetUnavailable)
+                        Some(
+                            FailureCategory::TargetRateLimited | FailureCategory::TargetUnavailable
+                        )
                     )
                 {
-                    return Err("Target-unavailable observations require explicit target outage evidence".to_string());
+                    return Err(
+                        "Target-unavailable observations require explicit target outage evidence"
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -485,8 +518,9 @@ pub fn append_jsonl(
 ) -> Result<usize, String> {
     let mut by_id = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
-        let existing = fs::read_to_string(path)
-            .map_err(|error| format!("cannot read observation store {}: {error}", path.display()))?;
+        let existing = fs::read_to_string(path).map_err(|error| {
+            format!("cannot read observation store {}: {error}", path.display())
+        })?;
         for (index, line) in existing.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
@@ -508,14 +542,15 @@ pub fn append_jsonl(
     let mut incoming_ids = std::collections::HashSet::new();
     for record in records {
         record.validate()?;
-        if record.observed_at > now
-            || now.saturating_sub(record.observed_at) > RETENTION_SECONDS
-        {
+        if record.observed_at > now || now.saturating_sub(record.observed_at) > RETENTION_SECONDS {
             continue;
         }
         if let Some(existing) = by_id.get(&record.observation_id) {
             if existing != &record {
-                return Err("Observation ID collision: identical IDs refer to different records".to_string());
+                return Err(
+                    "Observation ID collision: identical IDs refer to different records"
+                        .to_string(),
+                );
             }
         } else {
             incoming_ids.insert(record.observation_id.clone());
@@ -543,7 +578,10 @@ pub fn append_jsonl(
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
-            format!("cannot create observation store directory {}: {error}", parent.display())
+            format!(
+                "cannot create observation store directory {}: {error}",
+                parent.display()
+            )
         })?;
     }
     let mut body = Vec::new();
@@ -554,14 +592,22 @@ pub fn append_jsonl(
     }
     let temporary = path.with_file_name(format!(
         "{}.tmp",
-        path.file_name().and_then(|name| name.to_str()).unwrap_or("observations.jsonl")
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("observations.jsonl")
     ));
     fs::write(&temporary, body).map_err(|error| {
-        format!("cannot write temporary observation store {}: {error}", temporary.display())
+        format!(
+            "cannot write temporary observation store {}: {error}",
+            temporary.display()
+        )
     })?;
     fs::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
-        format!("cannot replace observation store {}: {error}", path.display())
+        format!(
+            "cannot replace observation store {}: {error}",
+            path.display()
+        )
     })?;
 
     Ok(accepted)
@@ -729,7 +775,9 @@ mod tests {
     fn serialized_records_never_include_source_uri_or_credentials() {
         let config = "vless://username:secret-password@private-node.example:443?security=tls&token=secret-token#private-label";
         let key = test_key(&"s".repeat(48));
-        let record = key.create_record(test_input(config, 1_800_000_000)).unwrap();
+        let record = key
+            .create_record(test_input(config, 1_800_000_000))
+            .unwrap();
         let serialized = serde_json::to_string(&record).unwrap();
         for secret in [
             "username",
@@ -780,7 +828,10 @@ mod tests {
             .create_record(test_input("socks5://one.example:1080", now - 60))
             .unwrap();
         let old = key
-            .create_record(test_input("socks5://old.example:1080", now - RETENTION_SECONDS - 1))
+            .create_record(test_input(
+                "socks5://old.example:1080",
+                now - RETENTION_SECONDS - 1,
+            ))
             .unwrap();
         assert_eq!(
             append_jsonl(&path, [old, current.clone(), current.clone()], now).unwrap(),
@@ -808,7 +859,10 @@ mod tests {
             .collect::<Vec<_>>();
         let accepted = append_jsonl(&path, records, now).unwrap();
         assert_eq!(accepted, MAX_RECORDS);
-        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), MAX_RECORDS);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap().lines().count(),
+            MAX_RECORDS
+        );
         let _ = fs::remove_file(path);
     }
 
