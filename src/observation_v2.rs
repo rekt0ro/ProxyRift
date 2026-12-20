@@ -12,6 +12,7 @@ pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_RECORDS: usize = 20_000;
 pub const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024;
+pub const VANTAGE_OPT_IN_ENV: &str = "PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +68,8 @@ pub enum TargetProfile {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProbeProfile {
+    #[serde(rename = "transport_tcp_connect")]
+    TransportTcpConnect,
     #[serde(rename = "http_handshake_204")]
     HttpHandshake204,
     #[serde(rename = "http_fallback_204")]
@@ -109,13 +112,168 @@ pub enum FailureCategory {
     MalformedConfig,
     UnsupportedProtocol,
     ConsumerIncompatible,
+    SelectionPolicyRejected,
+    DnsFailure,
+    ConnectionRefused,
+    ConnectionTimeout,
     ProxyConnection,
     ProxyTimeout,
+    TlsFailure,
+    AuthenticationFailure,
+    ProtocolMismatch,
+    UpstreamBlocked,
+    ProxyReset,
+    MalformedResponse,
     TargetRateLimited,
     TargetUnavailable,
     CoreUnavailable,
     MeasurementIncomplete,
+    MeasurementError,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportProfile {
+    Tcp,
+    WebSocket,
+    Grpc,
+    Xhttp,
+    HttpUpgrade,
+    Http2,
+    Quic,
+    Wireguard,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecurityProfile {
+    None,
+    Tls,
+    Reality,
+    Xtls,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortBucket {
+    Web,
+    AlternateService,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeNetworkType {
+    Fixed,
+    Mobile,
+    Datacenter,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    DirectProbe,
+    ReusedPrecheck,
+    DerivedSelection,
+    Synthetic,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct ProbeVantage {
+    pub country_code: Option<String>,
+    pub region_code: Option<String>,
+    pub asn: Option<String>,
+    pub network_type: Option<ProbeNetworkType>,
+    pub software_version: Option<String>,
+}
+
+impl ProbeVantage {
+    pub fn from_env() -> Result<Option<Self>, String> {
+        if !std::env::var(VANTAGE_OPT_IN_ENV)
+            .is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+        {
+            return Ok(None);
+        }
+
+        let read = |name: &str| -> Result<Option<String>, String> {
+            match std::env::var(name) {
+                Ok(value) if value.trim().is_empty() => Ok(None),
+                Ok(value) => Ok(Some(value.trim().to_string())),
+                Err(std::env::VarError::NotPresent) => Ok(None),
+                Err(_) => Err(format!("invalid observation vantage variable {name}")),
+            }
+        };
+        let network_type = match read("PROXYRIFT_OBSERVATION_NETWORK_TYPE")?.as_deref() {
+            None => None,
+            Some("fixed") => Some(ProbeNetworkType::Fixed),
+            Some("mobile") => Some(ProbeNetworkType::Mobile),
+            Some("datacenter") => Some(ProbeNetworkType::Datacenter),
+            Some("other") => Some(ProbeNetworkType::Other),
+            Some(_) => return Err("unsupported observation network type".to_string()),
+        };
+        let value = Self {
+            country_code: read("PROXYRIFT_OBSERVATION_COUNTRY")?,
+            region_code: read("PROXYRIFT_OBSERVATION_REGION")?,
+            asn: read("PROXYRIFT_OBSERVATION_ASN")?,
+            network_type,
+            software_version: read("PROXYRIFT_OBSERVATION_PROBE_VERSION")?,
+        };
+        value.validate()?;
+        Ok(Some(value))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.country_code.as_deref().is_some_and(|value| {
+            value.len() != 2 || !value.bytes().all(|byte| byte.is_ascii_uppercase())
+        }) {
+            return Err("observation country must be an uppercase ISO alpha-2 code".to_string());
+        }
+        if self.region_code.as_deref().is_some_and(|value| {
+            value.is_empty()
+                || value.len() > 12
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        }) {
+            return Err("observation region must be a coarse uppercase region code".to_string());
+        }
+        if self.asn.as_deref().is_some_and(|value| {
+            !value.starts_with("AS")
+                || value.len() < 3
+                || value.len() > 12
+                || !value[2..].bytes().all(|byte| byte.is_ascii_digit())
+        }) {
+            return Err("observation ASN must use the coarse AS-number form".to_string());
+        }
+        if self
+            .software_version
+            .as_deref()
+            .is_some_and(|value| !is_valid_version(value))
+        {
+            return Err("observation probe software version is invalid".to_string());
+        }
+        if self.country_code.is_none()
+            && self.region_code.is_none()
+            && self.asn.is_none()
+            && self.network_type.is_none()
+            && self.software_version.is_none()
+        {
+            return Err("observation vantage opt-in requires coarse metadata".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ObservationMetadata {
+    pub probe_vantage: Option<ProbeVantage>,
+    pub evidence_kind: Option<EvidenceKind>,
+    pub target_count: Option<u32>,
+    pub target_success_count: Option<u32>,
 }
 
 pub struct ObservationKey {
@@ -202,6 +360,14 @@ impl ObservationKey {
     }
 
     pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
+        self.create_record_with_metadata(input, ObservationMetadata::default())
+    }
+
+    pub fn create_record_with_metadata(
+        &self,
+        input: ObservationInput<'_>,
+        metadata: ObservationMetadata,
+    ) -> Result<ObservationRecord, String> {
         let candidate_fingerprint = self.candidate_fingerprint(input.config);
         let source_fingerprint = input
             .source_identity
@@ -230,6 +396,11 @@ impl ObservationKey {
         }
 
         let protocol = protocol_from_config(input.config);
+        if let Some(vantage) = metadata.probe_vantage.as_ref() {
+            vantage.validate()?;
+        }
+        let (transport_profile, security_profile, port_bucket) =
+            structural_profile_from_config(input.config);
         let mut record = ObservationRecord {
             schema_version: SCHEMA_VERSION,
             key_id: self.key_id.clone(),
@@ -242,6 +413,13 @@ impl ObservationKey {
             model_version,
             target_version,
             probe_profile: input.probe_profile,
+            probe_vantage: metadata.probe_vantage,
+            evidence_kind: metadata.evidence_kind,
+            transport_profile,
+            security_profile,
+            port_bucket,
+            target_count: metadata.target_count,
+            target_success_count: metadata.target_success_count,
             run_id,
             observed_at: input.observed_at,
             attempt_index: input.attempt_index,
@@ -307,6 +485,20 @@ pub struct ObservationRecord {
     pub model_version: Option<String>,
     pub target_version: Option<String>,
     pub probe_profile: Option<ProbeProfile>,
+    #[serde(default)]
+    pub probe_vantage: Option<ProbeVantage>,
+    #[serde(default)]
+    pub evidence_kind: Option<EvidenceKind>,
+    #[serde(default)]
+    pub transport_profile: Option<TransportProfile>,
+    #[serde(default)]
+    pub security_profile: Option<SecurityProfile>,
+    #[serde(default)]
+    pub port_bucket: Option<PortBucket>,
+    #[serde(default)]
+    pub target_count: Option<u32>,
+    #[serde(default)]
+    pub target_success_count: Option<u32>,
     pub run_id: Option<String>,
     pub observed_at: u64,
     pub attempt_index: u32,
@@ -336,7 +528,14 @@ impl ObservationRecord {
             || self.validator_version.is_some()
             || self.model_version.is_some()
             || self.target_version.is_some()
-            || self.probe_profile.is_some();
+            || self.probe_profile.is_some()
+            || self.probe_vantage.is_some()
+            || self.evidence_kind.is_some()
+            || self.transport_profile.is_some()
+            || self.security_profile.is_some()
+            || self.port_bucket.is_some()
+            || self.target_count.is_some()
+            || self.target_success_count.is_some();
         if has_provenance {
             append_optional_str(&mut identity, self.source_fingerprint.as_deref());
             append_optional_str(&mut identity, self.target_fingerprint.as_deref());
@@ -345,6 +544,34 @@ impl ObservationRecord {
             append_optional_str(&mut identity, self.model_version.as_deref());
             append_optional_str(&mut identity, self.target_version.as_deref());
             append_optional_str(&mut identity, self.probe_profile.map(ProbeProfile::as_str));
+            append_optional_str(
+                &mut identity,
+                self.evidence_kind.map(EvidenceKind::as_str),
+            );
+            append_optional_str(
+                &mut identity,
+                self.transport_profile.map(TransportProfile::as_str),
+            );
+            append_optional_str(
+                &mut identity,
+                self.security_profile.map(SecurityProfile::as_str),
+            );
+            append_optional_str(&mut identity, self.port_bucket.map(PortBucket::as_str));
+            append_optional_u64(&mut identity, self.target_count.map(u64::from));
+            append_optional_u64(
+                &mut identity,
+                self.target_success_count.map(u64::from),
+            );
+            if let Some(vantage) = &self.probe_vantage {
+                append_optional_str(&mut identity, vantage.country_code.as_deref());
+                append_optional_str(&mut identity, vantage.region_code.as_deref());
+                append_optional_str(&mut identity, vantage.asn.as_deref());
+                append_optional_str(
+                    &mut identity,
+                    vantage.network_type.map(ProbeNetworkType::as_str),
+                );
+                append_optional_str(&mut identity, vantage.software_version.as_deref());
+            }
         }
         append_component(
             &mut identity,
@@ -415,6 +642,28 @@ impl ObservationRecord {
         if self.successes > self.attempts {
             return Err("Observation successes exceed attempts".to_string());
         }
+        if self.target_count == Some(0)
+            || self.target_success_count == Some(0)
+            || self.target_success_count.is_some() && self.target_count.is_none()
+            || self
+                .target_success_count
+                .zip(self.target_count)
+                .is_some_and(|(successes, targets)| successes > targets)
+        {
+            return Err("Observation target sample counts are inconsistent".to_string());
+        }
+        if self
+            .probe_vantage
+            .as_ref()
+            .is_some_and(|vantage| vantage.validate().is_err())
+        {
+            return Err("Observation coarse probe vantage is invalid".to_string());
+        }
+        if self.evidence_kind == Some(EvidenceKind::DerivedSelection)
+            && self.stage != ObservationStage::PublicationEligibility
+        {
+            return Err("Derived selection evidence is only valid for publication eligibility".to_string());
+        }
         for (name, value) in [
             ("median latency", self.median_latency_ms),
             ("jitter", self.jitter_ms),
@@ -459,17 +708,28 @@ impl ObservationRecord {
                 let target_health_matches = match category {
                     FailureCategory::MalformedConfig
                     | FailureCategory::UnsupportedProtocol
-                    | FailureCategory::ConsumerIncompatible => {
+                    | FailureCategory::ConsumerIncompatible
+                    | FailureCategory::SelectionPolicyRejected
+                    | FailureCategory::CoreUnavailable
+                    | FailureCategory::MeasurementError => {
                         self.target_health == TargetHealth::NotEvaluated
                     }
-                    FailureCategory::ProxyConnection
+                    FailureCategory::DnsFailure
+                    | FailureCategory::ConnectionRefused
+                    | FailureCategory::ConnectionTimeout
+                    | FailureCategory::ProxyConnection
                     | FailureCategory::ProxyTimeout
+                    | FailureCategory::TlsFailure
+                    | FailureCategory::AuthenticationFailure
+                    | FailureCategory::ProtocolMismatch
+                    | FailureCategory::UpstreamBlocked
+                    | FailureCategory::ProxyReset
+                    | FailureCategory::MalformedResponse
                     | FailureCategory::MeasurementIncomplete => {
                         self.target_health == TargetHealth::Healthy
                     }
                     FailureCategory::TargetRateLimited
                     | FailureCategory::TargetUnavailable
-                    | FailureCategory::CoreUnavailable
                     | FailureCategory::Unknown => false,
                 };
                 if self.attempts == 0 || self.successes != 0 || !target_health_matches {
@@ -489,6 +749,8 @@ impl ObservationRecord {
                     || self.throughput_kbps.is_some()
                     || self.bytes_transferred.is_some()
                     || self.duration_ms.is_some()
+                    || self.target_count.is_some()
+                    || self.target_success_count.is_some()
                 {
                     return Err(
                         "Not-tested observations cannot carry attempts, measurements, or failure details"
@@ -580,12 +842,23 @@ impl FailureCategory {
             Self::MalformedConfig => "malformed_config",
             Self::UnsupportedProtocol => "unsupported_protocol",
             Self::ConsumerIncompatible => "consumer_incompatible",
+            Self::SelectionPolicyRejected => "selection_policy_rejected",
+            Self::DnsFailure => "dns_failure",
+            Self::ConnectionRefused => "connection_refused",
+            Self::ConnectionTimeout => "connection_timeout",
             Self::ProxyConnection => "proxy_connection",
             Self::ProxyTimeout => "proxy_timeout",
+            Self::TlsFailure => "tls_failure",
+            Self::AuthenticationFailure => "authentication_failure",
+            Self::ProtocolMismatch => "protocol_mismatch",
+            Self::UpstreamBlocked => "upstream_blocked",
+            Self::ProxyReset => "proxy_reset",
+            Self::MalformedResponse => "malformed_response",
             Self::TargetRateLimited => "target_rate_limited",
             Self::TargetUnavailable => "target_unavailable",
             Self::CoreUnavailable => "core_unavailable",
             Self::MeasurementIncomplete => "measurement_incomplete",
+            Self::MeasurementError => "measurement_error",
             Self::Unknown => "unknown",
         }
     }
@@ -648,6 +921,66 @@ fn validate_version(value: Option<&str>, label: &str) -> Result<Option<String>, 
     }
 }
 
+impl EvidenceKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::DirectProbe => "direct_probe",
+            Self::ReusedPrecheck => "reused_precheck",
+            Self::DerivedSelection => "derived_selection",
+            Self::Synthetic => "synthetic",
+        }
+    }
+}
+
+impl TransportProfile {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::WebSocket => "websocket",
+            Self::Grpc => "grpc",
+            Self::Xhttp => "xhttp",
+            Self::HttpUpgrade => "http_upgrade",
+            Self::Http2 => "http2",
+            Self::Quic => "quic",
+            Self::Wireguard => "wireguard",
+            Self::Other => "other",
+        }
+    }
+}
+
+impl SecurityProfile {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Tls => "tls",
+            Self::Reality => "reality",
+            Self::Xtls => "xtls",
+            Self::Other => "other",
+        }
+    }
+}
+
+impl PortBucket {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::AlternateService => "alternate_service",
+            Self::Other => "other",
+        }
+    }
+}
+
+impl ProbeNetworkType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Mobile => "mobile",
+            Self::Datacenter => "datacenter",
+            Self::Other => "other",
+        }
+    }
+}
+
 impl ProbeProfile {
     fn as_str(self) -> &'static str {
         match self {
@@ -657,6 +990,7 @@ impl ProbeProfile {
             Self::Stability1MiB => "stability_1_mib",
             Self::SustainedStream9MiB => "sustained_stream_9_mib",
             Self::Reconnect => "reconnect",
+            Self::TransportTcpConnect => "transport_tcp_connect",
         }
     }
 }
@@ -692,6 +1026,85 @@ impl TargetProfile {
             Self::TransferStabilityPool => "transfer_stability_pool",
             Self::SustainedStreamTargetPool => "sustained_stream_target_pool",
         }
+    }
+}
+
+pub fn structural_profile_from_config(
+    config: &str,
+) -> (
+    Option<TransportProfile>,
+    Option<SecurityProfile>,
+    Option<PortBucket>,
+) {
+    let mut transport = None;
+    let mut security = None;
+    let mut port = None;
+
+    if let Some((scheme, rest)) = config.split_once("://") {
+        if scheme.eq_ignore_ascii_case("vmess") {
+            let encoded = rest.split('#').next().unwrap_or(rest);
+            let decoded = STANDARD
+                .decode(encoded)
+                .or_else(|_| URL_SAFE.decode(encoded))
+                .or_else(|_| URL_SAFE_NO_PAD.decode(encoded));
+            if let Ok(decoded) = decoded {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) {
+                    transport = transport_profile(value.get("net").and_then(serde_json::Value::as_str));
+                    security = security_profile(value.get("tls").and_then(serde_json::Value::as_str));
+                    port = value
+                        .get("port")
+                        .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
+                        .and_then(|value| u16::try_from(value).ok());
+                }
+            }
+        }
+    }
+
+    if let Ok(url) = url::Url::parse(config) {
+        for (key, value) in url.query_pairs() {
+            if key.eq_ignore_ascii_case("type") || key.eq_ignore_ascii_case("network") {
+                transport = transport_profile(Some(value.as_ref()));
+            } else if key.eq_ignore_ascii_case("security") || key.eq_ignore_ascii_case("tls") {
+                security = security_profile(Some(value.as_ref()));
+            }
+        }
+        port = url.port().or(port);
+    }
+
+    (transport, security, port_bucket(port))
+}
+
+fn transport_profile(value: Option<&str>) -> Option<TransportProfile> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "tcp" | "raw" => Some(TransportProfile::Tcp),
+        "ws" | "websocket" => Some(TransportProfile::WebSocket),
+        "grpc" => Some(TransportProfile::Grpc),
+        "xhttp" | "splithttp" => Some(TransportProfile::Xhttp),
+        "httpupgrade" => Some(TransportProfile::HttpUpgrade),
+        "h2" | "http2" => Some(TransportProfile::Http2),
+        "quic" => Some(TransportProfile::Quic),
+        "wireguard" | "wg" => Some(TransportProfile::Wireguard),
+        "" => None,
+        _ => Some(TransportProfile::Other),
+    }
+}
+
+fn security_profile(value: Option<&str>) -> Option<SecurityProfile> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "none" | "false" => Some(SecurityProfile::None),
+        "tls" | "true" => Some(SecurityProfile::Tls),
+        "reality" => Some(SecurityProfile::Reality),
+        "xtls" => Some(SecurityProfile::Xtls),
+        "" => None,
+        _ => Some(SecurityProfile::Other),
+    }
+}
+
+fn port_bucket(port: Option<u16>) -> Option<PortBucket> {
+    match port? {
+        80 | 443 | 8080 | 8443 | 2053 | 2083 | 2087 | 2096 => Some(PortBucket::Web),
+        22 | 53 | 123 | 465 | 587 | 993 | 995 => Some(PortBucket::AlternateService),
+        _ => Some(PortBucket::Other),
     }
 }
 
