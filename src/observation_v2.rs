@@ -541,7 +541,10 @@ pub fn append_jsonl(
     let mut by_id = HashMap::<String, ObservationRecord>::new();
     if path.is_file() {
         let metadata = fs::metadata(path).map_err(|error| {
-            format!("cannot inspect observation store {}: {error}", path.display())
+            format!(
+                "cannot inspect observation store {}: {error}",
+                path.display()
+            )
         })?;
         if metadata.len() > MAX_STORE_BYTES {
             return Err(format!(
@@ -1041,7 +1044,10 @@ mod tests {
         let file = fs::File::create(&path).unwrap();
         file.set_len(super::MAX_STORE_BYTES + 1).unwrap();
         assert!(append_jsonl(&path, [], 1_800_000_000).is_err());
-        assert_eq!(fs::metadata(&path).unwrap().len(), super::MAX_STORE_BYTES + 1);
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            super::MAX_STORE_BYTES + 1
+        );
         let _ = fs::remove_file(path);
     }
 
