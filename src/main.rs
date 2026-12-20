@@ -2576,7 +2576,7 @@ mod tests {
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
         wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
-        ProbeProfile, TargetHealth, MAX_SOURCE_BYTES,
+        ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -2659,7 +2659,7 @@ mod tests {
             Some(&source_identity),
             "transport-observation-test_1",
             1_800_000_000,
-            Some(42),
+            TransportProbeResult::Pass(42),
             None,
         )
         .expect("successful transport observation should be valid");
@@ -2669,7 +2669,7 @@ mod tests {
             Some(&source_identity),
             "transport-observation-test_1",
             1_800_000_001,
-            None,
+            TransportProbeResult::Unknown(FailureCategory::MeasurementError),
             None,
         )
         .expect("unknown transport observation should be valid");
@@ -3881,6 +3881,7 @@ async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResu
             }
         })
         .buffer_unordered(MAX_TCP_ADDRESS_CONCURRENCY);
+    futures::pin_mut!(probes);
 
     let probe = async {
         let mut failures = Vec::new();
