@@ -1329,6 +1329,7 @@ pub fn append_jsonl(
         .filter(|observation_id| retained_ids.contains(observation_id.as_str()))
         .count();
 
+    validate_stage_transitions(&retained)?;
     let mut body = Vec::new();
     for record in &retained {
         serde_json::to_writer(&mut body, record)
@@ -1642,6 +1643,39 @@ mod tests {
         assert!(lock_path.is_file());
         drop(super::StoreLock::acquire(store.path()).unwrap());
         cleanup_store(store.path());
+    }
+
+    #[test]
+    fn append_rejects_stage_regression_without_mutating_store() {
+        let path = temp_path("stage-regression");
+        let key = test_key(&"s".repeat(48));
+        let now = 1_800_000_000;
+        let config = "socks5://node.example:1080";
+
+        let mut transport_input = test_input(config, now - 2);
+        transport_input.stage = ObservationStage::TransportReachability;
+        transport_input.target_profile = TargetProfile::None;
+        let transport = key.create_record(transport_input).unwrap();
+
+        let mut strict_input = test_input(config, now - 1);
+        strict_input.stage = ObservationStage::StrictValidation;
+        strict_input.target_profile = TargetProfile::HttpHandshakePrimary;
+        let strict = key.create_record(strict_input).unwrap();
+
+        assert_eq!(
+            append_jsonl(&path, &key, [transport, strict], now).unwrap(),
+            2
+        );
+        let original = fs::read_to_string(&path).unwrap();
+
+        let mut regressed_input = test_input(config, now);
+        regressed_input.stage = ObservationStage::HttpHandshake;
+        regressed_input.target_profile = TargetProfile::HttpHandshakePrimary;
+        let regressed = key.create_record(regressed_input).unwrap();
+
+        assert!(append_jsonl(&path, &key, [regressed], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        cleanup_store(&path);
     }
 
     #[test]
