@@ -3,7 +3,13 @@ use base64::Engine;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::light_training::{
-    persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
+    adapt_observation_v2_speed_row, persist as persist_light_training, write_readiness_report,
+    DatasetStats, TrainingRow,
+};
+use proxyrift::observation_v2::{
+    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
+    ObservationStore, ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
 };
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
@@ -88,6 +94,7 @@ const REVALIDATED_CANDIDATE_PERCENT: usize = 20;
 const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
+const MAX_OBSERVATION_CANDIDATES: usize = 4_000;
 
 fn final_publication_limit(selection_target: usize) -> usize {
     selection_target
@@ -570,20 +577,493 @@ fn write_light_stats(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn observation_backend(config: &str) -> ObservationBackend {
+    match light_backend(config) {
+        LightBackend::SingBox => ObservationBackend::SingBox,
+        LightBackend::Xray => ObservationBackend::Xray,
+        LightBackend::Fallback => ObservationBackend::Fallback,
+    }
+}
+
+fn observation_metric_count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_light_observation_record(
+    store: &ObservationStore,
+    config: &str,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    stage: ObservationStage,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    outcome: ObservationOutcome,
+    evidence_kind: Option<EvidenceKind>,
+    metrics: Option<&ProxyMetrics>,
+    failure_category: Option<FailureCategory>,
+    probe_vantage: Option<&ProbeVantage>,
+) -> Result<ObservationRecord, String> {
+    let (
+        target_health,
+        attempts,
+        successes,
+        target_count,
+        target_success_count,
+        median_latency_ms,
+        jitter_ms,
+        throughput_kbps,
+        bytes_transferred,
+        duration_ms,
+    ) = match (outcome, metrics) {
+        (ObservationOutcome::Pass, Some(metrics)) => {
+            if metrics.attempts == 0 || metrics.successes == 0 {
+                return Err("successful Light probe is missing attempt evidence".to_string());
+            }
+            if metrics.successful_targets.is_empty() {
+                return Err("successful Light probe is missing target sample evidence".to_string());
+            }
+            let target_samples = observation_metric_count(metrics.successful_targets.len());
+            let bytes = match stage {
+                ObservationStage::Stability1MiB => Some(LIGHT_TRANSFER_STABILITY_BYTES as u64),
+                ObservationStage::SustainedStream9MiB => {
+                    Some((STREAM_CONTINUITY_SEGMENTS * STREAM_CONTINUITY_SEGMENT_BYTES) as u64)
+                }
+                _ => None,
+            };
+            let throughput = (stage == ObservationStage::SustainedStream9MiB)
+                .then_some(metrics.throughput_kbps)
+                .filter(|value| value.is_finite() && *value > 0.0);
+            let duration = (stage == ObservationStage::SustainedStream9MiB)
+                .then_some(metrics.median_ms)
+                .filter(|value| value.is_finite() && *value > 0.0);
+            (
+                TargetHealth::Healthy,
+                observation_metric_count(metrics.attempts),
+                observation_metric_count(metrics.successes),
+                Some(target_samples),
+                Some(target_samples),
+                (metrics.median_ms.is_finite() && metrics.median_ms >= 0.0)
+                    .then_some(metrics.median_ms),
+                (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                    .then_some(metrics.jitter_ms),
+                throughput,
+                bytes,
+                duration,
+            )
+        }
+        (ObservationOutcome::Pass, None) => (
+            TargetHealth::NotEvaluated,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        (ObservationOutcome::Fail, None) => (
+            TargetHealth::NotEvaluated,
+            1,
+            0,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        (ObservationOutcome::Unknown, None) => (
+            TargetHealth::Unknown,
+            1,
+            0,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        (ObservationOutcome::NotTested, None) => (
+            TargetHealth::NotEvaluated,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+        _ => return Err("Light observation outcome and metrics are inconsistent".to_string()),
+    };
+
+    let probe_vantage = if stage == ObservationStage::PublicationEligibility {
+        None
+    } else {
+        probe_vantage.cloned()
+    };
+
+    store.create_record_with_metadata(
+        ObservationInput {
+            config,
+            source_identity: None,
+            target_identity: None,
+            pipeline_version: Some("2"),
+            validator_version: Some("2"),
+            model_version: None,
+            target_version: None,
+            probe_profile,
+            run_id: Some(run_id),
+            observed_at,
+            attempt_index: 0,
+            stage,
+            outcome,
+            target_profile,
+            target_health,
+            backend: Some(backend),
+            failure_category,
+            attempts,
+            successes,
+            median_latency_ms,
+            jitter_ms,
+            throughput_kbps,
+            bytes_transferred,
+            duration_ms,
+        },
+        ObservationMetadata {
+            probe_vantage,
+            evidence_kind,
+            target_count,
+            target_success_count,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_observation_v2_and_adapt_rows(
+    discovery_candidates: &[String],
+    selected: &[String],
+    history: &HashMap<String, HistoryEntry>,
+    final_attempts: &HashMap<String, usize>,
+    global_metadata: &HashMap<String, ProxyMetrics>,
+    precheck_tested: &HashSet<String>,
+    precheck_reused: &HashSet<String>,
+    stability_tested: &HashSet<String>,
+    stability_verified: &HashMap<String, ProxyMetrics>,
+    stream_tested: &HashSet<String>,
+    stream_verified: &HashMap<String, ProxyMetrics>,
+) -> Option<Vec<TrainingRow>> {
+    let base_path = Path::new(
+        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
+    )
+    .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return None,
+        Err(_) => {
+            println!("[WARN] [Observation V2] HMAC key is invalid; retaining the existing Light training path.");
+            return None;
+        }
+    };
+
+    let probe_vantage = match ProbeVantage::from_env() {
+        Ok(vantage) => vantage,
+        Err(_) => {
+            println!("[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it.");
+            None
+        }
+    };
+    let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(_) => {
+            println!("[WARN] [Observation V2] System clock is unavailable; retaining the existing Light training path.");
+            return None;
+        }
+    };
+    let run_id = env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{}_{}", observed_at, std::process::id()));
+
+    let mut candidate_order = Vec::new();
+    let mut seen_candidates = HashSet::new();
+    for config in discovery_candidates
+        .iter()
+        .chain(final_attempts.keys())
+        .chain(stability_tested.iter())
+        .chain(stream_tested.iter())
+    {
+        let was_tested = precheck_tested.contains(config)
+            || global_metadata.contains_key(config)
+            || stability_tested.contains(config)
+            || stability_verified.contains_key(config)
+            || stream_tested.contains(config)
+            || stream_verified.contains_key(config)
+            || final_attempts.contains_key(config);
+        if was_tested && seen_candidates.insert(config.clone()) {
+            candidate_order.push(config.clone());
+            if candidate_order.len() >= MAX_OBSERVATION_CANDIDATES {
+                break;
+            }
+        }
+    }
+
+    let selected = selected.iter().cloned().collect::<HashSet<_>>();
+    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(4));
+    for config in &candidate_order {
+        let backend = observation_backend(config);
+        let precheck_metrics = global_metadata.get(config);
+        let precheck_was_tested = precheck_tested.contains(config) || precheck_metrics.is_some();
+        let precheck_outcome = match (precheck_metrics, precheck_was_tested) {
+            (Some(_), _) => ObservationOutcome::Pass,
+            (None, true) => ObservationOutcome::Unknown,
+            (None, false) => ObservationOutcome::NotTested,
+        };
+        let precheck_evidence = match precheck_outcome {
+            ObservationOutcome::Pass if precheck_reused.contains(config) => {
+                Some(EvidenceKind::ReusedPrecheck)
+            }
+            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
+                Some(EvidenceKind::DirectProbe)
+            }
+            _ => None,
+        };
+        let precheck_vantage = (precheck_outcome != ObservationOutcome::NotTested)
+            .then_some(probe_vantage.as_ref())
+            .flatten();
+        let precheck_record = match create_light_observation_record(
+            &store,
+            config,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::LightPrecheck,
+            TargetProfile::LightPrecheckPrimary,
+            Some(ProbeProfile::LightPrecheck),
+            precheck_outcome,
+            precheck_evidence,
+            precheck_metrics,
+            None,
+            precheck_vantage,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize Light precheck evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(precheck_record);
+
+        let stability_metrics = stability_verified.get(config);
+        let stability_was_tested = stability_tested.contains(config);
+        let stability_outcome = match (stability_metrics, stability_was_tested) {
+            (Some(_), _) => ObservationOutcome::Pass,
+            (None, true) => ObservationOutcome::Unknown,
+            (None, false) => ObservationOutcome::NotTested,
+        };
+        let stability_evidence = match stability_outcome {
+            ObservationOutcome::Pass | ObservationOutcome::Unknown => {
+                Some(EvidenceKind::DirectProbe)
+            }
+            _ => None,
+        };
+        let stability_vantage = (stability_outcome != ObservationOutcome::NotTested)
+            .then_some(probe_vantage.as_ref())
+            .flatten();
+        let stability_record = match create_light_observation_record(
+            &store,
+            config,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::Stability1MiB,
+            TargetProfile::TransferStabilityPool,
+            Some(ProbeProfile::Stability1MiB),
+            stability_outcome,
+            stability_evidence,
+            stability_metrics,
+            None,
+            stability_vantage,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize Light stability evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(stability_record);
+
+        let stream_metrics = stream_verified.get(config);
+        let stream_was_tested = stream_tested.contains(config);
+        let stream_outcome = match (stream_metrics, stream_was_tested) {
+            (Some(_), _) => ObservationOutcome::Pass,
+            (None, true) => ObservationOutcome::Unknown,
+            (None, false) => ObservationOutcome::NotTested,
+        };
+        let stream_evidence = match stream_outcome {
+            ObservationOutcome::Pass | ObservationOutcome::Unknown => Some(EvidenceKind::DirectProbe),
+            _ => None,
+        };
+        let stream_vantage = (stream_outcome != ObservationOutcome::NotTested)
+            .then_some(probe_vantage.as_ref())
+            .flatten();
+        let stream_record = match create_light_observation_record(
+            &store,
+            config,
+            &run_id,
+            observed_at,
+            backend,
+            ObservationStage::SustainedStream9MiB,
+            TargetProfile::SustainedStreamTargetPool,
+            Some(ProbeProfile::SustainedStream9MiB),
+            stream_outcome,
+            stream_evidence,
+            stream_metrics,
+            None,
+            stream_vantage,
+        ) {
+            Ok(record) => record,
+            Err(_) => {
+                println!("[WARN] [Observation V2] Could not normalize Light sustained evidence; retaining the existing training path.");
+                return None;
+            }
+        };
+        records.push(stream_record);
+
+        if precheck_outcome == ObservationOutcome::Pass
+            && stability_outcome == ObservationOutcome::Pass
+            && stream_outcome == ObservationOutcome::Pass
+        {
+            let selected_outcome = if selected.contains(config) {
+                ObservationOutcome::Pass
+            } else {
+                ObservationOutcome::Fail
+            };
+            let failure_category = (selected_outcome == ObservationOutcome::Fail)
+                .then_some(FailureCategory::SelectionPolicyRejected);
+            let publication_record = match create_light_observation_record(
+                &store,
+                config,
+                &run_id,
+                observed_at,
+                backend,
+                ObservationStage::PublicationEligibility,
+                TargetProfile::None,
+                None,
+                selected_outcome,
+                Some(EvidenceKind::DerivedSelection),
+                None,
+                failure_category,
+                None,
+            ) {
+                Ok(record) => record,
+                Err(_) => {
+                    println!("[WARN] [Observation V2] Could not normalize publication eligibility evidence; retaining the existing training path.");
+                    return None;
+                }
+            };
+            records.push(publication_record);
+        }
+    }
+
+    if records.is_empty() {
+        return Some(Vec::new());
+    }
+    if store.append(records, observed_at).is_err() {
+        println!("[WARN] [Observation V2] Append failed; retaining the existing Light training path.");
+        return None;
+    }
+    let stored_records = match store.read(observed_at) {
+        Ok(records) => records,
+        Err(_) => {
+            println!("[WARN] [Observation V2] Read verification failed; retaining the existing Light training path.");
+            return None;
+        }
+    };
+    let mut run_records = HashMap::<String, Vec<ObservationRecord>>::new();
+    for record in stored_records {
+        if record.run_id.as_deref() == Some(run_id.as_str()) {
+            run_records
+                .entry(record.candidate_fingerprint.clone())
+                .or_default()
+                .push(record);
+        }
+    }
+
+    let mut rows = Vec::with_capacity(final_attempts.len());
+    for config in final_attempts.keys() {
+        let fingerprint = store.key().candidate_fingerprint(config);
+        let Some(observations) = run_records.get(&fingerprint) else {
+            continue;
+        };
+        let (history_rate, history_checks) = historical_score(config, history);
+        let features = light_training_features(
+            config,
+            global_metadata.get(config),
+            history_rate,
+            history_checks,
+        );
+        match adapt_observation_v2_speed_row(store.key(), observations, features) {
+            Ok(Some(row)) => rows.push(row),
+            Ok(None) => {}
+            Err(_) => {
+                println!("[WARN] [Observation V2] Training adapter rejected a row; retaining the existing Light training path.");
+                return None;
+            }
+        }
+    }
+
+    println!(
+        "[INFO] [Observation V2] Verified current-run observations: {} | Adapted Light speed rows: {}",
+        run_records.values().map(Vec::len).sum::<usize>(),
+        rows.len()
+    );
+    Some(rows)
+}
+
 fn persist_light_result(
     output: &str,
     selected: &[String],
+    discovery_candidates: &[String],
     history_path: &str,
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
     final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
+    precheck_tested: &HashSet<String>,
+    precheck_reused: &HashSet<String>,
+    stability_tested: &HashSet<String>,
+    stability_verified: &HashMap<String, ProxyMetrics>,
     transfer_tested: &HashSet<String>,
     transfer_verified: &HashMap<String, ProxyMetrics>,
     stream_tested: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
 ) -> Result<(), String> {
     write_light_lines(output, selected)?;
+    let v2_training_rows = write_observation_v2_and_adapt_rows(
+        discovery_candidates,
+        selected,
+        history,
+        final_attempts,
+        global_metadata,
+        precheck_tested,
+        precheck_reused,
+        stability_tested,
+        stability_verified,
+        stream_tested,
+        stream_verified,
+    );
     persist_light_training_data(
         history,
         final_attempts,
@@ -593,6 +1073,7 @@ fn persist_light_result(
         transfer_verified,
         stream_tested,
         stream_verified,
+        v2_training_rows.as_deref(),
     )?;
 
     let strict_tested = transfer_tested.clone();
@@ -3396,6 +3877,7 @@ fn persist_light_training_data(
     transfer_verified: &HashMap<String, ProxyMetrics>,
     stream_tested: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
+    v2_training_rows: Option<&[TrainingRow]>,
 ) -> Result<DatasetStats, String> {
     let observed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3405,47 +3887,52 @@ fn persist_light_training_data(
         .ok()
         .filter(|value| !value.trim().is_empty());
 
-    let mut rows = Vec::with_capacity(final_attempts.len());
-    for (config, attempts) in final_attempts {
-        let (history_rate, history_checks) = historical_score(config, history);
-        let candidate_fingerprint = history_fingerprint(config);
-        let observation_fingerprint = observation_fingerprint(config);
-        let observation_id = if let Some(run_id) = run_id.as_deref() {
-            format!("{run_id}:{candidate_fingerprint}:{observation_fingerprint}")
-        } else {
-            format!("local:{observed_at}:{candidate_fingerprint}:{observation_fingerprint}")
-        };
-        let transfer_was_tested = transfer_tested.contains(config);
-        let stream_was_tested = stream_tested.contains(config);
-
-        let stream_metrics = stream_verified.get(config);
-        rows.push(TrainingRow {
-            observed_at,
-            run_id: run_id.clone(),
-            candidate_fingerprint,
-            observation_id,
-            features: light_training_features(
-                config,
-                global_metadata.get(config),
-                history_rate,
-                history_checks,
-            ),
-            strict_pass: final_metadata.contains_key(config),
-            strict_checks: *attempts as u64,
-            transfer_tested: transfer_was_tested,
-            transfer_pass: transfer_was_tested.then(|| transfer_verified.contains_key(config)),
-            stream_tested: stream_was_tested,
-            stream_pass: stream_was_tested.then(|| stream_verified.contains_key(config)),
-            stream_throughput_kbps: stream_metrics
-                .map(|metrics| metrics.throughput_kbps)
-                .filter(|speed| speed.is_finite() && *speed > 0.0)
-                .unwrap_or(0.0),
-            stream_duration_ms: stream_metrics
-                .map(|metrics| metrics.median_ms)
-                .filter(|duration| duration.is_finite() && *duration > 0.0)
-                .unwrap_or(0.0),
-        });
-    }
+    let rows = if let Some(v2_rows) = v2_training_rows {
+        v2_rows.to_vec()
+    } else {
+        let mut rows = Vec::with_capacity(final_attempts.len());
+        for (config, attempts) in final_attempts {
+            let (history_rate, history_checks) = historical_score(config, history);
+            let candidate_fingerprint = history_fingerprint(config);
+            let observation_fingerprint = observation_fingerprint(config);
+            let observation_id = if let Some(run_id) = run_id.as_deref() {
+                format!("{run_id}:{candidate_fingerprint}:{observation_fingerprint}")
+            } else {
+                format!("local:{observed_at}:{candidate_fingerprint}:{observation_fingerprint}")
+            };
+            let transfer_was_tested = transfer_tested.contains(config);
+            let stream_was_tested = stream_tested.contains(config);
+    
+            let stream_metrics = stream_verified.get(config);
+            rows.push(TrainingRow {
+                observed_at,
+                run_id: run_id.clone(),
+                candidate_fingerprint,
+                observation_id,
+                features: light_training_features(
+                    config,
+                    global_metadata.get(config),
+                    history_rate,
+                    history_checks,
+                ),
+                strict_pass: final_metadata.contains_key(config),
+                strict_checks: *attempts as u64,
+                transfer_tested: transfer_was_tested,
+                transfer_pass: transfer_was_tested.then(|| transfer_verified.contains_key(config)),
+                stream_tested: stream_was_tested,
+                stream_pass: stream_was_tested.then(|| stream_verified.contains_key(config)),
+                stream_throughput_kbps: stream_metrics
+                    .map(|metrics| metrics.throughput_kbps)
+                    .filter(|speed| speed.is_finite() && *speed > 0.0)
+                    .unwrap_or(0.0),
+                stream_duration_ms: stream_metrics
+                    .map(|metrics| metrics.median_ms)
+                    .filter(|duration| duration.is_finite() && *duration > 0.0)
+                    .unwrap_or(0.0),
+            });
+        }
+        rows
+    };
 
     let stats = persist_light_training(LIGHT_TRAINING_PATH, &rows)?;
     write_readiness_report(LIGHT_TRAINING_STATS_PATH, &stats)?;
@@ -3861,6 +4348,8 @@ async fn main() -> Result<(), String> {
     let mut global_verified = Vec::<String>::new();
     let mut global_positions = HashMap::<String, usize>::new();
     let mut global_metadata = HashMap::<String, ProxyMetrics>::new();
+    let mut precheck_tested = HashSet::<String>::new();
+    let mut precheck_reused = HashSet::<String>::new();
     let mut final_verified = Vec::<String>::new();
     let mut final_attempts = HashMap::<String, usize>::new();
     let mut final_metadata = HashMap::<String, ProxyMetrics>::new();
@@ -4042,6 +4531,8 @@ async fn main() -> Result<(), String> {
                             successful_targets: vec![target.to_string()],
                         },
                     );
+                    precheck_tested.insert(config.clone());
+                    precheck_reused.insert(config.clone());
                 } else {
                     xray_only_current_run_passes += 1;
                 }
@@ -4076,6 +4567,7 @@ async fn main() -> Result<(), String> {
                 },
             )
             .await?;
+            precheck_tested.extend(unprevalidated_chunk.iter().cloned());
             target_metadata.extend(unprevalidated_metadata);
         }
         if publication_target_reached.load(Ordering::Relaxed) {
@@ -4642,15 +5134,20 @@ async fn main() -> Result<(), String> {
     persist_light_result(
         &output,
         &selected,
+        &discovery_candidates,
         history_path,
         &history,
         &final_attempts,
         &final_metadata,
         &global_metadata,
+        &precheck_tested,
+        &precheck_reused,
+        &stability_tested,
+        &stability_verified,
         &full_path_tested,
         &transfer_verified,
-        &transfer_tested,
-        &transfer_verified,
+        &stream_tested,
+        &stream_verified,
     )?;
     let mut fully_validated = HashSet::new();
     for config in stream_verified.keys() {

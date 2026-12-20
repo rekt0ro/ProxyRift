@@ -48,6 +48,14 @@ runs:
         path: /tmp/proxyrift/light-validation-report.json
         if-no-files-found: error
         retention-days: 14
+    - name: Upload redacted Observation V2 records
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: observation-v2-${{ github.run_id }}-${{ github.run_attempt }}
+        path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f]*
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Write run summary
       if: ${{ always() }}
       env:

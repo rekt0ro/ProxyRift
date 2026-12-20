@@ -180,6 +180,9 @@ jobs:
 
       - name: "Build Light subscription"
         id: build_light
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: python3 scripts/update/build_light_subscription.py
 
       - name: Update status after Light subscription
