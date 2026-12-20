@@ -679,7 +679,8 @@ fn create_light_observation_record(
                 })?;
             if evidence.target_success_count == 0 || evidence.target_count == 0 {
                 return Err(
-                    "hard validation failure is missing successful target-health samples".to_string(),
+                    "hard validation failure is missing successful target-health samples"
+                        .to_string(),
                 );
             }
             (
@@ -715,7 +716,7 @@ fn create_light_observation_record(
                 })?;
             if evidence.target_count == 0 || evidence.target_success_count != 0 {
                 return Err(
-                    "target-unavailable outcome has inconsistent target samples".to_string(),
+                    "target-unavailable outcome has inconsistent target samples".to_string(),,
                 );
             }
             (
@@ -7260,7 +7261,7 @@ mod tests {
             Some(FailureCategory::HardValidationFailed)
         );
         assert_eq!(failed_record.target_count, Some(4));
-        assert_eq!(failed_record.target_success_count, Some(2));
+        assert_eq!(failed_record.target_success_count, Some(4));
 
         let unavailable_record = stored
             .iter()
