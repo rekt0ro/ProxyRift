@@ -926,12 +926,12 @@ fn signing_message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
 }
 
 fn hex_decode(value: &str) -> Result<Vec<u8>, String> {
-    if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err("Observation signature is not valid hexadecimal".to_string());
     }
-    value
-        .as_bytes()
-        .chunks_exact(2)
+    pairs
+        .iter()
         .map(|pair| {
             let pair = std::str::from_utf8(pair)
                 .map_err(|_| "Observation signature is not valid hexadecimal".to_string())?;
