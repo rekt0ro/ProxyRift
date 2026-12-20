@@ -359,13 +359,22 @@ impl ObservationKey {
     }
 
     pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
-        self.create_record_with_metadata(input, ObservationMetadata::default())
+        self.create_record_internal(input, ObservationMetadata::default(), false)
     }
 
     pub fn create_record_with_metadata(
         &self,
         input: ObservationInput<'_>,
         metadata: ObservationMetadata,
+    ) -> Result<ObservationRecord, String> {
+        self.create_record_internal(input, metadata, true)
+    }
+
+    fn create_record_internal(
+        &self,
+        input: ObservationInput<'_>,
+        metadata: ObservationMetadata,
+        include_structural_profiles: bool,
     ) -> Result<ObservationRecord, String> {
         let candidate_fingerprint = self.candidate_fingerprint(input.config);
         let source_fingerprint = input
@@ -398,8 +407,11 @@ impl ObservationKey {
         if let Some(vantage) = metadata.probe_vantage.as_ref() {
             vantage.validate()?;
         }
-        let (transport_profile, security_profile, port_bucket) =
-            structural_profile_from_config(input.config);
+        let (transport_profile, security_profile, port_bucket) = if include_structural_profiles {
+            structural_profile_from_config(input.config)
+        } else {
+            (None, None, None)
+        };
         let mut record = ObservationRecord {
             schema_version: SCHEMA_VERSION,
             key_id: self.key_id.clone(),
@@ -708,9 +720,7 @@ impl ObservationRecord {
                     FailureCategory::MalformedConfig
                     | FailureCategory::UnsupportedProtocol
                     | FailureCategory::ConsumerIncompatible
-                    | FailureCategory::SelectionPolicyRejected
-                    | FailureCategory::CoreUnavailable
-                    | FailureCategory::MeasurementError => {
+                    | FailureCategory::SelectionPolicyRejected => {
                         self.target_health == TargetHealth::NotEvaluated
                     }
                     FailureCategory::DnsFailure
