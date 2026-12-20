@@ -6,9 +6,9 @@ use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::observation_v2::{
-    EvidenceKind, FailureCategory, ObservationInput,
-    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
-    ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
+    EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata, ObservationOutcome,
+    ObservationRecord, ObservationStage, ObservationStore, ProbeProfile, ProbeVantage,
+    TargetHealth, TargetProfile,
 };
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
@@ -2636,10 +2636,7 @@ mod tests {
         .expect("unknown transport observation should be valid");
 
         assert_eq!(pass.stage, ObservationStage::TransportReachability);
-        assert_eq!(
-            pass.probe_profile,
-            Some(ProbeProfile::TransportTcpConnect)
-        );
+        assert_eq!(pass.probe_profile, Some(ProbeProfile::TransportTcpConnect));
         assert_eq!(pass.backend, None);
         assert_eq!(pass.outcome, ObservationOutcome::Pass);
         assert_eq!(pass.target_health, TargetHealth::NotEvaluated);
