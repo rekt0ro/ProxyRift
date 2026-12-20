@@ -757,6 +757,56 @@ No Update Configs workflow run or functional CI run was associated with test com
 
 
 
+### 13.11 Live Phase 0 re-audit — 2026-12-20
+
+This section records the next session's live verification. It supersedes earlier branch/CI status snapshots where the live refs have advanced, but it does not change Phase 0 acceptance or production behavior.
+
+**Live refs and divergence:**
+
+| Item | Verified state |
+|---|---|
+| Repository default branch | `main` |
+| `main` HEAD | `a9a337df3349843df5a62de34423d06e0cc7a54e` |
+| `test` HEAD before this audit update | `c1e0750060eafc1de18a0fbe08bacf8a4aa9897b` |
+| Canonical handoff blob on `test` | `6e09d5bb970dde89aceb544410d3d022196806ee` |
+| Merge base | `d840fc9f7fe964e97c286e1f0b2c155d07bff77a` |
+| Relationship | Diverged: `test` has two unique commits (`69978fff...` and this handoff commit); `main` has one unique subscription snapshot commit (`a9a337d...`). |
+| Changed paths | The same 13 paths under `subscriptions/*` differ between the branch snapshots; the handoff is an additional file on `test` only. |
+| Handoff on `main` | Confirmed absent (GitHub contents API returned 404). |
+
+No branch was reset, force-updated, cherry-picked, or merged. The two subscription snapshots remain intentionally unreconciled.
+
+**Branch protection:** the repository has one active ruleset, `Protect main`, scoped to `~DEFAULT_BRANCH`. Its enforced rules are deletion protection and non-fast-forward protection. The `test` branch is outside this ruleset. Direct branch-protection endpoint reads returned 403 for this connector, but the repository ruleset endpoint was readable and confirmed the scope above.
+
+**Actions and CI:**
+
+- Latest routine `Update Configs` run remains `50625371057`, on `main`, completed successfully. Its Collect & Validate, Cleanup Caches, and Complete Update Configs Status jobs all succeeded; output preparation and publishing succeeded; Light state-only publishing was skipped. The resulting production snapshot is `a9a337df...`, whose commit status is `Update Configs: success`.
+- Its latest output counts remain All = 2,000 and Light = 122. The Light minimum publication threshold is 50; 200 is the selection limit/target. The run's sanitized evaluation accepted existing LightGBM model v5 (61 features), reporting 4.8193% relative MAE improvement and 1.4453x top-20% lift. Full run metrics and artifacts remain in Section 13.9.
+- The most recent source-code CI run located is CI run `50549638076`, successful on `55c01ed...`. Comparing `55c01ed...` to `d840fc9...` shows 14 intervening commits whose changed paths are exclusively under `subscriptions/*`; no source, script, or workflow paths changed in that range.
+- The current CI workflow `.github/workflows/validate.yml` runs on pushes to `main` only, with source/script/workflow path filters; pull requests use the same path filters. It also declares `workflow_dispatch`. No workflow-dispatch action is available through the current GitHub connector, so a fresh CI-equivalent run on `test` could not be initiated in this session.
+- The current `test` handoff commit `c1e07500...` has only the Sign commits run `50630077157`, completed successfully. The signing job's actual sign-and-push step was skipped because the commit was already signed. This is not functional CI. The earlier Sign commits run for `c444cfd...` was cancelled; the current branch points to the verified signed commit `c1e07500...`.
+
+**Publication contract re-verification:**
+
+The current implementation still does not meet the desired independent-publication behavior:
+
+1. `prepare_published_outputs.py` requires both `all.txt` and `light.txt`, validates both minimum/maximum counts, both Base64 mirrors, and both sing-box outputs in one invocation. Its publication manifest always requires six core files covering both subscriptions: All/Light text, Base64, and sing-box. A failure in either subscription can therefore block publication of the other subscription's six-file core group.
+2. Clash validation is separately optional, but the current manifest selects or skips `all-clash.yaml` and `light-clash.yaml` together. When either Clash validation path fails, both previous Clash outputs are retained.
+3. `publish_common.py` publishes the selected core output set and optional state files in one generated-publication commit. If output preparation fails after Light building, the workflow may publish Light learning-state files separately; that state-only path does not publish subscription outputs.
+4. The Update Configs workflow is sequential: discovery, collection/transport, Light build, generation, combined preparation, and publication. A hard failure in an earlier stage may prevent later output generation/publication.
+5. Existing publication tests use synthetic configs and mocked sing-box/Mihomo validators. The generated-publisher tests use temporary Git repositories and synthetic content. No dedicated checked-in golden consumer-contract fixtures for the eight live subscription formats were found in the current tracked tree.
+
+These are audit findings, not authorization to change production behavior or thresholds before Phase 0 acceptance.
+
+**Local checkout and test limitation:**
+
+- No local Git checkout or `.git` directory is present in the available runtime. The mounted files are handoff/audit documents and workflow artifacts, not a repository worktree.
+- `git ls-remote https://github.com/rekt0ro/ProxyRift.git` failed because this runtime cannot resolve `github.com`.
+- Consequently, no current local branch, `git status`, staged/unstaged diff, or local test result can honestly be reported. Do not describe the worktree as clean.
+- The publication gate's existing Python test contains 13 synthetic test methods, but it was inspected, not executed. The full CI suite and consumer golden fixtures remain unrun/unadded.
+
+**Phase 0 remains IN PROGRESS; acceptance is NOT passed.** No source, workflow, subscription, threshold, model, or production behavior was changed in this audit. `main` remained untouched. The next required action is to obtain a network-accessible checkout of the exact current `test` HEAD or an equivalent CI-capable workspace, record full Git status/diffs, add sanitized golden fixtures for all eight existing outputs, and execute the existing publication/validator tests plus the full CI-equivalent suite. Only then may Phase 0 be closed and Phase 1 begin.
+
 ## 14. Mandatory handoff continuity, branch ownership, and phase verification
 
 This section is an operational rule for every future chat, agent, or contributor working on ProxyRift. It overrides any stale "next action" wording in an older handoff snapshot.
@@ -796,7 +846,7 @@ After updating the file, fetch it back from test, verify the full content and co
 
 ### 14.4 Current phase gate state
 
-- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.10. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
+- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.11. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
 - Phase 1 — NOT STARTED. Begin Observation Data Architecture V2 only after Phase 0 is formally closed. Keep it separate from the existing speed-training schema; record both successes and failures with the five distinct outcomes; protect privacy; and prove the current LightGBM speed-training path remains compatible.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
