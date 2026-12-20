@@ -180,7 +180,9 @@ impl ObservationKey {
             || value.trim() != value
             || value.chars().any(char::is_control)
         {
-            return Err(format!("Observation {label} identity contains unsupported characters"));
+            return Err(format!(
+                "Observation {label} identity contains unsupported characters"
+            ));
         }
         Ok(self.sign_hex(domain, value.as_bytes()))
     }
@@ -229,10 +231,7 @@ impl ObservationKey {
             append_optional_str(&mut identity, validator_version.as_deref());
             append_optional_str(&mut identity, model_version.as_deref());
             append_optional_str(&mut identity, target_version.as_deref());
-            append_optional_str(
-                &mut identity,
-                input.probe_profile.map(ProbeProfile::as_str),
-            );
+            append_optional_str(&mut identity, input.probe_profile.map(ProbeProfile::as_str));
         }
         append_component(&mut identity, run_id.as_deref().unwrap_or("").as_bytes());
         append_component(&mut identity, input.stage.as_str().as_bytes());
@@ -617,16 +616,16 @@ fn is_valid_version(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value.trim() == value
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+'))
 }
 
 fn validate_version(value: Option<&str>, label: &str) -> Result<Option<String>, String> {
     match value {
-        Some(value) if !is_valid_version(value) => {
-            Err(format!("Observation {label} version contains unsupported characters"))
-        }
+        Some(value) if !is_valid_version(value) => Err(format!(
+            "Observation {label} version contains unsupported characters"
+        )),
         Some(value) => Ok(Some(value.to_string())),
         None => Ok(None),
     }
@@ -919,8 +918,7 @@ mod tests {
     use super::{
         append_jsonl, FailureCategory, ObservationInput, ObservationKey, ObservationOutcome,
         ObservationStage, ProbeProfile, TargetHealth, TargetProfile, MAX_RECORDS,
-        RETENTION_SECONDS,
-        SCHEMA_VERSION,
+        RETENTION_SECONDS, SCHEMA_VERSION,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -1001,8 +999,14 @@ mod tests {
         for (stage, expected) in [
             (ObservationStage::SourceDiscovery, "source_discovery"),
             (ObservationStage::Parse, "parse"),
-            (ObservationStage::ProtocolCompatibility, "protocol_compatibility"),
-            (ObservationStage::TransportReachability, "transport_reachability"),
+            (
+                ObservationStage::ProtocolCompatibility,
+                "protocol_compatibility",
+            ),
+            (
+                ObservationStage::TransportReachability,
+                "transport_reachability",
+            ),
             (ObservationStage::StrictValidation, "strict_validation"),
             (ObservationStage::Reconnect, "reconnect"),
             (ObservationStage::PublicationEligibility, "publication_eligibility"),
@@ -1017,7 +1021,10 @@ mod tests {
             (ProbeProfile::HttpHandshake204, "\"http_handshake_204\""),
             (ProbeProfile::HttpFallback204, "\"http_fallback_204\""),
             (ProbeProfile::Stability1MiB, "\"stability_1_mib\""),
-            (ProbeProfile::SustainedStream9MiB, "\"sustained_stream_9_mib\""),
+            (
+                ProbeProfile::SustainedStream9MiB,
+                "\"sustained_stream_9_mib\"",
+            ),
         ] {
             assert_eq!(serde_json::to_string(&profile).unwrap(), expected);
         }
@@ -1069,8 +1076,14 @@ mod tests {
         let serialized = serde_json::to_string(&record).unwrap();
         let expected_source = key.source_fingerprint(source).unwrap();
         let expected_target = key.target_fingerprint(target).unwrap();
-        assert_eq!(record.source_fingerprint.as_deref(), Some(expected_source.as_str()));
-        assert_eq!(record.target_fingerprint.as_deref(), Some(expected_target.as_str()));
+        assert_eq!(
+            record.source_fingerprint.as_deref(),
+            Some(expected_source.as_str())
+        );
+        assert_eq!(
+            record.target_fingerprint.as_deref(),
+            Some(expected_target.as_str())
+        );
         for raw in [source, target, "source-secret", "target-secret"] {
             assert!(!serialized.contains(raw));
         }
@@ -1094,7 +1107,10 @@ mod tests {
             .unwrap();
 
         let mut legacy_identity = Vec::new();
-        append_component(&mut legacy_identity, record.candidate_fingerprint.as_bytes());
+        append_component(
+            &mut legacy_identity,
+            record.candidate_fingerprint.as_bytes(),
+        );
         append_component(
             &mut legacy_identity,
             record.run_id.as_deref().unwrap_or("").as_bytes(),
@@ -1105,8 +1121,14 @@ mod tests {
             &mut legacy_identity,
             record.target_profile.as_str().as_bytes(),
         );
-        append_component(&mut legacy_identity, record.target_health.as_str().as_bytes());
-        append_component(&mut legacy_identity, backend_as_str(record.backend).as_bytes());
+        append_component(
+            &mut legacy_identity,
+            record.target_health.as_str().as_bytes(),
+        );
+        append_component(
+            &mut legacy_identity,
+            backend_as_str(record.backend).as_bytes(),
+        );
         append_component(&mut legacy_identity, record.protocol.as_str().as_bytes());
         append_component(
             &mut legacy_identity,
@@ -1515,8 +1537,7 @@ mod tests {
         ] {
             legacy_object.remove(field);
         }
-        let legacy_record: super::ObservationRecord =
-            serde_json::from_value(legacy_value).unwrap();
+        let legacy_record: super::ObservationRecord = serde_json::from_value(legacy_value).unwrap();
         assert!(legacy_record.validate().is_ok());
         assert!(legacy_record.source_fingerprint.is_none());
         assert!(legacy_record.target_fingerprint.is_none());
