@@ -983,8 +983,8 @@ After updating the file, fetch it back from test, verify the full content and co
 
 ### 14.4 Current phase gate state
 
-- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.14. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
-- Phase 1 — NOT STARTED. Begin Observation Data Architecture V2 only after Phase 0 is formally closed. Keep it separate from the existing speed-training schema; record both successes and failures with the five distinct outcomes; protect privacy; and prove the current LightGBM speed-training path remains compatible.
+- Phase 0 — COMPLETE / acceptance passed on 2026-12-20. Section 13.16 records the verified test implementation SHA, full CI run, all eight synthetic golden-output checks, existing publication/validator test results, clean CI-worktree evidence, current production-refresh evidence, and unresolved limitations. The local container still has no repository checkout and cannot resolve GitHub, so no local-shell git status is claimed; the equivalent GitHub Actions checkout at the exact test SHA reported empty git status --short, git diff --stat, and git diff --cached --stat, and passed the explicit clean-worktree assertion. The existing publication gate and the current cross-subscription coupling remain unchanged; they are baseline findings, not implementation authorization.
+- Phase 1 — NOT STARTED / dependency now satisfied. Begin Observation Data Architecture V2 incrementally from the verified test branch. First inspect the existing Light history, training JSONL/stats, candidate ledger, Rust/Python readers/writers, and compatibility tests. Design a separate versioned observation store and success-only adapter before changing ingestion; preserve pass, fail, not_tested, unknown, and target_unavailable as distinct states, protect credentials and user traffic, and prove LightGBM v5 / 61-feature training compatibility.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
 ### 14.5 Final cleanup rule
@@ -995,3 +995,97 @@ After Phase 8 is independently verified complete, update this handoff one final 
 ### 14.6 Routine hourly scheduler rule
 
 The existing Update Configs workflow is dispatched automatically by the external `cron-job.org` scheduler every hour, as confirmed by the user. Do not ask the user to manually trigger or reconfirm routine hourly refreshes. At each session, inspect the latest GitHub Actions `Update Configs` workflow_dispatch run and report its actual status/result. Treat subscription/state-only commits produced by the existing scheduled workflow on `main` as normal production automation; never use that as permission to edit code or workflows on `main`. The external cron-job.org configuration is not stored in this repository, and must not be claimed as inspected or modified without authorized external access.
+
+
+### 13.16 Phase 0 acceptance evidence — CI-capable workspace, golden fixtures, and seventh hourly refresh — 2026-12-20
+
+This section supersedes stale execution limitations in Sections 13.11–13.15 where the current GitHub Actions CI-capable workspace has now satisfied the remaining Phase 0 test requirements. It does not claim that a local shell checkout became available.
+
+**Live repository state at acceptance:**
+
+| Item | Verified state |
+|---|---|
+| test HEAD used for full CI | 2ad730d8020403fe24c78d3ec09b8b1361bae901 |
+| test signature | GitHub reports verified=true, reason valid. |
+| Full functional CI | Run 50634205297, event push, branch test, exact head SHA above, completed success at 2026-12-20 13:59:03 UTC. |
+| Signing workflow | Run 50634205170, same SHA, completed success at 2026-12-20 13:58:30 UTC. |
+| main HEAD after the hourly refresh | 54afaa9a8a0b4094a0fcc09d64a664131d0f590f, the automation-produced Update subscriptions and validation state commit at 14:04:07 UTC. |
+| main vs test | Diverged: test ahead 11, behind 2, merge base d840fc9f7fe964e97c286e1f0b2c155d07bff77a. |
+| Changed path groups in the comparison | CI workflow/policy, golden fixture/verifier files, the handoff on test, and 13 subscription/state snapshot paths. The subscription snapshot differences are preserved independently; they were not copied or reconciled. |
+| Handoff on main | Confirmed absent by GitHub contents API (404). |
+| Main protection | Active ruleset Protect main (ID 24042978), scoped to ~DEFAULT_BRANCH, with deletion and non-fast-forward protections. test is outside that default-branch ruleset. |
+
+No direct code or workflow edit was made on main. Its new 54afaa9... commit contains only 13 paths under subscriptions/* and was produced by the routine Update Configs workflow. Do not copy this refresh snapshot onto test or merge the branch histories to remove the divergence.
+
+**What was added on test to make validation reproducible:**
+
+- .github/workflows/validate.yml now runs the same source/script validation CI on pushes to both main and test. The pull-request path filters remain aligned. The workflow builds the subscription encoder after the LightGBM native runtime is installed, runs the golden fixture verifier, validates the expected sing-box and Clash files with the pinned consumer binaries, and checks that the CI worktree is clean after removing generated Python bytecode caches.
+- scripts/update/test_ci_trigger_policy.rb was updated to assert the main plus test push policy.
+- scripts/update/verify_consumer_contract_fixtures.py runs the real encode_subscriptions binary in a temporary directory, compares each generated file byte-for-byte against the expected golden output, and rejects fixture sources that do not use reserved .invalid hostnames or that contain URI credentials.
+- Ten checked-in fixture files provide two synthetic source inputs (All and Light) and eight expected output files: all.txt, all-base64.txt, all-clash.yaml, all-singbox.json, light.txt, light-base64.txt, light-clash.yaml, and light-singbox.json. The fixtures contain no real proxy endpoints, secrets, or user traffic.
+- Implementation commits in the validated sequence: 2bca7e70598a3183d0830daa7cfd8f481f26b7c0 (enable CI on test), 69f5cc113619fb0ee28e4f4dbfb28279f37d1936 (add synthetic golden fixtures), ffd769d5033853860eefd835dfc650017436eca1 (place encoder build after LightGBM setup and run the golden verifier), and 2ad730d8020403fe24c78d3ec09b8b1361bae901 (remove generated Python caches before the final clean-worktree assertion). All four commits are on the test history; the final implementation head is signed and passed CI.
+
+**Exact CI evidence on test HEAD 2ad730d...:**
+
+Run 50634205297 completed successfully. Its validate job completed all required checks:
+
+- Python syntax compilation and six Python unit-test modules: test_install_lightgbm.py (7), test_lightgbm_report.py (5), test_publication_gate.py (14), test_resolve_stable_rust.py (8), test_update_core_pins.py (29), and test_write_run_summary.py (2) — 65 Python unit tests passed.
+- Existing publisher retry, runner network retry, and Light learning-state-only publishing tests all passed.
+- Ruby source syntax and Clash validator tests, shell syntax, workflow/action YAML validation, Dependabot policy tests, CI-trigger policy, Update Configs status workflow, Light timeout settings, and pinned core-release checks all passed.
+- The LightGBM native runtime was installed before cargo build --release --bin encode_subscriptions; the encoder build succeeded. This ordering is required because lgbm-sys needs LIGHTGBM_LIB_DIR.
+- python3 scripts/update/verify_consumer_contract_fixtures.py reported: all 8 synthetic consumer-contract golden outputs matched the real encoder byte-for-byte.
+- The pinned sing-box validator accepted both golden JSON fixtures and both current published sing-box outputs. The pinned Mihomo validator accepted both golden YAML fixtures, the smoke-test config, and both current published Clash outputs.
+- cargo fmt --all -- --check passed.
+- cargo test --release --all-targets passed all reported Rust test groups: 335 + 74 + 3 + 0 + 6 + 97 = 515 passed, 0 failed.
+- cargo clippy --release --all-targets -- -D warnings passed.
+- git diff --check passed.
+- The CI clean-worktree step removed only scripts/__pycache__/ and scripts/update/__pycache__/, then ran git status --short, git diff --stat, git diff --cached --stat, and test -z "$(git status --porcelain=v1 --untracked-files=all)". The assertion passed; no modified, staged, or untracked paths remained in the CI checkout.
+- Rust registry/build cache-save steps were skipped on cache hits; the legacy x64 restore was skipped by its architecture/cache condition. These were expected skips, not failures.
+
+This is the required equivalent CI-capable workspace at the exact active test HEAD. The local container still has no .git checkout and getent returned no addresses for either github.com or api.github.com; no local-shell branch/worktree status or local tests are claimed. The CI checkout status is separately evidenced above.
+
+**Seventh consecutive routine hourly refresh — production baseline extension:**
+
+The latest automatic Update Configs run at this audit was:
+
+| Item | Result |
+|---|---|
+| Run | 50631504244 |
+| Event / branch | workflow_dispatch / main |
+| Triggering SHA | a9a337df3349843df5a62de34423d06e0cc7a54e |
+| Started / completed | 2026-12-20 13:30:29–14:04:58 UTC |
+| Final conclusion | success |
+| Jobs | Collect & Validate: success; Cleanup Caches: success; Complete Update Configs Status: success |
+| Published snapshot commit | 54afaa9a8a0b4094a0fcc09d64a664131d0f590f |
+
+Production run observations (counts retain their distinct units):
+
+- Discovery: 766 repositories returned by 16 GitHub search requests; 1,558 unique source candidates; 351 active sources; 451 sources health-checked; 59,905 configs before the 30,000 collection cap.
+- Collection/transport: 15,766 reachable configs out of 30,000 under the run's transport test; 15,767 unique HTTP-handshake probe identities; 3,854 candidate configs passed the HTTP handshake.
+- Light: 4,588 candidates entered the Light pipeline; 365 HTTP prechecks; 277/365 passed the 1 MiB stability stage; 193/237 passed the 9 MiB sustained stage. Freshness policy selected 115 configs from the 200 selection target. The output passed the existing minimum of 50; no threshold was changed.
+- All: 2,000 configs published, with 1,738 hosts and 628 IP networks in the collection summary. These are central-runner diversity measures, not country/ISP reachability evidence.
+- Output formats: All text 2,000; All Clash 2,000; All sing-box 1,993 (7 unsupported mappings omitted); Light text 115; Light Clash 115; Light sing-box 115. The Base64 mirror, count-manifest, sing-box, Clash structural, and Mihomo gates passed.
+- The seven omitted All sing-box configs were identified as one Hysteria2 certificate-pin mapping unsupported by the validator backend and six XHTTP configs unsupported by the standard sing-box build. Light had no sing-box omissions; both Clash exports had no omissions.
+- Light protocol distribution: Hysteria2 2, Shadowsocks 28, Trojan 4, VLESS 60, VMess 21. Backends: fallback 53, sing-box 62. Seventy-two fresh families were recorded.
+- Existing speed model remained ready: 193 new observations, 15,051 retained 72-hour observations, 71 runs, 4,455 candidate identities. No model or training schema was replaced.
+
+Across the seven consecutive hourly runs 50596723344, 50602142278, 50607839058, 50613635437, 50619392582, 50625371057, and 50631504244, All remained at 2,000 and Light counts were 105, 126, 121, 134, 142, 122, and 115 respectively (mean 123.6; median 122). The latest Light count was lower than the selection target but remained safely above the pre-existing minimum. This is a routine refresh result, not a model/selection-policy release and not evidence that every hour must outperform the prior snapshot.
+
+Artifacts for run 50631504244: LightGBM evaluation 17369940838; compatibility rejections 17369821247; Light validation report 17369258897. The run's generated publication commit changed only the 13 expected subscriptions/* snapshot/state paths on main.
+
+**Phase 0 acceptance checklist:**
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| Live repository/branch state, recent commits, branch protection, and ownership reviewed | Live refs, commit history, ruleset 24042978, main/test compare above | PASS |
+| Existing subscription contracts, paths, formats, thresholds, gates, coupling, and fallbacks documented | Sections 13.3–13.4; no output contract change | PASS |
+| Multi-run baseline has explicit denominators, run IDs, time window, and measurement vantage | Section 13.5 plus seven-run extension above; central-runner limitations stated | PASS |
+| Eight existing output contracts have reproducible golden tests | Ten credential-free synthetic fixtures; real encoder byte-for-byte checks; actual sing-box/Mihomo validation | PASS |
+| Existing publication/validator tests and full CI-equivalent suite run on test | CI 50634205297 on exact SHA 2ad730d...; 65 Python, 515 Rust, Ruby/shell/workflow, publisher, and consumer validators | PASS |
+| Exact CI worktree status and diffs recorded | CI checkout clean assertion passed; GitHub commit/branch diffs reviewed; local checkout unavailable and disclosed | PASS using the equivalent CI workspace |
+| No production behavior, thresholds, subscription contracts, model, or training path changed | Only CI workflow/policy, test verifier, synthetic fixtures, and handoff changed on test; main changes limited to scheduled snapshot automation | PASS |
+
+**Phase 0 status: COMPLETE / ACCEPTANCE PASSED.** No production behavior or publication policy was changed to obtain this evidence. The known cross-subscription publication coupling and optional Clash pair coupling remain exactly as documented in Section 13.4; addressing them requires a separately scoped implementation phase and tests, not an undocumented Phase 0 adjustment.
+
+**Next phase:** Phase 1 — Observation Data Architecture V2. Start by inspecting the existing light-history.json, light-training.jsonl, light-training-stats.json, candidate ledger, Rust/Python readers and writers, and training compatibility tests at the current test implementation base. Design a separate versioned observation store and adapter before changing production ingestion. Keep all five outcome states distinct, record target unavailability separately from proxy failure, add privacy/redaction tests, and preserve the LightGBM v5 / 61-feature speed-training path. Phase 1 was NOT started by this acceptance update.
+
