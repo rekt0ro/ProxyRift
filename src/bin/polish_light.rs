@@ -6706,7 +6706,7 @@ mod tests {
     }
     #[test]
     fn observation_v2_light_records_are_redacted_and_adapt_selection_evidence() {
-        use crate::observation_v2::{
+        use proxyrift::observation_v2::{
             EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
             ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
         };
@@ -6923,7 +6923,7 @@ mod tests {
         assert_eq!(row.stream_pass, Some(true));
         assert_eq!(row.stream_throughput_kbps, 42_000.0);
         let serialized = serde_json::to_string(&stored).unwrap()
-            + &serde_json::to_string(&row.to_value()).unwrap();
+            + &serde_json::to_string(&row.features).unwrap();
         for secret in [
             "vless://",
             "private-user",
