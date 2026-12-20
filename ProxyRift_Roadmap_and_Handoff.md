@@ -1,0 +1,806 @@
+# ProxyRift - Master Roadmap and Chat Handoff
+
+Last roadmap revision: 2026-12-20
+Repository: `rekt0ro/ProxyRift`
+
+This document is the project-level execution plan and canonical continuity record. The authoritative copy is ProxyRift_Roadmap_and_Handoff.md on the Git branch test only. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Never create, copy, commit, cherry-pick, or merge this handoff onto main. Historical repository facts in this document are audit snapshots, not claims about the current live state.
+
+## 1. North star
+
+Make ProxyRift as effective, accurate, reliable, broad in coverage, and technically mature as can realistically be achieved, while retaining the existing subscription outputs.
+
+The target is not to maximize raw config count or produce impressive-looking AI scores. The target is to deliver the best practically usable candidates through the existing subscriptions, backed by measured evidence. Improve the engine behind the outputs: discovery, source intelligence, validation, machine learning, selection, regional measurements, security, and operational reliability.
+
+Quality and coverage must be optimized together. A strict quality filter must not collapse protocol, source, endpoint, or network diversity. Discovery must continue exploring; validation must establish eligibility; models may improve ranking only when they demonstrate measurable value.
+
+## 2. Fixed product constraints
+
+These constraints apply to every phase unless the user explicitly changes them:
+
+1. Do not add any new subscription. Do not add new public feeds or new subscription endpoints as part of this roadmap.
+2. Keep the existing subscriptions and their names, paths, formats, schedules, and consumer contracts compatible. Internal implementation may change, but output behavior must not break unexpectedly.
+3. Optimize the quality of the existing subscription outputs rather than increasing the number of subscriptions.
+4. Preserve the current LightGBM speed model and its training compatibility while building better outcome models alongside it. Do not replace a working model without evidence.
+5. Hard validation remains the eligibility gate. AI scores must never turn a failed or untested candidate into a validated one.
+6. Keep `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable` distinct. Missing evidence is not a failure and is not a neutral pass rate.
+7. Do not store raw proxy URIs, usernames, passwords, tokens, full credentials, or user traffic in telemetry or training data. Use privacy-conscious identifiers and synthetic tests.
+8. Connectivity, speed, stability, privacy, anonymity, and trustworthiness are different properties. Do not infer the latter three from a successful connection test.
+9. Do not claim that a proxy works from a country or ISP without measurements from that region or ISP profile.
+10. Do not create a PR, merge, or auto-merge unless the user explicitly asks.
+
+## 3. Global engineering principles
+
+- Evidence before claims: every quality or regional claim must have a defined metric, sample size, observation window, and measurement vantage.
+- Quality before volume, without sacrificing exploration: keep discovery broad and selection diverse.
+- Separate source quality from proxy quality: source fetch reliability and downstream config connectivity are different signals.
+- Separate proxy failure from test-target failure: target outages, throttling, DNS issues, and measurement errors must be represented explicitly.
+- Keep an honest baseline: every optimization is compared with the current production behavior.
+- Avoid leakage: model features must only contain information available at prediction time.
+- Prefer reversible changes: feature flags, shadow mode, canaries, and rollback paths for changes to scoring or selection.
+- Separate routine scheduled subscription refreshes from releases of engine, model, or selection-policy changes. A routine refresh does not need to outperform the previous hourly snapshot; it must meet that subscription's safety, integrity, compatibility, and minimum-viability gates.
+- Evaluate and publish each existing subscription independently. A failed gate for one subscription must not block unrelated subscriptions from refreshing.
+- Preserve the last-known-good version only for the specific subscription whose new output fails its required gates.
+- Do not silently change existing subscription contracts.
+- Keep resource use bounded: GitHub API quota, runner time, memory, network traffic, registry size, and test concurrency all need explicit measurement.
+
+## 4. Phase map and dependencies
+
+| Phase | Name | Main dependency | Primary result |
+|---|---|---|---|
+| 0 | Repository Baseline and Product Contract | None | Verified live baseline, frozen output contracts, measurable goals |
+| 1 | Observation Data Architecture V2 | Phase 0 | Complete, privacy-conscious record of positive and negative observations |
+| 2 | Validation Engine V2 | Phase 1 | More trustworthy multi-stage, multi-target measurements |
+| 3 | Source Discovery and Registry Intelligence V2 | Phases 0-1; benefits from Phase 2 | Broader, more efficient discovery and evidence-based source management |
+| 4 | ML Intelligence V2 | Phases 1-2 | Calibrated predictions for usability, stability, latency, and throughput |
+| 5 | Adaptive Testing and Selection Intelligence | Phases 2-4 | Better use of test budget while retaining exploration and diversity |
+| 6 | Regional Probe and ISP Intelligence | Phases 1-2; independent probe operators | Evidence-based regional reachability measurements |
+| 7 | Existing Subscription Optimization | Phases 2-6 as available | Better candidates in the same existing subscriptions |
+| 8 | Production Hardening and Continuous Benchmarking | All earlier phases | Safe, monitored, repeatable operation and regression prevention |
+
+Some preparation can happen in parallel where dependencies allow. A dependent feature must not be activated before its data and acceptance requirements are met. The phase order is the recommended delivery order, not a requirement to deploy incomplete capabilities early.
+
+---
+
+## 5. Detailed phase plans
+
+### Phase 0 - Repository Baseline and Product Contract
+
+**Goal:** Establish exactly what the current system does, what it publishes, how well it performs, and which behaviors must remain compatible.
+
+**Tasks:**
+
+1. Inspect the live repository before editing: current branch, HEAD, recent commits, working-tree status, diffs, tags/releases if relevant, branch protection, and current CI/Actions state.
+2. Verify whether `test` exists. If it does not, create it from the latest verified `main` only after confirming the current `main` SHA. Never work directly on `main`.
+3. Read the current workflows and entry points for discovery, collection, validation, Light subscription building, training, and publication.
+4. Enumerate every existing subscription: exact filename/path, format, URL or publication location, generation workflow, update cadence, minimum viable output, fallback behavior, and downstream consumers where known.
+5. Create compatibility/golden tests for the existing subscription outputs. Record representative valid and invalid examples and validate exact format and parsing behavior.
+6. Capture a baseline from multiple recent successful runs, not a single run. Record source counts, parsed config counts, unique candidates, stage pass rates, selected counts, output counts, duration, failures, and fallback events.
+7. Separate source fetch metrics from candidate-level metrics. Avoid mixing counts with different units.
+8. Record protocol, transport, backend, source, repository, endpoint, and family diversity in current outputs.
+9. Record current runner location and clearly state what it can and cannot measure. Hosted CI must not be treated as evidence for unrelated regions.
+10. Identify existing tests, benchmark scripts, observability gaps, data files, and operational failure modes.
+11. Create a baseline report with commit SHA, workflow run IDs, time window, metric definitions, known gaps, and subscription contract snapshots.
+
+**Deliverables:**
+- Verified repository and CI snapshot.
+- Inventory of existing subscription contracts; no new subscriptions.
+- Baseline metrics and a reproducible measurement script or report.
+- Golden compatibility tests for existing outputs.
+- Prioritized risk and engineering backlog.
+
+**Acceptance gate:**
+- Existing subscription outputs can be generated and validated against golden contracts.
+- Baseline metrics have clear denominators and time windows.
+- The active branch and commit SHA are recorded.
+- No production behavior has been changed in this phase.
+
+### Phase 1 - Observation Data Architecture V2
+
+**Goal:** Build a reliable observation layer that records what happened at every stage, including failures and cases that were never tested. This is the first major engineering milestone after Phase 0.
+
+**Why first:** The current speed training path is based on successful observations. It cannot, by itself, teach a model the probability of failing to connect or pass validation. Better ML requires complete and correctly labeled observations first.
+
+**Tasks:**
+
+1. Define a versioned observation schema, separate from the current speed-training schema. Do not silently mutate or invalidate existing training records.
+2. Define stable candidate fingerprints that do not contain or reveal raw credentials. Use a reviewed keyed-hash or equivalent design if identifiers must resist reverse lookup; define key rotation and migration behavior.
+3. Record observation identity and provenance: observation ID, candidate fingerprint, timestamp, run ID, source IDs, pipeline version, validator version, model version if applicable, and test target/version.
+4. Record only coarse, opt-in probe metadata: country or region, coarse ISP/ASN where permitted, network type such as fixed/mobile, and probe software version. Do not collect exact user identity or unnecessary location detail.
+5. Record protocol and structural features needed for analysis without persisting the full raw proxy URI.
+6. Model each pipeline stage explicitly: discovery, parse, compatibility, transport, handshake, strict validation, transfer, sustained stream, reconnect, and publication eligibility.
+7. Use explicit outcome states: `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable`. Define the meaning and allowed transitions for each state.
+8. Add standardized failure categories and optional structured detail. Examples include DNS failure, connection timeout, refused connection, TLS failure, authentication failure, protocol mismatch, upstream block, proxy reset, malformed response, rate limit, test-target failure, and measurement error.
+9. Record quantitative observations where available: latency, jitter, throughput, bytes transferred, stream duration, reconnect result, attempt count, target count, and timing.
+10. Include sample size, confidence or evidence metadata, test conditions, and target health. Do not fabricate values for fields that were not measured.
+11. Design append-friendly storage, schema versioning, retention, deduplication, and migration. Bound file growth and avoid unbounded JSONL accumulation.
+12. Add redaction tests proving credentials and raw URIs do not enter logs, telemetry, artifacts, or training data.
+13. Add data-quality checks: missing required fields, impossible timestamps, duplicate observations, future timestamps, invalid stage transitions, and inconsistent outcomes.
+14. Build an adapter so the existing positive speed observations can continue to feed the old speed model without breaking compatibility.
+15. Populate V2 with a limited controlled run, inspect real records, then increase volume gradually.
+
+**Deliverables:**
+- Versioned observation schema and written data contract.
+- Storage and ingestion path for all outcomes.
+- Failure taxonomy and stage-state definitions.
+- Privacy/redaction rules and automated tests.
+- Backward-compatible path for existing speed training.
+- Data-quality and volume monitoring.
+
+**Acceptance gate:**
+- Both success and failure observations are retained correctly.
+- `unknown`, `not_tested`, and `target_unavailable` are not coerced into pass or fail.
+- No raw URI or credential is present in test datasets, logs, or artifacts.
+- Existing speed-model training still works against its supported data path.
+- Schema versioning and data-quality tests pass.
+
+### Phase 2 - Validation Engine V2
+
+**Goal:** Make validation more representative of real use, more resistant to false results, and more diagnostic when a candidate fails.
+
+**Tasks:**
+
+1. Audit the existing stages and thresholds before changing them. Preserve current consumer requirements until benchmark evidence supports a change.
+2. Separate cheap screening from expensive validation. Keep early tests inexpensive, then run strict, transfer, sustained-stream, and reconnect tests on eligible candidates.
+3. Use multiple independent health targets and providers. Avoid letting one provider outage, CDN route, DNS issue, or rate limit make the entire candidate pool appear broken.
+4. Track target health independently so `target_unavailable` does not become a proxy failure.
+5. Standardize failure taxonomy and map low-level errors into stable categories.
+6. Test protocols and transports according to their real capabilities. A successful TCP test does not prove UDP, QUIC, or other transports work.
+7. Measure latency, jitter, transfer throughput, sustained stream behavior, reconnect success, timeout rate, and stability using explicit units and sampling rules.
+8. Reuse fresh connections where required by the consumer policy; avoid accidentally testing only cached or reused sessions.
+9. Define bounded retries, timeouts, backoff, concurrency, and resource limits per test type. Retries must not mask repeated failures.
+10. Use safe synthetic test requests to known controlled targets. Do not route or collect user browsing traffic.
+11. Add known-good and known-bad fixtures and tests for false positives and false negatives.
+12. Evaluate IPv4/IPv6, DNS, SNI, TLS, and relevant protocol variants only where the implementation can verify them.
+13. Record every attempt and target result in Observation V2.
+14. Re-evaluate thresholds against baseline distributions and consumer requirements; do not lower a hard gate only to inflate output count.
+15. Add validator versioning so historical results remain interpretable after rule changes.
+
+**Deliverables:**
+- Versioned validation stages and policy definitions.
+- Multi-target health checks and explicit target-health state.
+- Standard failure diagnostics.
+- Structured performance and stability measurements.
+- Regression fixtures and benchmark suite.
+
+**Acceptance gate:**
+- Proxy failure can be distinguished from target or measurement failure.
+- Validation results are repeatable within defined tolerance.
+- Hard consumer eligibility remains enforced.
+- No protocol capability is claimed without a corresponding test.
+- No unacceptable increase in false positives versus the baseline.
+
+### Phase 3 - Source Discovery and Registry Intelligence V2
+
+**Goal:** Find more useful and diverse sources, reduce wasted scanning, and manage the source registry using evidence rather than simplistic recency or missing-data assumptions.
+
+**Tasks:**
+
+1. Measure the incremental unique usable yield of each source, not just raw URLs or raw config counts.
+2. Review the current rotating GitHub query sets and their coverage across protocols, languages, repository age, and source types.
+3. Balance discovery over multiple runs so one query family does not monopolize each run. Keep explicit exploration budget for new repositories and new source families.
+4. Evaluate README scanning, recursive Git tree scanning, code search where available, releases/assets, gists, and other source types. Confirm GitHub API availability and quota before adding or increasing any method.
+5. Improve candidate path scoring and noise rejection with a labeled fixture set. Avoid tuning only to the current source distribution.
+6. Deduplicate source URLs and source identities safely. Keep provenance and ownership/source attribution.
+7. Track source freshness, content fingerprints, changed-content probes, fetch success, parse yield, transport outcome, strict outcome, and downstream usable yield as separate dimensions.
+8. Replace neutral defaults for missing strict or transfer rates with explicit unknown state and confidence-aware estimates.
+9. Evaluate Wilson lower bounds or Bayesian posterior estimates for rates where sample sizes differ. Store sample count and uncertainty alongside estimates.
+10. Protect proven and historically productive sources when pruning a full registry. Do not evict them merely because a new source has a newer timestamp.
+11. Make quarantine reversible and evidence-based. Define retry windows, recovery rules, and manual override behavior.
+12. Rank by a balanced combination of unique usable yield, reliability, freshness, protocol/source diversity, and confidence.
+13. Preserve diversity quotas across repositories, path families, protocols, transports, and source age. Avoid a winner-takes-all source list.
+14. Benchmark registry cap, active-source cap, tree scan cap, and per-run budgets before changing limits.
+15. Add diagnostics that explain why a source was selected, deprioritized, quarantined, recovered, or pruned.
+
+**Deliverables:**
+- Source score with sample confidence and explicit unknown state.
+- Registry protection and pruning policy for proven sources.
+- Balanced discovery schedule and measured per-source yield.
+- Reversible quarantine/recovery logic.
+- Source selection diagnostics and tests.
+
+**Acceptance gate:**
+- Discovery does not materially lose protocol or source diversity.
+- Proven sources are protected from timestamp-only eviction.
+- Unknown data does not become an artificial positive score.
+- API quota and runner cost remain bounded and observable.
+- Source ranking improves unique usable yield or provides a justified exploration benefit.
+
+### Phase 4 - ML Intelligence V2
+
+**Goal:** Evolve from a speed-only ranker into a set of evidence-based predictors for end-to-end usability and performance. Preserve the current speed model as a separate useful component.
+
+**Model design:**
+
+Build distinct models only when there is enough representative data. Candidate tasks include:
+
+- Connectivity probability: probability of passing transport and handshake checks.
+- Strict usability probability: probability of passing the current hard consumer validation.
+- Sustained transfer probability: probability of passing transfer and sustained-stream checks.
+- Throughput regression: expected throughput conditional on usable connection.
+- Latency or jitter regression: expected response behavior under a defined probe profile.
+- Stability prediction: probability of remaining usable or reconnecting successfully over a defined time window.
+- Regional usability prediction: probability conditional on a measured region/ISP/network profile, only after sufficient independent regional data exists.
+
+**Tasks:**
+
+1. Keep the current LightGBM speed model, its schema, and its training/evaluation behavior operational while building V2 models alongside it.
+2. Use Observation V2 as the canonical source for new outcome models.
+3. Define label windows precisely. For example, stability must state whether it predicts a successful reconnect after a fixed interval or a sustained availability window.
+4. Build structural, protocol, transport, backend, endpoint-family, source-provenance, and historical features that are actually available at prediction time.
+5. Add probe region, coarse ASN/ISP, and network type only when collection is opt-in, privacy-reviewed, and sample coverage is adequate.
+6. Avoid leakage from future validation outcomes, future source data, same-candidate duplicates, or post-selection fields.
+7. Use chronological holdouts and grouped holdouts by candidate, endpoint, IP/family, source, and region as appropriate. Include unseen-candidate evaluation.
+8. Compare against honest baselines such as global rate, protocol-family rate, source prior, and the current speed-only ranking.
+9. Evaluate classifiers with calibration, Brier score, log loss, precision/recall, PR-AUC where appropriate, and precision@K. Evaluate regressors with MAE/RMSE and top-K lift.
+10. Evaluate selection utility, not only model metrics: usable candidates per test budget, top-K strict pass rate, throughput among eligible candidates, stability, and diversity.
+11. Use confidence bounds or uncertainty-aware ranking. Cold-start candidates must have a transparent fallback, not invented confidence.
+12. Add feature importance and error analysis to identify spurious correlations and source/region bias.
+13. Train, evaluate, and report model versions reproducibly with data windows, code SHA, parameters, and dataset version.
+14. Keep new models in shadow mode first. Enable a model only after it demonstrates repeatable, statistically credible improvement on relevant holdouts without critical subgroup regressions.
+15. Add a safe fallback to existing selection if the model is unavailable, stale, uncalibrated, or fails validation.
+
+**Deliverables:**
+- Versioned model datasets and training pipelines.
+- Separate connectivity, strict, transfer/stability, and performance prediction models where data permits.
+- Leakage-resistant evaluation reports.
+- Model calibration, subgroup, and ranking metrics.
+- Shadow mode and production fallback.
+
+**Acceptance gate:**
+- The old speed model remains usable and compatible.
+- New labels include failures and correctly distinguish unknown/not-tested/target failures.
+- No known temporal or group leakage remains.
+- Model predictions are calibrated enough for their intended use.
+- No new model influences production selection until it beats an explicit baseline on holdout data and passes subgroup checks.
+
+### Phase 5 - Adaptive Testing and Selection Intelligence
+
+**Goal:** Spend test resources where they provide the most information and value, while maintaining discovery, coverage, and diversity.
+
+**Tasks:**
+
+1. Divide the test budget between exploitation (promising known candidates), exploration (uncertain but promising candidates), and coverage gaps (under-tested protocols, sources, endpoints, or regions).
+2. Keep an exploration floor so existing winners do not prevent new candidates from being discovered and measured.
+3. Use staged tests: cheap checks first, expensive sustained and stability tests only when justified.
+4. Adjust recheck cadence using freshness, time since last success, observed decay, stability history, and source-content changes.
+5. Incorporate uncertainty into priority. A high predicted score with little evidence should not be treated as certainty.
+6. Avoid positive-feedback loops where only historical winners are tested and therefore only winners appear in future training data.
+7. Keep family, endpoint, source, and protocol diversity constraints in candidate selection.
+8. Track why each candidate was selected for testing and which budget category paid for it.
+9. Compare adaptive testing with fixed/random and existing policies using the same budget and candidate pool.
+10. Provide deterministic fallback behavior if model outputs or history are missing.
+11. Make policy changes versioned and reversible.
+
+**Deliverables:**
+- Adaptive test scheduler with exploration and coverage budgets.
+- Candidate priority and selection explanations.
+- Recheck policy based on freshness and observed stability.
+- Controlled benchmark against current fixed strategy.
+
+**Acceptance gate:**
+- More usable candidates or more information per unit of test cost than baseline.
+- No severe loss of new-source discovery or protocol diversity.
+- No self-reinforcing positive-only feedback loop.
+- Every selection policy has a deterministic fallback and rollback path.
+
+### Phase 6 - Regional Probe and ISP Intelligence
+
+**Goal:** Measure actual usability from different network vantage points, rather than assuming that a central CI runner represents every user.
+
+**Important limitation:** A GitHub Actions runner in one cloud region cannot prove reachability from Iranian mobile/fixed networks or any other unrelated ISP. Regional support claims require independent measurements from those networks.
+
+**Tasks:**
+
+1. Define a minimal, transparent, opt-in probe protocol for independent probe operators.
+2. Recruit or enable probes across distinct countries, regions, ISPs/ASNs, and fixed/mobile profiles where lawful and feasible.
+3. Keep telemetry coarse and privacy-conscious. Avoid exact user location, personal browsing data, traffic contents, or raw proxy credentials.
+4. Use synthetic test requests to allowlisted controlled targets only. Isolate probe execution, cap CPU/network use, define a kill switch, and document operator risk.
+5. Record probe software version, vantage profile, time, target health, and outcome in Observation V2.
+6. Prevent a single operator, ASN, device, or time window from being mistaken for independent regional evidence.
+7. Define minimum evidence thresholds before looking at outcomes. Thresholds should cover independent operators, ASNs, sample size, observation window, and repeatability.
+8. Report fixed/mobile, IPv4/IPv6, protocol, and network profile separately when those dimensions were actually measured.
+9. Use `insufficient_evidence` when coverage is too small. Do not convert missing evidence into supported or unsupported.
+10. Evaluate regional model performance with region/group holdouts; do not train and test on repeated observations from the same probe vantage without accounting for dependence.
+11. Provide abuse prevention, operator documentation, opt-in/opt-out, data retention, and incident response.
+
+**Deliverables:**
+- Opt-in probe design and security/privacy review.
+- Independent probe measurements with coarse vantage metadata.
+- Regional evidence thresholds and reporting definitions.
+- Region/ISP-aware validation and model evaluation where data supports it.
+
+**Acceptance gate:**
+- Independent regional evidence exists before any regional support claim.
+- Probe privacy, safety, and resource limits are verified.
+- Regional measurements are distinguishable from central CI measurements.
+- Insufficient coverage is explicitly reported as insufficient evidence.
+
+### Phase 7 - Optimize Existing Subscription Outputs
+
+**Goal:** Improve what users receive through the existing subscriptions without adding a subscription, endpoint, or public feed.
+
+**Tasks:**
+
+1. Map all existing subscription generation paths and downstream contracts from Phase 0.
+2. Keep names, paths, file formats, update schedules, and consumer expectations stable.
+3. Use hard validation as the eligibility gate. Only eligible candidates may enter final output selection.
+4. Use AI predictions as ranking signals among eligible candidates, never as validation substitutes.
+5. Rank with end-to-end utility: expected usability, throughput, latency, stability, and confidence, conditioned on an available measurement profile.
+6. Preserve protocol, transport, backend, endpoint, source, and family diversity within existing output limits.
+7. Avoid selecting many configs that resolve to the same endpoint or infrastructure where that harms resilience.
+8. Apply regional evidence only to the extent supported by independent probe data. Do not imply global or Iran-specific suitability without evidence.
+9. Keep trust/privacy/anonymity claims separate; do not add unsupported labels to existing outputs.
+10. Run new selection in shadow mode and compare the exact existing output against the baseline using consistent test budgets.
+11. Treat each existing subscription as an independent publication unit: generate, validate, and publish it without making unrelated subscriptions depend on its success.
+12. For routine scheduled refreshes, do not require a measurable improvement over the previous snapshot. Require only the subscription-specific safety, integrity, format, compatibility, and minimum-viability gates established in Phase 0. A refresh that passes those gates may publish even when its candidate count or quality score is unchanged or modestly lower within the accepted operating range.
+13. If one subscription fails its own gate, retain that subscription's last-known-good output and continue eligible updates for the others. Use atomic publication so consumers never see a partially written output.
+14. Verify exact output format, ordering assumptions, deduplication, size limits, freshness, and consumer compatibility.
+
+**Deliverables:**
+- Improved ranking/selection inside existing feeds only.
+- Compatibility and golden-output tests.
+- Before/after quality, diversity, and reliability report.
+- Safe fallback to the previous known-good output.
+
+**Acceptance gate:**
+- No new subscription or public feed has been created.
+- Existing names, paths, formats, and schedules remain compatible.
+- The new selection policy demonstrates improvement against the baseline on the agreed evaluation window, without unacceptable diversity or reliability regressions. This improvement requirement applies to engine/model/selection changes, not to every routine scheduled refresh.
+- Routine refreshes can publish without proving hourly improvement, provided their own safety and minimum-viability gates pass.
+- A failure in one subscription does not block unrelated subscription updates.
+- The failing subscription retains its own last-known-good output.
+- Hard validation remains enforced.
+- Atomic publication and rollback have been tested.
+
+### Phase 8 - Production Hardening and Continuous Benchmarking
+
+**Goal:** Make the improved system secure, observable, reproducible, maintainable, and resistant to regressions.
+
+**Tasks:**
+
+1. Add unit, integration, contract, regression, and property-based tests around parsing, discovery, validation, training, selection, and publication.
+2. Add deterministic fixtures and replayable benchmark datasets where licensing and privacy allow.
+3. Track workflow duration, runner resource use, GitHub API quota, network usage, memory, registry size, observation volume, and model artifact size.
+4. Add monitoring for discovery yield, stage pass rates, target health, validation errors, output size, diversity, freshness, and fallback activation.
+5. Monitor model drift, calibration drift, feature distribution shifts, label delay, and subgroup degradation.
+6. Add dependency and build reproducibility checks, supply-chain scanning, secret redaction, SSRF protections, safe redirect handling, and egress controls.
+7. Review concurrency, retries, rate limits, timeouts, and error handling to prevent cascading failures.
+8. Verify artifact retention, dataset retention, model versioning, and reproducible rollback.
+9. Define operational runbooks for failed discovery, target outage, empty candidate pool, model failure, publication failure, and regional probe outage.
+10. Keep production changes behind controlled rollout switches where practical.
+11. Review every periodic workflow for unnecessary work and repeated downloads/scans.
+12. Maintain a changelog of behavior-affecting changes and metric impact.
+
+**Deliverables:**
+- Automated regression and compatibility suite.
+- Operational dashboards/reports and failure alerts.
+- Security and resource controls.
+- Runbooks, rollback procedures, and reproducible artifacts.
+- Continuous benchmark report per meaningful change.
+
+**Acceptance gate:**
+- Critical pipeline paths have automated tests.
+- Existing subscription contracts remain covered by tests.
+- Failures are observable and recoverable.
+- Model/data versions can be reproduced or rolled back.
+- Resource and security controls are verified.
+
+---
+
+## 6. Global scorecard
+
+Every phase should report the metrics it changes. Do not compress unlike quantities into one headline number.
+
+**Discovery and source intelligence**
+- Sources discovered, fetched, parsed, and retained, with clear denominators.
+- Unique usable candidate yield per source and per discovery budget.
+- Freshness, changed-content yield, source reliability, and confidence.
+- Repository, path-family, protocol, transport, and source diversity.
+- Registry churn, proven-source retention, quarantine and recovery rates.
+- GitHub API requests/quota and runner cost.
+
+**Validation and candidate quality**
+- Pass rate at each stage, with `not_tested`, `unknown`, and target failures reported separately.
+- Strict consumer pass rate, sustained transfer rate, reconnect success, and stability windows.
+- Latency and jitter percentiles; throughput percentiles; stream duration.
+- Failure categories and test-target health.
+- False-positive and false-negative rates on known fixtures.
+
+**ML quality**
+- Calibration, Brier score, log loss, PR-AUC/ROC-AUC where appropriate.
+- Precision@K, top-K strict pass rate, and throughput/stability lift.
+- MAE/RMSE for regression models.
+- Chronological, unseen-candidate, grouped endpoint/source, and regional holdout results.
+- Subgroup coverage, confidence, and fallback frequency.
+
+**Existing subscription quality and operations**
+- Number of eligible and published candidates under the existing contract.
+- Diversity across protocols, endpoints, families, and sources.
+- Successful consumer validation and downstream compatibility.
+- Output freshness, publication success, and fallback rate.
+- Workflow duration, resource use, and incident rate.
+
+For every metric, state the time window, sample size, vantage point, test policy version, and confidence/uncertainty when applicable.
+
+## 7. Release, scheduled refresh, and change policy
+
+These are two different operations and must not be conflated.
+
+**A. Routine scheduled subscription refresh (for example, the hourly config update)**
+
+1. A scheduled refresh is a content refresh using the currently approved pipeline. It is not a release of a new engine, model, threshold, or selection policy.
+2. It does not have to show measurable improvement over the previous hourly output. Config pools naturally fluctuate; requiring every run to beat the previous run would cause unnecessary stale outputs.
+3. Each existing subscription is evaluated independently against its own Phase 0 contract and safety gates: valid format, integrity, consumer compatibility, hard-validation eligibility, and its documented minimum-viability/fallback rules.
+4. If a subscription's new output passes its gates, publish it atomically even if its count or measured quality is similar to, or modestly below, the prior snapshot within the approved operating range. Freshness alone is not a reason to bypass safety gates.
+5. If a subscription's output is empty, corrupted, incompatible, below its established minimum, or otherwise fails a critical gate, keep that subscription's last-known-good output. Do not let that failure block other subscriptions whose outputs passed their gates.
+6. Record per-subscription outcome: published, retained-last-known-good, or skipped, with a specific reason and relevant measurements. Avoid a single global pass/fail that masks independent results.
+7. Do not invent new minimum thresholds during implementation. Phase 0 must inspect and document the existing per-subscription thresholds and fallback behavior; any proposed threshold change is a separate policy change requiring evidence and tests.
+
+**B. Engine, model, threshold, or selection-policy change**
+
+Every material behavior change must pass this sequence:
+
+1. Unit, integration, contract, and regression tests appropriate to the change.
+2. Review the complete diff for unintended behavior, secrets, compatibility, and security issues.
+3. Compare against a saved baseline using equivalent data and test budgets.
+4. Run shadow mode or canary for model/selection/policy changes.
+5. Review overall and subgroup metrics, sample counts, uncertainty, and operational cost.
+6. Activate only when there is measurable improvement (or a clearly justified safety/security fix) and no unacceptable critical regression.
+7. Verify rollback to the previous known-good behavior.
+
+Insufficient evidence means keep the behavior change in shadow mode or retain the existing fallback; it does not mean stop ordinary scheduled refreshes that pass their existing gates. Do not lower standards merely to publish more configs.
+
+## 8. Anti-patterns to avoid
+
+- Adding a new subscription to make progress look larger.
+- Optimizing raw config count as the only success metric.
+- Treating source-fetch success as proxy connectivity.
+- Treating unknown or not-tested as fail, pass, or an arbitrary neutral score.
+- Training pass/fail models only on fully successful records.
+- Letting AI bypass validation or create unsupported confidence.
+- Letting one cloud runner stand in for all countries or ISPs.
+- Claiming Iran-specific or ISP-specific usability without independent evidence.
+- Pruning proven sources only because newer sources have fresher timestamps.
+- Eliminating exploration and diversity in favor of a few current winners.
+- Activating a model without temporal and grouped holdouts.
+- Storing raw credentials, proxy URIs, user browsing, or sensitive traffic.
+- Equating connectivity with anonymity, privacy, or trustworthiness.
+- Changing subscription names, paths, formats, or schedules without explicit authorization.
+- Requiring every hourly refresh to outperform the immediately previous output.
+- Letting one subscription's failed refresh block all other subscription refreshes.
+- Treating a routine content refresh as though it were a new model or engine release.
+
+## 9. Git and implementation discipline
+
+Before any code edit:
+
+1. Inspect the live branch, HEAD SHA, recent commits, working-tree status, diffs, and relevant workflow runs.
+2. Confirm current `main` and its protection state. Do not rely on an old audit SHA without rechecking it.
+3. Use the `test` branch. If it does not exist, create it from the latest verified `main` after checking the ref.
+4. Do not edit `main` directly.
+5. Preserve existing user changes. Never overwrite or discard unknown modifications.
+6. Make one logical change at a time; test it; inspect the full diff; then continue.
+7. Before pushing, inspect the final diff and test status. Do not claim success until checks actually complete.
+8. Follow relevant commit CI checks. A CodeQL-only result is not proof that functional tests passed.
+9. Do not open a PR, merge, or enable auto-merge unless explicitly requested.
+10. At the end of each phase, record: branch, commit SHA, changed files, tests, CI run IDs/results, before/after metrics, known issues, rollback state, and next task.
+
+If no local worktree or local status is available, say so plainly. Do not claim to have checked a local `git status` or local diff when only GitHub file/ref data was inspected.
+
+## 10. Historical audit snapshot - re-verify before use
+
+The following was observed in a read-only audit of `rekt0ro/ProxyRift` at main commit `dce0000404f6bdbabff2f9ece0f28ce59a3a46a3`, around 2026-12-20. These facts can become stale and must be rechecked before implementation.
+
+**Repository state at that time**
+- Main was protected.
+- The `test` branch lookup returned 404; no test branch existed at that time.
+- No code files were changed, no branch was created, and no PR was opened during that audit.
+- No local checkout/worktree status was available in that audit.
+- Workflow run `50619392582` was last observed in progress at the `Build Light subscription` step. A later log retrieval attempt returned `BlobNotFound`; full logs were therefore not available.
+
+**Discovery and registry snapshot**
+- Each run executed one of five rotating GitHub search query sets, up to 16 search requests, plus README and Git tree scanning.
+- Limits observed in code included `MAX_DISCOVERY_REPOS=500`, `MAX_TREE_SCANS=150`, `MAX_TREE_FILES_PER_REPO=40`, `MAX_ACTIVE_SOURCES=600`, `MAX_NEW_SOURCES=800`, `MAX_REGISTRY_SOURCES=10000`, `MAX_NEW_ACTIVE_SOURCES=75`, and `MAX_PROVEN_ACTIVE_SOURCES=250`.
+- The source registry contained 10,000 records and was at its cap.
+- Of 5,347 checked entries, 3,241 had zero config yield and 2,106 had positive config yield. A further 4,653 records were unchecked. Do not count unchecked records as zero-yield.
+- 1,563 sources had transport samples; across those samples, 353,116 configs were tested and 238,083 were reachable.
+- 1,217 sources had strict samples; 7,695 strict tests and 4,449 strict passes were recorded.
+- 52 sources were in quality quarantine. Approximately 393 appeared to meet the then-used proven-source criteria.
+- Registry pruning used recency-oriented fields and could risk evicting valuable proven sources.
+- Missing strict/transfer rates could default to 0.5 in source scoring, potentially overstating weakly measured sources.
+
+**Validation and Light pipeline snapshot**
+- The pipeline included parsing, compatibility screening, transport testing, HTTP handshake, strict validation, transfer tests, and sustained-stream Light selection.
+- The main handshake target included `http://cp.cloudflare.com/`; validator code had additional targets including Google generate_204 and throughput targets.
+- The Light polish path used sustained streaming with multiple segments and diversity controls. `build_light_subscription.py` used the Light polish binary and preserved the previous published subscription on error or an undersized candidate pool.
+
+**LightGBM snapshot**
+- The existing LightGBM model was a GBDT regressor predicting log stream throughput, not a general usability or regional-reachability model.
+- It had 61 features at that time: 53 structural and 8 history features; no region/ISP/ASN vantage feature was present.
+- The current speed-training path retained positive successful observations after strict, transfer, and stream checks. It was not a complete failure dataset.
+- The existing model used recent observations and chronological/unseen-candidate evaluation safeguards. Preserve its behavior unless a later, separately evaluated replacement is justified.
+
+**Important correction to historical counts**
+An earlier rough calculation incorrectly stated that 7,894 sources had zero yield by counting unchecked records as zero-yield. The corrected checked zero-yield count is 3,241 of 5,347 checked records. This correction must be preserved if these snapshot numbers are ever reused.
+
+---
+
+## 11. Handoff state for a new chat
+
+**Project decisions already made**
+- The goal is to make ProxyRift as good as technically feasible, based on evidence rather than claims.
+- No new subscriptions are to be added. Improve the existing subscription outputs only.
+- Keep existing subscription names, paths, formats, schedules, and consumer contracts compatible.
+- Routine hourly refreshes must continue when their own safety and minimum-viability gates pass; they do not need to beat the previous snapshot on every run.
+- Each subscription is an independent publication unit. A failed refresh retains only that subscription's last-known-good output and must not block unrelated subscriptions.
+- Measurable improvement is required for engine/model/selection-policy changes, not for every routine content refresh.
+- Preserve the existing speed model while building complete observation data and additional predictors.
+- First engineering milestone after baseline: Observation Data Architecture V2.
+- Regional reliability, especially for filtered networks such as Iran, must be measured from independent regional probes. A central GitHub Actions runner is not enough.
+- Hard validation stays authoritative; AI is a ranking and prediction layer, not a validation bypass.
+- Preserve source, protocol, endpoint, and family diversity; protect proven sources while maintaining exploration.
+- Do not conflate source-fetch quality, proxy connectivity, speed, stability, anonymity, privacy, and trust.
+- No PR, merge, or auto-merge without explicit user instruction.
+
+**Implementation status as of this roadmap**
+- This roadmap is a plan, not an implementation. No code change was made as part of preparing this document.
+- The last historical audit SHA and workflow status are listed above and must be rechecked.
+- The existence and state of the `test` branch must be rechecked before work starts.
+
+**Next action in the new chat**
+Start Phase 0. Re-inspect the live repository and workflows, verify the current `main` SHA and `test` branch, inventory the existing subscription contracts, and refresh the baseline metrics. Do not jump directly into model code before the baseline and data contract are understood. After Phase 0 passes its acceptance gate, begin Phase 1 incrementally.
+
+## 12. Ready-to-paste prompt for the next chat
+
+Continue the `rekt0ro/ProxyRift` project using `ProxyRift_Roadmap_and_Handoff.md` as the master roadmap and continuity record.
+
+The target is to make ProxyRift as good as technically feasible, based on measurable evidence. A strict product constraint is that **no new subscription may be added**. Improve only the existing subscription outputs, preserving their current names, paths, formats, schedules, and consumer compatibility.
+
+Important operational rule: distinguish routine scheduled content refreshes (including the hourly config update) from engine/model/selection-policy releases. A routine refresh does not need to outperform the previous snapshot; each existing subscription should publish independently whenever its own established safety, integrity, compatibility, hard-validation, and minimum-viability gates pass. If one subscription fails, retain only that subscription's last-known-good output and continue other eligible updates. Never make one subscription's failure block all subscriptions. Phase 0 must document the actual per-subscription gates and fallbacks before changing them. Measurable improvement is required for material engine/model/selection-policy changes, not every hourly refresh.
+
+Start with Phase 0: inspect the live repository state, current branch, HEAD, recent commits, working-tree status and diffs, branch protection, relevant GitHub Actions runs, existing subscriptions, and baseline metrics. Re-verify all historical snapshot details; do not assume the previous SHA, branch state, or workflow status is still current.
+
+Before editing, use the `test` branch; if it is missing, create it from the latest verified `main`. Never edit `main` directly. Preserve existing changes. Work incrementally, test each logical unit, inspect the full diff and relevant CI checks, and report exact commit SHAs and test outcomes. Do not create a PR or merge unless explicitly asked.
+
+After Phase 0, prioritize Observation Data Architecture V2. It must retain successful and failed outcomes and distinguish `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable`; it must not store raw proxy credentials or user traffic; and it must not break the existing speed model or training compatibility. Continue phase by phase using each acceptance gate. At the end of each phase, update this handoff with completed work, commit SHA, tests/CI, before-and-after metrics, remaining risks, and the next action.
+
+
+---
+
+## 13. Live Phase 0 audit - 2026-12-20
+
+**Audit scope:** read-only inspection of the live GitHub repository and five completed routine `Update Configs` runs. The only repository mutation was creation of `test` from the re-verified `main` HEAD. No production code, workflow, or subscription output was changed during this audit. This section supplements the historical snapshot above; it does not overwrite it.
+
+### 13.1 Verified repository state
+
+| Item | Live state at audit | Evidence / qualification |
+|---|---|---|
+| Repository | `rekt0ro/ProxyRift`, public, default branch `main` | GitHub repository metadata |
+| `main` HEAD | `d840fc9f7fe964e97c286e1f0b2c155d07bff77a` | Commit timestamp `2026-12-20T12:01:50Z`; message `Update subscriptions and validation state` |
+| Parent of HEAD | `dce0000404f6bdbabff2f9ece0f28ce59a3a46a3` | Commit timestamp `2026-12-20T11:02:57Z` |
+| `test` | Created successfully from `d840fc9f7fe964e97c286e1f0b2c155d07bff77a` | Re-fetched ref confirmed same SHA; branch is not protected |
+| `main` protection | `protected: true` | Active repository ruleset `24042978`, `Protect main` |
+| Ruleset behavior | Applies to `~DEFAULT_BRANCH`; blocks deletion and non-fast-forward updates; no bypass actors; current user cannot bypass | Ruleset endpoint was readable; classic branch-protection endpoint returned 403, so classic settings were not independently inspected |
+| Local worktree | **Not verified** | No local repository checkout was available. `git ls-remote` failed because the environment could not resolve `github.com`. Do not interpret this as a clean working tree; local status and diffs remain unknown. |
+| Tags/releases | Releases endpoint returned an empty list; tags endpoint was not available through the connector | No release-based baseline used |
+
+Recent `main` commits remain subscription/state refresh commits. A comparison from `55c01edab4cf02c1373b0956e7d22c98e478cd75` to current HEAD found 14 commits ahead and no commits behind; the intervening changed files were under `subscriptions/`. The latest source-code CI remains associated with `55c01edab4cf02c1373b0956e7d22c98e478cd75`, not with a new engine release.
+
+**Branch discipline:** `main` was not edited. `test` currently points to the same SHA as `main`; no implementation commit, PR, or merge was made.
+
+### 13.2 CI and scheduled-refresh state
+
+The latest verified source-code checks on `main` were:
+
+- CI run `50549638076`, `push`, head `55c01edab4cf02c1373b0956e7d22c98e478cd75`: **success**.
+- CodeQL run `50549638217`, `push`, same head SHA: **success**.
+- The CI workflow path filters include source, scripts, and workflow files, but not `subscriptions/**`. The 14 commits after the above source-code commit changed subscription/state snapshots only, so they did not trigger a new source CI run.
+- The successful routine update run `50619392582` generated the current `main` snapshot at `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`; its actual publication gate, sing-box checks, and Mihomo checks completed successfully.
+
+`update.yml` uses `workflow_dispatch`, not a GitHub Actions `schedule` stanza. Its comment identifies cron-job.org as the external scheduler. Five observed starts were approximately hourly (07:30, 08:30, 09:30, 10:30, 11:30 UTC). This is a routine content refresh, not an engine/model/selection-policy release.
+
+At the last live re-check, run `50625371057` (started `2026-12-20T12:30:30Z`, head `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`) was still **in progress** at `Collect & transport-test configs`. No result is inferred for that run.
+
+### 13.3 Existing subscription contract inventory
+
+The README defines eight existing public outputs and their current raw URLs. No new subscription is proposed.
+
+| Subscription | Path | Format / current count | Public URL |
+|---|---|---|---|
+| Light | `subscriptions/light.txt` | Plain-text proxy URIs; 142 unique entries | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/light.txt` |
+| Light | `subscriptions/light-base64.txt` | Base64 of Light plain text; one non-empty encoded line | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/light-base64.txt` |
+| Light | `subscriptions/light-clash.yaml` | Clash/Mihomo YAML; 141 proxy entries in current snapshot | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/light-clash.yaml` |
+| Light | `subscriptions/light-singbox.json` | sing-box JSON; 142 outbounds in current snapshot | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/light-singbox.json` |
+| All | `subscriptions/all.txt` | Plain-text proxy URIs; 2,000 unique entries | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/all.txt` |
+| All | `subscriptions/all-base64.txt` | Base64 of All plain text; one non-empty encoded line | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/all-base64.txt` |
+| All | `subscriptions/all-clash.yaml` | Clash/Mihomo YAML; 2,000 proxy entries in current snapshot | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/all-clash.yaml` |
+| All | `subscriptions/all-singbox.json` | sing-box JSON; 1,954 outbounds in current snapshot | `https://raw.githubusercontent.com/rekt0ro/ProxyRift/main/subscriptions/all-singbox.json` |
+
+The observed cadence is hourly via the external `workflow_dispatch` scheduler. The repository does not define the external scheduler's configuration, so the exact cron-job.org account settings were not inspected.
+
+README consumer compatibility notes:
+
+- Supported protocols are VLESS, VMess, Trojan, Shadowsocks, Hysteria v1, Hysteria2, TUIC, SOCKS, HTTP, and WireGuard.
+- Hysteria v1 and WireGuard are excluded from Light. WireGuard may appear in All plain text/Base64 but is not supported by the current Clash/Mihomo or sing-box exporters.
+- Clash/Mihomo can omit configurations it cannot represent, including TUIC and SOCKS4/4a. All sing-box can contain fewer entries than All plain text where mapping is unsupported. Light sing-box is generated only when every Light entry is convertible.
+- Passing validation is not a claim that a public proxy is trustworthy, private, anonymous, or secure.
+
+Current plain-text protocol counts were parsed from the live outputs:
+
+- Light (142): VLESS 70, VMess 32, Shadowsocks 35, Trojan 4, SOCKS4 1.
+- All (2,000): VLESS 849, VMess 671, Shadowsocks 135, HTTP 152, SOCKS5 92, Trojan 17, Hysteria2 35, `hy2` 46, TUIC 1, Hysteria v1 2.
+
+The current Base64 payloads were decoded and compared byte-for-byte with their corresponding plain-text files after removing terminal CR/LF: **both matched**. The decoded payload sizes were 461,134 bytes for All and 33,266 bytes for Light. Both plain-text files had unique, non-empty entries (2,000/2,000 and 142/142).
+
+### 13.4 Actual per-subscription gates and fallbacks (before any changes)
+
+These are the current implementation rules found in `update.yml`, `build_light_subscription.py`, `prepare_published_outputs.py`, `encode_subscriptions.rs`, `publish_common.py`, and `main.rs`. They are a baseline description, not an endorsement of the cross-subscription coupling.
+
+| Output / stage | Existing gate | Existing fallback / coupling |
+|---|---|---|
+| Shared discovery and collection | GitHub discovery and persisted-source fallback; global collection cap 30,000; compatibility screening; transport reachability where supported; HTTP handshake with a latency limit | If no usable transport candidates remain, or no candidates pass HTTP handshake, collection returns an error. Downstream build/generation/publication steps are skipped, so **all** existing outputs retain their last published versions. |
+| Light plain text | `LIGHT_MIN_PUBLISH=50`; `LIGHT_SELECTION_LIMIT=200`; Light builder uses strict validation, transfer and sustained-stream checks, plus endpoint/family caps | When the Light validator returns successfully but selects fewer than 50 (or no file), it leaves the previous `light.txt` in place and returns success, allowing later steps to continue. If the builder exits non-zero, later default-success steps are skipped, which also prevents All from publishing. |
+| All plain text | Selected from the HTTP-passed working candidate pool; capped at 2,000 (`ALL_MAX_PUBLISH=2000`); `prepare_published_outputs.py` enforces `ALL_MIN_PUBLISH=1000` and maximum 2,000 | All has no isolated last-known-good decision in the current publication gate. An All count below 1,000 or above 2,000 fails the shared core gate and prevents publication of all six core outputs, including otherwise-valid Light outputs. |
+| Light Base64 | Must decode successfully and exactly mirror `light.txt` after trailing CR/LF removal | A mismatch is a hard failure of `prepare_published_outputs.py`; it blocks the shared core publication group. |
+| All Base64 | Same exact decode/mirror rule for `all.txt` | A mismatch is a hard failure of the shared core publication group. |
+| Light sing-box | JSON object with a non-empty `outbounds` array; every outbound needs non-empty `type` and `tag`; generated render must be complete for Light; actual pinned `sing-box check` | Individual rejected outbounds can be isolated and filtered. If all outbounds are rejected, or the validator is unavailable, the shared preparation gate fails; all six core outputs are withheld. |
+| All sing-box | Same structural and actual `sing-box check`; unsupported configs may be omitted, provided the output remains non-empty and internally accounted for | A malformed, empty, unaccounted, or wholly rejected All sing-box output fails the same shared core gate and blocks Light core outputs as well. There is no separate minimum sing-box count beyond non-empty/valid output. |
+| All Clash and Light Clash | Structural YAML validator; count must match the generated count manifest; actual Mihomo `-t` validation | If either Clash output fails, or Ruby/Mihomo is unavailable, **both** Clash outputs are omitted from the publication manifest and their previous versions are retained. The other core formats may still publish if their gates pass. |
+| Publisher | `.publication-manifest.json` must select all six `CORE_OUTPUT_FILES`; Clash is either selected as a pair or skipped as a pair; every selected file must exist and be non-empty | The Git publisher snapshots the selected output set and optional state files, then publishes them together in a commit. If preparation fails, publisher is skipped. When Light build succeeded but preparation failed, the separate state-only path can publish learning-state files, but it does not publish any subscription output. |
+
+**Important product-contract gap found:** the live code does not yet satisfy independent publication for each subscription. The six core files (All/Light text, Base64, and sing-box) are one mandatory publication unit. A failure in either subscription's minimum count, Base64, or sing-box validation can block the other subscription. Clash is also coupled as an All/Light pair. Upstream collection or Light-builder hard failures can stop the entire workflow before All can publish. These findings must be preserved as Phase 0 baseline; do not silently fix them by changing thresholds during a routine refresh.
+
+### 13.5 Five-run production baseline
+
+The following five consecutive successful routine refreshes were inspected from workflow job logs and artifacts. Counts in different columns have different units and must not be added together.
+
+| Update run | Start UTC | Repositories discovered by search | Unique source candidates | Active / source-health checked | Configs before 30k cap | Light candidates received | Light published | All published | Wall time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `50596723344` | 07:30:30 | 752 | 805 | 326 / 426 | 59,892 | 4,564 | 105 | 2,000 | 28m20s |
+| `50602142278` | 08:30:29 | 651 | 2,173 | 373 / 473 | 59,884 | 4,122 | 126 | 2,000 | 34m47s |
+| `50607839058` | 09:30:30 | 699 | 1,293 | 370 / 470 | 59,880 | 3,901 | 121 | 2,000 | 35m27s |
+| `50613635437` | 10:30:31 | 1,053 | 1,663 | 407 / 507 | 59,863 | 3,460 | 134 | 2,000 | 33m10s |
+| `50619392582` | 11:30:28 | 937 | 1,803 | 380 / 480 | 59,902 | 3,578 | 142 | 2,000 | 32m17s |
+
+Across those five runs:
+
+- All remained at 2,000. Light ranged from 105 to 142 (mean 125.6; median 126), each above the existing minimum of 50. The 200 figure is the selection target/limit, not the minimum viable publication threshold.
+- The five run-level `Full-path validation (10 MiB)` counters sum to 982 / 1,624 (60.47%). Keep this summary metric distinct from the separate 1 MiB and 9 MiB test counters below.
+- The 1 MiB stability counters sum to 1,540 / 1,961 (78.53%). The 9 MiB sustained-transfer counters sum to 982 / 1,203 (81.63%). These describe tests actually run under the current pipeline; they are not regional or global availability rates.
+- Unseen-family coverage summed to 446 / 628 published Light configs (71.02%). Per-run values were 80.0%, 65.9%, 70.2%, 70.9%, and 69.7%.
+- Collection reported 59,863-59,902 configs before the 30,000 global cap. The Light candidate pool received 3,460-4,564 candidates per run.
+- The source registry was at its 10,000-record cap before and after each observed discovery pass. Active sources were 326-407; source-health checks were 426-507; quarantined-source totals were 691-705.
+- Discovery used 16 GitHub search requests per run and rotated query sets. Search returned 651-1,053 repositories; README/tree processing yielded 805-2,173 unique source candidates. These are repository/source units, not proxy-config units.
+- All output diversity in the collection summary was 1,565-1,895 unique hosts and 510-728 IP networks among the 2,000 All configs. No geographic/ISP inference is supported by those central-runner measurements.
+- End-to-end workflow time was 28m20s-35m27s (mean 32m48s; median 33m10s).
+
+Per-run output format counts:
+
+| Update run | All text | All Clash | All sing-box | Light text | Light Clash | Light sing-box |
+|---|---:|---:|---:|---:|---:|---:|
+| `50596723344` | 2,000 | 2,000 | 1,998 | 105 | 105 | 105 |
+| `50602142278` | 2,000 | 2,000 | 1,973 | 126 | 126 | 126 |
+| `50607839058` | 2,000 | 2,000 | 1,981 | 121 | 121 | 121 |
+| `50613635437` | 2,000 | 2,000 | 1,938 | 134 | 134 | 134 |
+| `50619392582` | 2,000 | 2,000 | 1,954 | 142 | 141 | 142 |
+
+All five update runs completed successfully. Their output-preparation steps ran the Base64 mirror check, JSON/count checks, sing-box validation, Clash structural validation, and Mihomo validation. The current snapshot at `d840fc9...` is the output of the last successful run, `50619392582`.
+
+### 13.6 Current learning-data and speed-model baseline
+
+Live files at `main` HEAD:
+
+| File | Current observations |
+|---|---|
+| `subscriptions/light-history.json` | Version 2; 10,000 candidate records. Summed `checks`: 99,161; summed `passes`: 54,427. The arithmetic remainder is 44,734 non-pass checks; it is **not** a reliable V2 failure label because this aggregate format cannot distinguish the required outcome states or test-target failures. |
+| `subscriptions/light-candidate-ledger.json` | 1,996 entries; rows contain `config_id` and `validated_at`. |
+| `subscriptions/light-training.jsonl` | Existing speed-training rows use schema version 3 and feature extraction version 4. A sampled row contains candidate fingerprint, observation/run identifiers, structural features, throughput/duration, and successful strict/transfer/stream labels. |
+| `subscriptions/light-training-stats.json` | Schema version 3, feature extraction version 4; 15,154 speed samples, 206 new samples, 4,487 unique candidates, 71 runs; `speed_model_ready=true`; retention 259,200 seconds. |
+
+The current LightGBM model remains model version 5, a 61-feature GBDT regressor whose target is `log(stream_throughput_kbps)`. The current reader/training path accepts rows with strict, transfer, and stream all passing; it is not a complete negative-outcome dataset. The five sanitized model-evaluation artifacts report acceptance in every run:
+
+| Update run | Relative MAE improvement vs training-median baseline | Top-20% speed lift | Train / holdout rows | Speed samples |
+|---|---:|---:|---:|---:|
+| `50596723344` | 6.23% | 1.353x | 12,651 / 826 | 15,417 |
+| `50602142278` | 5.67% | 1.378x | 12,492 / 827 | 15,381 |
+| `50607839058` | 6.45% | 1.402x | 12,375 / 837 | 15,341 |
+| `50613635437` | 2.96% | 1.387x | 12,311 / 846 | 15,288 |
+| `50619392582` | 5.16% | 1.463x | 12,277 / 858 | 15,216 |
+
+The 72-hour ranking counters in run summaries (15,216-15,417 measurements) differ from the current `light-training-stats.json` count (15,154); they are different report snapshots/definitions and must not be substituted for one another. The speed model is a baseline to preserve, not a proposal to replace.
+
+### 13.7 Phase 0 findings and acceptance status
+
+**Completed in this audit:**
+
+- Re-verified live `main`, created `test` from the exact live main SHA, and re-verified both refs.
+- Read current workflows, collection/build/export/publish entry points, publication tests, and CI trigger filters.
+- Enumerated all eight current subscription outputs, URLs, formats, cadence, current output counts, protocol diversity, and README consumer notes.
+- Documented actual current per-subscription and shared gates/fallbacks without changing them.
+- Collected a five-run production baseline with run IDs, time window, denominators, stage counters, output counts, model metrics, duration, source/host/IP diversity, and API budget observations.
+- Verified both current Base64 outputs exactly match their plain-text counterparts after the existing newline normalization.
+- Confirmed the last completed update run successfully validated and published the current live outputs.
+
+**Not complete / remaining acceptance work:**
+
+- A local working-tree status and full local diff cannot be reported because a local clone was unavailable and DNS resolution for GitHub failed. No claim of a clean local worktree is made.
+- Existing contract tests were inventoried (`test_publication_gate.py`, Clash structural tests, generated-publisher tests, and Light-state-only publisher tests), but this audit did not execute them locally or add dedicated golden fixtures for representative live consumer outputs on `test`.
+- Source-code CI is green at `55c01ed...`; it is not a fresh CI run on `d840fc9...` because the intervening commits are subscription/state-only and the CI push path filter excludes `subscriptions/**`. The successful update run independently ran the production output validators against the current snapshot.
+
+**Phase 0 status: baseline and gate documentation captured; formal acceptance remains pending the reproducible golden/contract test run on `test` and a verified local worktree/diff.** No production behavior changed.
+
+### 13.8 Next action after Phase 0 acceptance
+
+1. Obtain a network-accessible local checkout (or an equivalent CI-capable workspace) of the verified `test` branch. Record `git status --short`, `git diff`, `git diff --cached`, recent commits, and the exact `test` HEAD before editing.
+2. Add/complete golden consumer-contract fixtures for the eight existing outputs and run the existing publication/validator tests plus the full CI-equivalent suite on `test`. Do not edit `main` and do not open a PR.
+3. Close Phase 0 only after those checks are recorded. Then begin Phase 1, Observation Data Architecture V2, as a separate versioned schema/storage path. Keep the v3 speed-training schema and v5 speed model operational through a success-only compatibility adapter.
+4. For V2, preserve all five outcomes (`pass`, `fail`, `not_tested`, `unknown`, `target_unavailable`), stage-level provenance and failure taxonomy, privacy-safe keyed candidate identity, explicit target health, retention/deduplication/volume controls, redaction tests, and the existing speed-model adapter. Do not write raw proxy URIs/credentials or user traffic.
+
+### 13.10 Subsequent test-branch snapshot and divergence check
+
+A later independent commit appeared on test after the fast-forward described in Section 13.9. It was inspected before this handoff write and preserved.
+
+| Item | Verified state immediately before handoff write |
+|---|---|
+| main HEAD | a9a337df3349843df5a62de34423d06e0cc7a54e |
+| test HEAD | 69978fff18a7d37c50f45140251aec1df8a2d842 |
+| test commit parent | d840fc9f7fe964e97c286e1f0b2c155d07bff77a |
+| test commit timestamp/message | 2026-12-20T13:12:21Z; "Update subscriptions and validation state" |
+| test commit changed paths | 13 files, all under subscriptions/; no source, scripts, workflow, or handoff file changed |
+| main/test relationship | Diverged from common parent d840fc9...; one unique commit on each side |
+| test push workflow | Sign commits run 50629645702 completed success; this is not functional CI |
+| handoff path | Absent from both main and test before this commit |
+
+The test-only commit changed subscription and learning-state snapshots. It is retained as existing branch work; it was not overwritten, reset, cherry-picked, or merged with the sibling main snapshot. The current handoff write is based directly on this test HEAD using an expected-SHA lease. The branch divergence is intentional history to preserve and must be reconciled deliberately before any future code integration; do not assume test equals main.
+
+No Update Configs workflow run or functional CI run was associated with test commit 69978fff... in the inspected run data. The successful Sign commits run is not evidence that subscription validators or functional tests passed. No source-code change was made by this snapshot commit. The master baseline for production behavior remains the independently verified main snapshot and run 50625371057 documented in Section 13.9.
+
+
+
+## 14. Mandatory handoff continuity, branch ownership, and phase verification
+
+This section is an operational rule for every future chat, agent, or contributor working on ProxyRift. It overrides any stale "next action" wording in an older handoff snapshot.
+
+### 14.1 Canonical location and branch restriction
+
+1. The sole canonical project handoff is ProxyRift_Roadmap_and_Handoff.md at the repository root on branch test.
+2. Read and update it on test only. Never create this file on main; never copy it to main; never cherry-pick or merge a handoff-only commit to main.
+3. Code and workflow changes are also developed on test, subject to the existing no-PR/no-merge-unless-requested rule. If a later code-only PR is explicitly authorized, exclude the handoff file from that PR.
+4. If main and test diverge, inspect both unique commit ranges and every changed path first. Preserve test-branch work; do not force-reset, overwrite subscription snapshots, or merge divergent refresh snapshots blindly. Reconcile only after reviewing the exact differences and ensuring no unverified changes are lost.
+5. The handoff is intentionally temporary. Keep it on test throughout Phases 0–8 and all required verification. Only after Phase 8's acceptance gate is fully passed and the final report is recorded may the handoff file be deleted from test. It must never be moved to main before or after deletion.
+
+### 14.2 Mandatory start-of-session procedure
+
+At the start of every new chat/session, before editing code or interpreting the next task:
+
+1. Fetch ProxyRift_Roadmap_and_Handoff.md from test and read it in full, including the latest continuity update.
+2. Re-check the live repository: main and test HEAD SHAs, current branch, latest commits, working-tree status, staged and unstaged diffs, tags/releases where relevant, branch protection/rulesets, and relevant Actions/CI runs.
+3. Confirm that the active work branch is test. If using a local worktree, record git status --short, git diff, git diff --cached, and the recent commit log. If no local worktree is available, state that explicitly; do not claim a clean tree.
+4. Re-verify every phase marked complete in this document against the actual code, tests, commit SHA, CI run IDs/results, and any required artifacts. A previous assistant's assertion or a checkbox alone is not proof.
+5. If any earlier acceptance gate no longer passes, its evidence is stale, or a regression is found, reopen that phase and resolve it before progressing to a dependent phase.
+6. Continue the first phase whose acceptance gate is not yet fully verified. Never skip an incomplete phase because the previous chat ended or because later implementation appears attractive.
+
+### 14.3 Mandatory end-of-phase update
+
+At the end of each phase, update this same file on test before declaring the phase complete or moving to the next phase. Include:
+
+- Phase status and a checklist mapping every acceptance criterion to concrete evidence.
+- Exact test HEAD / implementation commit SHA(s), changed files, and whether main remained untouched.
+- Test commands, test counts, pass/fail results, fixtures, and any skipped tests with reasons.
+- Relevant GitHub Actions/CI run IDs, commit SHAs, final conclusions, and links or artifact identifiers.
+- Before/after metrics with definitions, denominators, observation windows, measurement vantage, and uncertainty where relevant. Keep routine refresh metrics separate from engine/model/selection-policy release metrics.
+- Compatibility, security/privacy review, known risks, rollback/fallback state, and unresolved acceptance items.
+- The next phase/action, including any dependency that must be satisfied first.
+
+After updating the file, fetch it back from test, verify the full content and commit SHA, and confirm the same handoff path is absent from main. Do not call a phase complete until its acceptance gate is demonstrably satisfied. If a phase is incomplete, record the remaining work and resume it in the next session.
+
+### 14.4 Current phase gate state
+
+- Phase 0 — IN PROGRESS / acceptance pending. Repository state, subscription inventory, actual current gates/fallbacks, and six-run production baseline are documented in Sections 13.1–13.10. Remaining acceptance work: obtain a network-accessible local checkout or equivalent CI-capable workspace; record worktree status and full diffs; add/complete golden consumer-contract fixtures for the eight existing outputs; run the existing publication/validator tests and full CI-equivalent suite on test; record exact commands/results and commit/CI evidence. No production behavior may change until Phase 0's acceptance gate is fully satisfied.
+- Phase 1 — NOT STARTED. Begin Observation Data Architecture V2 only after Phase 0 is formally closed. Keep it separate from the existing speed-training schema; record both successes and failures with the five distinct outcomes; protect privacy; and prove the current LightGBM speed-training path remains compatible.
+- Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
+
+### 14.5 Final cleanup rule
+
+After Phase 8 is independently verified complete, update this handoff one final time on test with the final commit, tests/CI, scorecard, risks, and rollback status. Then delete ProxyRift_Roadmap_and_Handoff.md from branch test only, in a separate clearly identified cleanup commit. Verify that the file is absent from both test and main. Do not delete it earlier, and do not retain or publish it on main.
+
