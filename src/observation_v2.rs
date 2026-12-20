@@ -596,6 +596,16 @@ pub fn append_jsonl(
         if record.observed_at > now {
             return Err("incoming observation has a future timestamp".to_string());
         }
+        if let Some(existing) = existing_ids.get(&record.observation_id) {
+            if existing != &record {
+                return Err(
+                    "Observation ID collision: identical IDs refer to different records"
+                        .to_string(),
+                );
+            }
+        } else {
+            existing_ids.insert(record.observation_id.clone(), record.clone());
+        }
         if now.saturating_sub(record.observed_at) > RETENTION_SECONDS {
             continue;
         }
@@ -1015,13 +1025,34 @@ mod tests {
             serde_json::to_string(&original).unwrap(),
             serde_json::to_string(&modified).unwrap()
         );
-        fs::write(&path, existing).unwrap();
+        fs::write(&path, existing.clone()).unwrap();
         let new_record = key
             .create_record(test_input("socks5://other.example:1080", now - 1))
             .unwrap();
 
         assert!(append_jsonl(&path, [new_record], now).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 2);
+        assert_eq!(fs::read_to_string(&path).unwrap(), existing);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_rejects_conflicting_reuse_of_expired_observation_ids() {
+        let path = temp_path("expired-collision");
+        let key = test_key(&"x".repeat(48));
+        let now = 1_800_000_000;
+        let original = key
+            .create_record(test_input(
+                "socks5://expired.example:1080",
+                now - RETENTION_SECONDS - 1,
+            ))
+            .unwrap();
+        let mut modified = original.clone();
+        modified.median_latency_ms = Some(75.0);
+        let existing = format!("{}\n", serde_json::to_string(&original).unwrap());
+        fs::write(&path, existing.clone()).unwrap();
+
+        assert!(append_jsonl(&path, [modified], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), existing);
         let _ = fs::remove_file(path);
     }
 
