@@ -2454,10 +2454,9 @@ mod tests {
             target_success_count: Some(0),
             ..ObservationMetadata::default()
         };
-        assert!(
-            key.create_record_with_metadata(input, outage_metadata.clone())
-                .is_err()
-        );
+        assert!(key
+            .create_record_with_metadata(input, outage_metadata.clone())
+            .is_err());
 
         input.successes = 0;
         assert!(key
