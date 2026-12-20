@@ -1647,7 +1647,8 @@ mod tests {
         assert!(super::validate_stage_transitions(&[transport, failure, later]).is_err());
     }
 
-\n    #[test]
+
+    #[test]
     fn rejects_short_hmac_keys() {
         assert!(ObservationKey::from_secret("too-short").is_err());
         assert!(ObservationKey::from_secret(&"a".repeat(32)).is_ok());
