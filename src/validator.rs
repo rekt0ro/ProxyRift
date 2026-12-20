@@ -8105,5 +8105,4 @@ mod tests {
         assert!(redacted.contains("password=<redacted>"));
         assert!(redacted.contains("uuid=<redacted>"));
     }
-
 }
