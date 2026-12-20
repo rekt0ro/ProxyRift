@@ -964,7 +964,10 @@ mod tests {
     fn observation_v2_adapter_never_promotes_non_pass_outcomes() {
         let key = super::ObservationKey::from_secret(&"n".repeat(48)).unwrap();
         let config = "socks5://node.example:1080";
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let features = row("non-pass", now).features;
 
         for outcome in [
@@ -992,10 +995,12 @@ mod tests {
     fn observation_v2_adapter_rejects_out_of_order_stages_across_targets() {
         let key = super::ObservationKey::from_secret(&"o".repeat(48)).unwrap();
         let config = "socks5://node.example:1080";
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let features = row("out-of-order", now).features;
-        let mut records =
-            successful_observation_records(&key, config, "test-run-order", now);
+        let mut records = successful_observation_records(&key, config, "test-run-order", now);
         records[0] = observation_record(
             &key,
             config,
@@ -1015,7 +1020,10 @@ mod tests {
     fn observation_v2_adapter_rejects_mixed_candidates_and_incomplete_feature_maps() {
         let key = super::ObservationKey::from_secret(&"m".repeat(48)).unwrap();
         let config = "socks5://node.example:1080";
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let features = row("mixed", now).features;
         let records = successful_observation_records(&key, config, "test-run-3", now);
 
