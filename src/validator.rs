@@ -1,7 +1,7 @@
 use crate::observation_v2::TargetHealth;
-use blake2::{digest::consts::U32, Blake2b, Digest};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use blake2::{digest::consts::U32, Blake2b, Digest};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use reqwest::Client;
@@ -4698,7 +4698,6 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
     requested.max(1).min(worker_scaled).min(total).max(1)
 }
 
-
 fn target_pool_identity(targets: &HashSet<String>) -> Option<[u8; 32]> {
     if targets.is_empty() {
         return None;
@@ -6313,7 +6312,6 @@ mod tests {
         rate_limited_task.await.unwrap();
         unavailable_only_task.await.unwrap();
     }
-
 
     #[test]
     fn target_pool_identity_is_order_independent_and_membership_sensitive() {

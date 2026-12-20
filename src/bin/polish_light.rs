@@ -877,9 +877,11 @@ fn create_light_observation_record_with_source(
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
         });
-    let target_identity = target_identity
-        .as_deref()
-        .or_else(|| metrics.and_then(|value| value.successful_targets.first()).map(String::as_str));
+    let target_identity = target_identity.as_deref().or_else(|| {
+        metrics
+            .and_then(|value| value.successful_targets.first())
+            .map(String::as_str)
+    });
 
     store.create_record_with_metadata(
         ObservationInput {
