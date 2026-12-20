@@ -1640,8 +1640,7 @@ mod tests {
         append_component, append_jsonl, append_optional_f64, append_optional_u64, backend_as_str,
         failure_category_as_str, FailureCategory, ObservationInput, ObservationKey,
         ObservationMetadata, ObservationOutcome, ObservationStage, ProbeProfile, TargetHealth,
-        TargetProfile,
-        MAX_RECORDS, RETENTION_SECONDS, SCHEMA_VERSION,
+        TargetProfile, MAX_RECORDS, RETENTION_SECONDS, SCHEMA_VERSION,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
