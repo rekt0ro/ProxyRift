@@ -502,9 +502,7 @@ pub fn adapt_observation_v2_speed_row(
             || record.attempts == 0
             || record.successes == 0
             || record.target_count.is_none_or(|count| count == 0)
-            || record
-                .target_success_count
-                .is_none_or(|count| count == 0)
+            || record.target_success_count.is_none_or(|count| count == 0)
         {
             return Ok(None);
         }
@@ -524,11 +522,14 @@ pub fn adapt_observation_v2_speed_row(
     };
     if strict.observed_at > stability.observed_at
         || stability.observed_at > sustained.observed_at
-        || sustained.bytes_transferred.is_none_or(|bytes| bytes < 9 * 1_048_576)
-        || sustained.observed_at > SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| error.to_string())?
-            .as_secs()
+        || sustained
+            .bytes_transferred
+            .is_none_or(|bytes| bytes < 9 * 1_048_576)
+        || sustained.observed_at
+            > SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|error| error.to_string())?
+                .as_secs()
     {
         return Ok(None);
     }
@@ -552,7 +553,10 @@ pub fn adapt_observation_v2_speed_row(
                     })
             })
     {
-        return Err("Observation V2 adapter requires the existing redacted Light feature contract".to_string());
+        return Err(
+            "Observation V2 adapter requires the existing redacted Light feature contract"
+                .to_string(),
+        );
     }
 
     let row = TrainingRow {
@@ -571,7 +575,10 @@ pub fn adapt_observation_v2_speed_row(
         stream_duration_ms,
     };
     if !valid_stored_row(&row.to_value()) {
-        return Err("Observation V2 adapter produced a row outside the legacy Light training contract".to_string());
+        return Err(
+            "Observation V2 adapter produced a row outside the legacy Light training contract"
+                .to_string(),
+        );
     }
     Ok(Some(row))
 }
@@ -769,8 +776,14 @@ mod tests {
                 "https://target.example/sustained",
             ),
         };
-        let (attempts, successes, target_health, failure_category, target_count, target_success_count) =
-            match outcome {
+        let (
+            attempts,
+            successes,
+            target_health,
+            failure_category,
+            target_count,
+            target_success_count,
+        ) = match outcome {
                 super::ObservationOutcome::Pass => (
                     2,
                     2,
@@ -881,12 +894,16 @@ mod tests {
     fn observation_v2_adapter_preserves_only_complete_successful_legacy_rows() {
         let key = super::ObservationKey::from_secret(&"v".repeat(48)).unwrap();
         let config = "vless://user:password@node.example:443?security=tls#private-label";
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let features = row("adapter", now).features;
         let records = successful_observation_records(&key, config, "test-run-1", now);
 
-        let adapted =
-            super::adapt_observation_v2_speed_row(&key, &records, features).unwrap().unwrap();
+        let adapted = super::adapt_observation_v2_speed_row(&key, &records, features)
+            .unwrap()
+            .unwrap();
         assert_eq!(adapted.observed_at, now);
         assert_eq!(adapted.run_id.as_deref(), Some("test-run-1"));
         assert_eq!(adapted.features.len(), FEATURE_COUNT);
@@ -1019,10 +1036,7 @@ mod tests {
 
         let mut incomplete = features;
         incomplete.remove("protocol");
-        assert!(
-            super::adapt_observation_v2_speed_row(&key, &records, incomplete)
-                .is_err()
-        );
+        assert!(super::adapt_observation_v2_speed_row(&key, &records, incomplete).is_err());
     }
 
     #[test]
