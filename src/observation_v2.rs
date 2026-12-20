@@ -146,15 +146,25 @@ impl ObservationKey {
     }
 
     fn sign_hex(&self, domain: &[u8], payload: &[u8]) -> String {
-        let mut message = Vec::with_capacity(domain.len() + payload.len() + 2);
-        message.extend_from_slice(b"ProxyRift Observation V2\0");
-        append_component(&mut message, domain);
-        append_component(&mut message, payload);
-        hex_encode(hmac::sign(&self.key, &message).as_ref())
+        hex_encode(hmac::sign(&self.key, &signing_message(domain, payload)).as_ref())
     }
 
     pub fn key_id(&self) -> &str {
         &self.key_id
+    }
+
+    pub fn verify_record(&self, record: &ObservationRecord) -> Result<(), String> {
+        record.validate()?;
+        if record.key_id != self.key_id {
+            return Err(
+                "Observation store key ID mismatch; use a separate store for each HMAC key ID"
+                    .to_string(),
+            );
+        }
+        let signature = hex_decode(&record.observation_id)?;
+        let message = signing_message(b"observation-id", &record.identity_bytes());
+        hmac::verify(&self.key, &message, &signature)
+            .map_err(|_| "Observation record HMAC verification failed".to_string())
     }
 
     pub fn candidate_fingerprint(&self, config: &str) -> String {
@@ -215,54 +225,11 @@ impl ObservationKey {
             return Err("Observation run ID contains unsupported characters".to_string());
         }
 
-        let mut identity = Vec::new();
-        append_component(&mut identity, candidate_fingerprint.as_bytes());
-        let has_provenance = source_fingerprint.is_some()
-            || target_fingerprint.is_some()
-            || pipeline_version.is_some()
-            || validator_version.is_some()
-            || model_version.is_some()
-            || target_version.is_some()
-            || input.probe_profile.is_some();
-        if has_provenance {
-            append_optional_str(&mut identity, source_fingerprint.as_deref());
-            append_optional_str(&mut identity, target_fingerprint.as_deref());
-            append_optional_str(&mut identity, pipeline_version.as_deref());
-            append_optional_str(&mut identity, validator_version.as_deref());
-            append_optional_str(&mut identity, model_version.as_deref());
-            append_optional_str(&mut identity, target_version.as_deref());
-            append_optional_str(&mut identity, input.probe_profile.map(ProbeProfile::as_str));
-        }
-        append_component(&mut identity, run_id.as_deref().unwrap_or("").as_bytes());
-        append_component(&mut identity, input.stage.as_str().as_bytes());
-        append_component(&mut identity, input.outcome.as_str().as_bytes());
-        append_component(&mut identity, input.target_profile.as_str().as_bytes());
-        append_component(&mut identity, input.target_health.as_str().as_bytes());
-        append_component(&mut identity, backend_as_str(input.backend).as_bytes());
-        append_component(
-            &mut identity,
-            protocol_from_config(input.config).as_str().as_bytes(),
-        );
-        append_component(
-            &mut identity,
-            failure_category_as_str(input.failure_category).as_bytes(),
-        );
-        append_component(&mut identity, &input.observed_at.to_be_bytes());
-        append_component(&mut identity, &input.attempt_index.to_be_bytes());
-        append_component(&mut identity, &input.attempts.to_be_bytes());
-        append_component(&mut identity, &input.successes.to_be_bytes());
-        append_optional_f64(&mut identity, input.median_latency_ms);
-        append_optional_f64(&mut identity, input.jitter_ms);
-        append_optional_f64(&mut identity, input.throughput_kbps);
-        append_optional_u64(&mut identity, input.bytes_transferred);
-        append_optional_f64(&mut identity, input.duration_ms);
-        let observation_id = self.sign_hex(b"observation-id", &identity);
-
         let protocol = protocol_from_config(input.config);
-        let record = ObservationRecord {
+        let mut record = ObservationRecord {
             schema_version: SCHEMA_VERSION,
             key_id: self.key_id.clone(),
-            observation_id,
+            observation_id: String::new(),
             candidate_fingerprint,
             source_fingerprint,
             target_fingerprint,
@@ -289,6 +256,7 @@ impl ObservationKey {
             bytes_transferred: input.bytes_transferred,
             duration_ms: input.duration_ms,
         };
+        record.observation_id = self.sign_hex(b"observation-id", &record.identity_bytes());
         record.validate()?;
         Ok(record)
     }
@@ -355,6 +323,48 @@ pub struct ObservationRecord {
 }
 
 impl ObservationRecord {
+    fn identity_bytes(&self) -> Vec<u8> {
+        let mut identity = Vec::new();
+        append_component(&mut identity, self.candidate_fingerprint.as_bytes());
+        let has_provenance = self.source_fingerprint.is_some()
+            || self.target_fingerprint.is_some()
+            || self.pipeline_version.is_some()
+            || self.validator_version.is_some()
+            || self.model_version.is_some()
+            || self.target_version.is_some()
+            || self.probe_profile.is_some();
+        if has_provenance {
+            append_optional_str(&mut identity, self.source_fingerprint.as_deref());
+            append_optional_str(&mut identity, self.target_fingerprint.as_deref());
+            append_optional_str(&mut identity, self.pipeline_version.as_deref());
+            append_optional_str(&mut identity, self.validator_version.as_deref());
+            append_optional_str(&mut identity, self.model_version.as_deref());
+            append_optional_str(&mut identity, self.target_version.as_deref());
+            append_optional_str(&mut identity, self.probe_profile.map(ProbeProfile::as_str));
+        }
+        append_component(&mut identity, self.run_id.as_deref().unwrap_or("").as_bytes());
+        append_component(&mut identity, self.stage.as_str().as_bytes());
+        append_component(&mut identity, self.outcome.as_str().as_bytes());
+        append_component(&mut identity, self.target_profile.as_str().as_bytes());
+        append_component(&mut identity, self.target_health.as_str().as_bytes());
+        append_component(&mut identity, backend_as_str(self.backend).as_bytes());
+        append_component(&mut identity, self.protocol.as_str().as_bytes());
+        append_component(
+            &mut identity,
+            failure_category_as_str(self.failure_category).as_bytes(),
+        );
+        append_component(&mut identity, &self.observed_at.to_be_bytes());
+        append_component(&mut identity, &self.attempt_index.to_be_bytes());
+        append_component(&mut identity, &self.attempts.to_be_bytes());
+        append_component(&mut identity, &self.successes.to_be_bytes());
+        append_optional_f64(&mut identity, self.median_latency_ms);
+        append_optional_f64(&mut identity, self.jitter_ms);
+        append_optional_f64(&mut identity, self.throughput_kbps);
+        append_optional_u64(&mut identity, self.bytes_transferred);
+        append_optional_f64(&mut identity, self.duration_ms);
+        identity
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(format!(
@@ -699,6 +709,7 @@ pub fn protocol_from_config(config: &str) -> Protocol {
 
 pub fn append_jsonl(
     path: &Path,
+    key: &ObservationKey,
     records: impl IntoIterator<Item = ObservationRecord>,
     now: u64,
 ) -> Result<usize, String> {
@@ -729,7 +740,7 @@ pub fn append_jsonl(
             let record = serde_json::from_str::<ObservationRecord>(line).map_err(|error| {
                 format!("invalid observation record on line {}: {error}", index + 1)
             })?;
-            record.validate().map_err(|error| {
+            key.verify_record(&record).map_err(|error| {
                 format!("invalid observation record on line {}: {error}", index + 1)
             })?;
             if record.observed_at > now {
@@ -756,7 +767,7 @@ pub fn append_jsonl(
 
     let mut incoming_ids = std::collections::HashSet::new();
     for record in records {
-        record.validate()?;
+        key.verify_record(&record)?;
         if record.observed_at > now {
             return Err("incoming observation has a future timestamp".to_string());
         }
@@ -901,6 +912,30 @@ fn append_component(output: &mut Vec<u8>, value: &[u8]) {
 
 fn is_hex(value: &str, expected_length: usize) -> bool {
     value.len() == expected_length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn signing_message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(domain.len() + payload.len() + 2);
+    message.extend_from_slice(b"ProxyRift Observation V2\0");
+    append_component(&mut message, domain);
+    append_component(&mut message, payload);
+    message
+}
+
+fn hex_decode(value: &str) -> Result<Vec<u8>, String> {
+    if value.len() % 2 != 0 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Observation signature is not valid hexadecimal".to_string());
+    }
+    value
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair)
+                .map_err(|_| "Observation signature is not valid hexadecimal".to_string())?;
+            u8::from_str_radix(pair, 16)
+                .map_err(|_| "Observation signature is not valid hexadecimal".to_string())
+        })
+        .collect()
 }
 
 fn hex_encode(value: &[u8]) -> String {
@@ -1368,6 +1403,67 @@ mod tests {
     }
 
     #[test]
+    fn record_verification_rejects_tampering_and_wrong_keys() {
+        let key = test_key(&"h".repeat(48));
+        let other_key = test_key(&"j".repeat(48));
+        let record = key
+            .create_record(test_input("socks5://node.example:1080", 1_800_000_000))
+            .unwrap();
+
+        key.verify_record(&record).unwrap();
+        assert!(other_key.verify_record(&record).is_err());
+
+        let mut tampered_field = record.clone();
+        tampered_field.target_profile = TargetProfile::None;
+        assert!(key.verify_record(&tampered_field).is_err());
+
+        let mut tampered_id = record;
+        let replacement = if tampered_id.observation_id.starts_with('0') {
+            '1'
+        } else {
+            '0'
+        };
+        tampered_id.observation_id.replace_range(0..1, &replacement.to_string());
+        assert!(key.verify_record(&tampered_id).is_err());
+    }
+
+    #[test]
+    fn append_rejects_tampered_existing_records_without_mutating_store() {
+        let path = temp_path("tampered-existing");
+        let key = test_key(&"t".repeat(48));
+        let mut tampered = key
+            .create_record(test_input("socks5://node.example:1080", 1_800_000_000))
+            .unwrap();
+        tampered.target_profile = TargetProfile::None;
+        let original_body = format!("{}\n", serde_json::to_string(&tampered).unwrap());
+        fs::write(&path, &original_body).unwrap();
+
+        assert!(append_jsonl(&path, &key, [], 1_800_000_000).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn append_rejects_mixed_hmac_key_ids_without_mutating_store() {
+        let path = temp_path("key-rotation");
+        let old_key = test_key(&"a".repeat(48));
+        let new_key = test_key(&"b".repeat(48));
+        let now = 1_800_000_000;
+        let old_record = old_key
+            .create_record(test_input("socks5://old.example:1080", now - 1))
+            .unwrap();
+        append_jsonl(&path, &old_key, [old_record], now).unwrap();
+        let original_body = fs::read_to_string(&path).unwrap();
+        let new_record = new_key
+            .create_record(test_input("socks5://new.example:1080", now - 1))
+            .unwrap();
+
+        assert!(append_jsonl(&path, &new_key, [new_record], now).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn append_rejects_reused_ids_with_modified_payloads() {
         let path = temp_path("collision");
         let key = test_key(&"x".repeat(48));
@@ -1375,12 +1471,12 @@ mod tests {
         let original = key
             .create_record(test_input("socks5://node.example:1080", now - 1))
             .unwrap();
-        assert_eq!(append_jsonl(&path, [original.clone()], now).unwrap(), 1);
+        assert_eq!(append_jsonl(&path, &key, [original.clone()], now).unwrap(), 1);
         let original_body = fs::read_to_string(&path).unwrap();
 
         let mut modified = original;
         modified.median_latency_ms = Some(75.0);
-        assert!(append_jsonl(&path, [modified], now).is_err());
+        assert!(append_jsonl(&path, &key, [modified], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
         let _ = fs::remove_file(path);
     }
@@ -1405,7 +1501,7 @@ mod tests {
             .create_record(test_input("socks5://other.example:1080", now - 1))
             .unwrap();
 
-        assert!(append_jsonl(&path, [new_record], now).is_err());
+        assert!(append_jsonl(&path, &key, [new_record], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), existing);
         let _ = fs::remove_file(path);
     }
@@ -1426,7 +1522,7 @@ mod tests {
         let existing = format!("{}\n", serde_json::to_string(&original).unwrap());
         fs::write(&path, existing.clone()).unwrap();
 
-        assert!(append_jsonl(&path, [modified], now).is_err());
+        assert!(append_jsonl(&path, &key, [modified], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), existing);
         let _ = fs::remove_file(path);
     }
@@ -1439,13 +1535,13 @@ mod tests {
         let current = key
             .create_record(test_input("socks5://current.example:1080", now - 1))
             .unwrap();
-        assert_eq!(append_jsonl(&path, [current], now).unwrap(), 1);
+        assert_eq!(append_jsonl(&path, &key, [current], now).unwrap(), 1);
         let original_body = fs::read_to_string(&path).unwrap();
 
         let future = key
             .create_record(test_input("socks5://future.example:1080", now + 1))
             .unwrap();
-        assert!(append_jsonl(&path, [future], now).is_err());
+        assert!(append_jsonl(&path, &key, [future], now).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original_body);
         let _ = fs::remove_file(path);
     }
@@ -1453,9 +1549,10 @@ mod tests {
     #[test]
     fn append_rejects_oversized_existing_store_without_mutating_it() {
         let path = temp_path("oversized");
+        let key = test_key(&"o".repeat(48));
         let file = fs::File::create(&path).unwrap();
         file.set_len(super::MAX_STORE_BYTES + 1).unwrap();
-        assert!(append_jsonl(&path, [], 1_800_000_000).is_err());
+        assert!(append_jsonl(&path, &key, [], 1_800_000_000).is_err());
         assert_eq!(
             fs::metadata(&path).unwrap().len(),
             super::MAX_STORE_BYTES + 1
@@ -1478,7 +1575,7 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(
-            append_jsonl(&path, [old, current.clone(), current.clone()], now).unwrap(),
+            append_jsonl(&path, &key, [old, current.clone(), current.clone()], now).unwrap(),
             1
         );
         let body = fs::read_to_string(&path).unwrap();
@@ -1501,7 +1598,7 @@ mod tests {
                 key.create_record(input).unwrap()
             })
             .collect::<Vec<_>>();
-        let accepted = append_jsonl(&path, records, now).unwrap();
+        let accepted = append_jsonl(&path, &key, records, now).unwrap();
         assert_eq!(accepted, MAX_RECORDS);
         assert_eq!(
             fs::read_to_string(&path).unwrap().lines().count(),
@@ -1518,7 +1615,7 @@ mod tests {
         let record = key
             .create_record(test_input("socks5://node.example:1080", 1_800_000_000))
             .unwrap();
-        assert!(append_jsonl(&path, [record], 1_800_000_000).is_err());
+        assert!(append_jsonl(&path, &key, [record], 1_800_000_000).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{invalid json}\n");
         let _ = fs::remove_file(path);
     }
