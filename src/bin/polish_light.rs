@@ -877,8 +877,7 @@ fn create_light_observation_record_with_source(
                 .map(String::as_str),
             pipeline_version: Some("2"),
             validator_version: Some("2"),
-            model_version: (stage == ObservationStage::PublicationEligibility)
-                .then_some("lightgbm-v5"),
+            model_version: None,
             target_version: None,
             probe_profile,
             run_id: Some(run_id),
@@ -5447,11 +5446,11 @@ mod tests {
         selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, LightGbmScores,
-        ProxyMetrics, TransferConcurrencyState, TransferTargetState,
+        update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
+        FailureCategory, LightBackend, LightGbmScores, ObservationOutcome, ProxyMetrics,
+        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
-        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES, TargetHealthEvidence,
-        TargetHealth, ObservationOutcome, FailureCategory, EvidenceKind,
+        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
