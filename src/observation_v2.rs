@@ -1445,6 +1445,7 @@ impl StoreLock {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .map_err(|error| {
                 format!(
