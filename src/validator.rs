@@ -1,4 +1,5 @@
 use crate::observation_v2::TargetHealth;
+use blake2::{digest::consts::U32, Blake2b, Digest};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use futures::stream::{self, StreamExt};
@@ -4697,6 +4698,24 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
     requested.max(1).min(worker_scaled).min(total).max(1)
 }
 
+
+fn target_pool_identity(targets: &HashSet<String>) -> Option<[u8; 32]> {
+    if targets.is_empty() {
+        return None;
+    }
+    let mut sorted = targets.iter().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let mut hasher = Blake2b::<U32>::new();
+    for target in sorted {
+        hasher.update((target.len() as u64).to_be_bytes());
+        hasher.update(target.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut identity = [0u8; 32];
+    identity.copy_from_slice(digest.as_slice());
+    Some(identity)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TargetHealthEvidence {
     pub health: TargetHealth,
@@ -4705,6 +4724,7 @@ pub struct TargetHealthEvidence {
     pub unavailable_count: usize,
     pub unknown_count: usize,
     pub rate_limited_count: usize,
+    pub target_identity: Option<[u8; 32]>,
 }
 
 impl TargetHealthEvidence {
@@ -4714,6 +4734,7 @@ impl TargetHealthEvidence {
         unavailable_count: usize,
         unknown_count: usize,
         rate_limited_count: usize,
+        target_identity: Option<[u8; 32]>,
     ) -> Self {
         let health = if target_count > 0
             && target_success_count == target_count
@@ -4733,6 +4754,7 @@ impl TargetHealthEvidence {
             unavailable_count,
             unknown_count,
             rate_limited_count,
+            target_identity,
         }
     }
 }
@@ -4755,8 +4777,9 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
         }
     }
 
+    let target_identity = target_pool_identity(&seen);
     if target_count == 0 {
-        return TargetHealthEvidence::from_counts(0, 0, 0, 0, 0);
+        return TargetHealthEvidence::from_counts(0, 0, 0, 0, 0, None);
     }
 
     let client = match Client::builder()
@@ -4767,7 +4790,14 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
     {
         Ok(client) => client,
         Err(_) => {
-            return TargetHealthEvidence::from_counts(target_count, 0, 0, target_count, 0);
+            return TargetHealthEvidence::from_counts(
+                target_count,
+                0,
+                0,
+                target_count,
+                0,
+                target_identity,
+            );
         }
     };
 
@@ -4819,6 +4849,7 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
         unavailable_count,
         unknown_count,
         rate_limited_count,
+        target_identity,
     )
 }
 
@@ -6253,6 +6284,7 @@ mod tests {
         assert_eq!(mixed.target_success_count, 1);
         assert_eq!(mixed.unavailable_count, 2);
         assert_eq!(mixed.rate_limited_count, 1);
+        assert!(mixed.target_identity.is_some());
 
         let (unavailable_only_url, unavailable_only_task) = serve_target_status(503).await;
         let unavailable = inspect_target_health(&[unavailable_only_url.as_str()]).await;
@@ -6263,6 +6295,7 @@ mod tests {
         assert_eq!(unavailable.target_count, 1);
         assert_eq!(unavailable.target_success_count, 0);
         assert_eq!(unavailable.unavailable_count, 1);
+        assert!(unavailable.target_identity.is_some());
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -6273,11 +6306,35 @@ mod tests {
         assert_eq!(unknown.target_count, 1);
         assert_eq!(unknown.unknown_count, 1);
         assert_eq!(unknown.unavailable_count, 0);
+        assert!(unknown.target_identity.is_some());
 
         healthy_task.await.unwrap();
         unavailable_task.await.unwrap();
         rate_limited_task.await.unwrap();
         unavailable_only_task.await.unwrap();
+    }
+
+
+    #[test]
+    fn target_pool_identity_is_order_independent_and_membership_sensitive() {
+        let first = HashSet::from([
+            "https://first.invalid/".to_string(),
+            "https://second.invalid/".to_string(),
+        ]);
+        let reordered = HashSet::from([
+            "https://second.invalid/".to_string(),
+            "https://first.invalid/".to_string(),
+        ]);
+        let changed = HashSet::from([
+            "https://first.invalid/".to_string(),
+            "https://third.invalid/".to_string(),
+        ]);
+
+        assert_eq!(
+            target_pool_identity(&first),
+            target_pool_identity(&reordered)
+        );
+        assert_ne!(target_pool_identity(&first), target_pool_identity(&changed));
     }
 
     #[test]

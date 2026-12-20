@@ -1149,17 +1149,14 @@ fn port_bucket(port: Option<u16>) -> Option<PortBucket> {
 }
 
 pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), String> {
-    let mut groups = HashMap::<
-        (String, Option<String>, Option<String>, Option<String>, u32),
-        Vec<&ObservationRecord>,
-    >::new();
+    let mut groups =
+        HashMap::<(String, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
     for record in records {
         record.validate()?;
         groups
             .entry((
                 record.candidate_fingerprint.clone(),
                 record.source_fingerprint.clone(),
-                record.target_fingerprint.clone(),
                 record.run_id.clone(),
                 record.attempt_index,
             ))
@@ -2027,11 +2024,13 @@ mod tests {
         let mut first = test_input(config, 1_800_000_000);
         first.stage = ObservationStage::TransportReachability;
         first.target_profile = TargetProfile::None;
+        first.target_identity = Some("https://target-a.invalid/".into());
         let transport = key.create_record(first).unwrap();
 
         let mut second = test_input(config, 1_800_000_001);
         second.stage = ObservationStage::HttpHandshake;
         second.target_profile = TargetProfile::HttpHandshakePrimary;
+        second.target_identity = Some("https://target-b.invalid/".into());
         let handshake = key.create_record(second).unwrap();
         assert!(super::validate_stage_transitions(&[transport.clone(), handshake.clone()]).is_ok());
         assert!(super::validate_stage_transitions(&[handshake.clone(), transport.clone()]).is_ok());
@@ -2042,10 +2041,12 @@ mod tests {
         failure_input.successes = 0;
         failure_input.target_health = TargetHealth::Healthy;
         failure_input.failure_category = Some(FailureCategory::ProxyTimeout);
+        failure_input.target_identity = Some("https://target-b.invalid/".into());
         let failure = key.create_record(failure_input).unwrap();
 
         let mut later_input = test_input(config, 1_800_000_002);
         later_input.stage = ObservationStage::LightPrecheck;
+        later_input.target_identity = Some("https://target-c.invalid/".into());
         let later = key.create_record(later_input).unwrap();
         assert!(super::validate_stage_transitions(&[transport, failure, later]).is_err());
 

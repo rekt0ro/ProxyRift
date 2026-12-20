@@ -634,6 +634,7 @@ fn observation_metric_count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn create_light_observation_record(
     store: &ObservationStore,
@@ -868,13 +869,23 @@ fn create_light_observation_record_with_source(
         probe_vantage.cloned()
     };
 
+    let target_identity = target_health_evidence
+        .and_then(|value| value.target_identity)
+        .map(|identity| {
+            identity
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+    let target_identity = target_identity
+        .as_deref()
+        .or_else(|| metrics.and_then(|value| value.successful_targets.first()).map(String::as_str));
+
     store.create_record_with_metadata(
         ObservationInput {
             config,
             source_identity,
-            target_identity: metrics
-                .and_then(|value| value.successful_targets.first())
-                .map(String::as_str),
+            target_identity,
             pipeline_version: Some("2"),
             validator_version: Some("2"),
             model_version: None,
@@ -6958,6 +6969,7 @@ mod tests {
             unavailable_count: 0,
             unknown_count: 0,
             rate_limited_count: 0,
+            target_identity: Some([1; 32]),
         };
         let unavailable = TargetHealthEvidence {
             health: TargetHealth::Unavailable,
@@ -6966,6 +6978,7 @@ mod tests {
             unavailable_count: 2,
             unknown_count: 0,
             rate_limited_count: 1,
+            target_identity: Some([2; 32]),
         };
         let unknown = TargetHealthEvidence {
             health: TargetHealth::Unknown,
@@ -6974,6 +6987,7 @@ mod tests {
             unavailable_count: 1,
             unknown_count: 1,
             rate_limited_count: 0,
+            target_identity: Some([3; 32]),
         };
 
         assert_eq!(
@@ -7183,6 +7197,7 @@ mod tests {
             unavailable_count: 1,
             unknown_count: 1,
             rate_limited_count: 0,
+            target_identity: Some([4; 32]),
         };
         let unknown = super::create_light_observation_record(
             &store,
@@ -7228,6 +7243,7 @@ mod tests {
             unavailable_count: 0,
             unknown_count: 0,
             rate_limited_count: 0,
+            target_identity: Some([5; 32]),
         };
         let failed = super::create_light_observation_record(
             &store,
@@ -7273,6 +7289,7 @@ mod tests {
             unavailable_count: 4,
             unknown_count: 0,
             rate_limited_count: 1,
+            target_identity: Some([6; 32]),
         };
         let target_unavailable = super::create_light_observation_record(
             &store,
@@ -7371,6 +7388,7 @@ mod tests {
         assert_eq!(unknown_record.attempts, 1);
         assert_eq!(unknown_record.target_count, Some(2));
         assert_eq!(unknown_record.target_success_count, Some(0));
+        assert!(unknown_record.target_fingerprint.is_some());
 
         let failed_record = stored
             .iter()
@@ -7387,6 +7405,7 @@ mod tests {
         );
         assert_eq!(failed_record.target_count, Some(4));
         assert_eq!(failed_record.target_success_count, Some(4));
+        assert!(failed_record.target_fingerprint.is_some());
 
         let unavailable_record = stored
             .iter()
@@ -7408,6 +7427,7 @@ mod tests {
         assert_eq!(unavailable_record.attempts, 0);
         assert_eq!(unavailable_record.target_count, Some(4));
         assert_eq!(unavailable_record.target_success_count, Some(0));
+        assert!(unavailable_record.target_fingerprint.is_some());
         assert!(stored
             .iter()
             .filter(|record| {
