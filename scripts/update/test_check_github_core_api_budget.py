@@ -1,5 +1,6 @@
 import os
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -53,8 +54,8 @@ class CoreApiBudgetTests(unittest.TestCase):
                     return_value=(1500, 5000, 12345),
                 ):
                     self.assertEqual(budget.main(), 0)
-            output_text = open(output, encoding="utf-8").read()
-            summary_text = open(summary, encoding="utf-8").read()
+            output_text = Path(output).read_text(encoding="utf-8")
+            summary_text = Path(summary).read_text(encoding="utf-8")
             self.assertIn("allowed=true", output_text)
             self.assertIn("remaining=1500", output_text)
             self.assertIn("Result: available", summary_text)
@@ -71,7 +72,7 @@ class CoreApiBudgetTests(unittest.TestCase):
             with mock.patch.dict(os.environ, environment, clear=True):
                 with mock.patch.object(budget, "fetch_core_rate_limit", return_value=None):
                     self.assertEqual(budget.main(), 0)
-            output_text = open(output, encoding="utf-8").read()
+            output_text = Path(output).read_text(encoding="utf-8")
             self.assertIn("allowed=false", output_text)
             self.assertIn("remaining=None", output_text)
 

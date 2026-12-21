@@ -30,10 +30,16 @@ abort "End-to-end benchmark must reserve a complete discovery-run Core API budge
     e2e_preflight.dig("env", "PROXYRIFT_GITHUB_CORE_REQUIRED") == "1400" &&
     e2e_preflight.dig("run") == "python3 scripts/update/check_github_core_api_budget.py"
 
-%w[Install native LightGBM runtime Build source discovery binary Run five discovery rounds without publishing].each do |name|
+[
+  "Install native LightGBM runtime",
+  "Build source discovery binary",
+  "Run five discovery rounds without publishing",
+].each do |name|
   step = validate_steps.find { |item| item["name"] == name }
-  abort "Five-round benchmark step must be gated by the Core API preflight" unless
-    step && step["if"] == "steps.core-api-budget.outputs.allowed == 'true'"
+  condition = step&.fetch("if", nil)
+  unless condition.to_s.strip == "steps.core-api-budget.outputs.allowed == 'true'"
+    abort "Five-round benchmark step #{name.inspect} must be gated by the Core API preflight; found #{condition.inspect}"
+  end
 end
 
 %w[Prepare validation environment Create isolated benchmark worktree Discover subscription sources Collect and transport-test configs Run Light validation through 9 MiB sustained stream Write aggregate-only benchmark report].each do |name|

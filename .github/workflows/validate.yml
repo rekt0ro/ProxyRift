@@ -93,6 +93,9 @@ jobs:
 
       - name: Set up Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.version }}
+          components: clippy,rustfmt
 
       - name: Record Rust version
         id: rust-version
@@ -373,8 +376,19 @@ jobs:
           PROXYRIFT_GITHUB_CORE_REQUIRED: "2000"
         run: python3 scripts/update/check_github_core_api_budget.py
 
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          [[ "$version" =~ ^1\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.version }}
+          components: clippy,rustfmt
 
       - name: Restore Rust registry cache
         uses: actions/cache/restore@v6.1.0
