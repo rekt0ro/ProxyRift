@@ -1766,7 +1766,7 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 
 #### Remaining Phase 3 acceptance work
 
-1. Add a separate read-only end-to-end benchmark that measures source attribution through collection and the 9 MiB Light sustained-stream stage. Capture unique usable configs, fractional source credit, exclusive/shared passes, and final selected yield with explicit denominators and sample windows. Do not invoke the production Update Configs workflow, generate a publication commit, or publish subscriptions.
+1. Run the separate read-only end-to-end benchmark workflow across comparable windows. The workflow is now implemented in `.github/workflows/phase3-usable-yield-benchmark.yml`; the first signed-SHA run is recorded in §14.19. One run is diagnostic only. Capture unique usable configs, fractional source credit, exclusive/shared pass, and final selected yield with explicit denominators across multiple runs. Do not invoke the production Update Configs workflow, generate a publication commit, or publish subscriptions.
 2. Run comparable multi-round windows and retain separate denominators for discovery candidates, tested configs, 9 MiB passes, and final selected outputs. Do not infer usable yield from repository or path counts.
 3. Validate source freshness/content-change probes, reversible quarantine and recovery, pruning, and source/repository diversity using measured multi-run evidence. Do not add repository, family, age, or transport quotas from discovery-only data.
 4. Keep Phase 4 blocked until Phase 3 independently satisfies its acceptance gate with usable-yield and source-quality evidence.
@@ -1777,3 +1777,27 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 - No PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated by this continuation. The independent automatic production refresh described above updated generated `subscriptions/*` state on `main`; this continuation neither initiated nor modified that process. Existing consumer contracts were not changed.
 - The all-phases deployment freeze remains ACTIVE. Phase 3 is not accepted; Phase 4 remains blocked.
 - No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
+
+
+### 14.19 Read-only end-to-end Phase 3 benchmark workflow — 2026-12-22
+
+#### Workflow and isolation
+
+- Added `.github/workflows/phase3-usable-yield-benchmark.yml` on `test`. A push run requires the explicit commit-message marker `[phase3-usable-yield-benchmark]`; a `workflow_dispatch` event is also declared and the job is constrained to `refs/heads/test`.
+- The job has `contents: read` permission only. It prepares the pinned validation environment, checks out the exact run SHA into a separate scratch worktree, copies only the required binaries, then runs `discover_sources`, `ProxyRift` collection/transport tests, and `scripts/update/build_light_subscription.py` with the 200-config Light target and existing 50-config minimum.
+- All discovery, collection, registry, candidate-map, training/history, and Light output writes occur in the scratch worktree or `/tmp/proxyrift`. The job does not invoke `prepare_published_outputs.py`, `publish_generated_changes.py`, or the production Update Configs workflow. It has no repository write permission and creates no commit.
+- The only uploaded artifact is an aggregate JSON report with run SHA, run number, funnel counts, Light validation counts, unique sustained tested/passed counts, and per-source fractional/exclusive/shared attribution totals. It explicitly rejects URI/credential-like output and has seven-day retention. Raw logs, source URLs, source/config maps, registry contents, proxy configs, and subscription files are not uploaded. Scratch and temporary data are removed at job end.
+- Concurrency is scoped to the benchmark job (commit `23b5fe56c703d37c3eadefeddccca4fb05a4e288`), so ordinary non-marker pushes that skip the job do not cancel an active benchmark. A later explicit benchmark run supersedes an earlier one.
+
+#### First end-to-end run
+
+- Workflow run [`50911626027`](https://github.com/rekt0ro/ProxyRift/actions/runs/50911626027) is running on signed, verified implementation SHA `07860ec8e326ccebc0759a2514e91186970aa5b6`.
+- Environment preparation and isolated-worktree creation passed; `discover_sources` completed successfully. The collection/transport-test step was still running at the time of this handoff update; Light validation and aggregate-report creation had not yet run.
+- No end-to-end usable-yield measurements are claimed yet. This is a single run, not multi-run Phase 3 acceptance evidence.
+- Standard CI for the subsequent concurrency-scope commit is still running. Shell syntax, workflow/composite-action YAML, Python syntax, and the Python test suite have passed in run [`50912230909`](https://github.com/rekt0ro/ProxyRift/actions/runs/50912230909); remaining Rust/export/clean-worktree gates were still in progress at this update.
+
+#### Acceptance state
+
+- Keep Phase 3 IN PROGRESS until the aggregate report is available and several comparable end-to-end runs establish discovery-to-9-MiB yield, fractional source attribution, exclusive/shared pass behavior, and final selected yield.
+- Keep source freshness/content-change probes, reversible quarantine/recovery, pruning, and multi-run source/repository diversity validation outstanding. Do not tune quotas or ranking using a single run.
+- Phase 4 remains blocked. The rollout freeze and no-promotion rule remain unchanged.
