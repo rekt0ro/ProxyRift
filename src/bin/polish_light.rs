@@ -8561,7 +8561,9 @@ mod tests {
         assert_eq!(stream_record.target_success_count, Some(1));
         let strict_record = stored
             .iter()
-            .find(|record| record.stage == ObservationStage::StrictValidation)
+            .find(|record| {
+                record.stage == ObservationStage::StrictValidation && record.attempt_index == 0
+            })
             .unwrap();
         assert_eq!(strict_record.outcome, ObservationOutcome::Unknown);
         assert_eq!(
@@ -8575,7 +8577,9 @@ mod tests {
 
         let reconnect_record = stored
             .iter()
-            .find(|record| record.stage == ObservationStage::Reconnect)
+            .find(|record| {
+                record.stage == ObservationStage::Reconnect && record.attempt_index == 0
+            })
             .unwrap();
         assert_eq!(reconnect_record.outcome, ObservationOutcome::Pass);
         assert_eq!(
