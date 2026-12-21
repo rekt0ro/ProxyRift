@@ -5667,10 +5667,8 @@ mod transport_observation_tests {
 
     #[test]
     fn deferred_transport_candidates_remain_eligible_for_http_handshake() {
-        let deferred =
-            "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=quic";
-        let rejected =
-            "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=quic";
+        let deferred = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=quic";
+        let rejected = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=quic";
         let http_candidate_keys = HashSet::from([dedup_key(deferred)]);
         assert!(http_candidate_is_eligible(deferred, &http_candidate_keys));
         assert!(!http_candidate_is_eligible(rejected, &http_candidate_keys));
