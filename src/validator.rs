@@ -6270,7 +6270,10 @@ mod tests {
         assert_eq!(quorum.health, crate::observation_v2::TargetHealth::Healthy);
 
         let insufficient = TargetHealthEvidence::from_counts(3, 1, 1, 1, 0, None);
-        assert_eq!(insufficient.health, crate::observation_v2::TargetHealth::Unknown);
+        assert_eq!(
+            insufficient.health,
+            crate::observation_v2::TargetHealth::Unknown
+        );
 
         let single = TargetHealthEvidence::from_counts(1, 1, 0, 0, 0, None);
         assert_eq!(single.health, crate::observation_v2::TargetHealth::Unknown);
@@ -6287,12 +6290,14 @@ mod tests {
         let (target_url, target_task) = serve_target_status(204).await;
         let alternate_path = format!("{target_url}alternate");
 
-        let evidence =
-            inspect_target_health(&[target_url.as_str(), alternate_path.as_str()]).await;
+        let evidence = inspect_target_health(&[target_url.as_str(), alternate_path.as_str()]).await;
 
         assert_eq!(evidence.target_count, 1);
         assert_eq!(evidence.target_success_count, 1);
-        assert_eq!(evidence.health, crate::observation_v2::TargetHealth::Unknown);
+        assert_eq!(
+            evidence.health,
+            crate::observation_v2::TargetHealth::Unknown
+        );
         assert!(evidence.target_identity.is_some());
 
         target_task.await.unwrap();
