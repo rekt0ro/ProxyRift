@@ -4740,8 +4740,7 @@ async fn validate_clients_with_target_pool_inner(
         })
         .collect::<Vec<_>>();
 
-    if let (Some(candidate_configs), Some(evidence)) = (candidate_configs, diagnostics)
-    {
+    if let (Some(candidate_configs), Some(evidence)) = (candidate_configs, diagnostics) {
         for index in 0..count.min(candidate_configs.len()) {
             let passed = metrics[index].is_some();
             let failure_category = if passed {
