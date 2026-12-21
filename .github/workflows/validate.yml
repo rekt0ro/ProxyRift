@@ -473,13 +473,13 @@ jobs:
                   r"Active-source diversity \| Unique repositories: (\d+) \| Families: ([^|]*) \| Registry age: ([^|]*) \| Transport evidence: (.*)"
               ),
               "core_budget": re.compile(
-                  r"GitHub core API preflight \\| Remaining: (\\d+)/(\\d+) \\| Reserved: (\\d+) \\| Tree probe budget: (\\d+)/(\\d+) \\| Reset epoch: (\\d+)"
+                  r"GitHub core API preflight \| Remaining: (\d+)/(\d+) \| Reserved: (\d+) \| Tree probe budget: (\d+)/(\d+) \| Reset epoch: (\d+)"
               ),
               "readme_probes": re.compile(
-                  r"README probe summary \\| Planned: (\\d+) \\| Completed: (\\d+) \\| Failures: (\\d+) \\| Raw content rate limited: (true|false)"
+                  r"README probe summary \| Planned: (\d+) \| Completed: (\d+) \| Failures: (\d+) \| Raw content rate limited: (true|false)"
               ),
               "tree_probes": re.compile(
-                  r"Tree probe summary \\| Planned: (\\d+) \\| Completed: (\\d+) \\| Failures: (\\d+) \\| Core API rate limited: (true|false)"
+                  r"Tree probe summary \| Planned: (\d+) \| Completed: (\d+) \| Failures: (\d+) \| Core API rate limited: (true|false)"
               ),
           }
 
