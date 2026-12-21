@@ -9079,7 +9079,9 @@ mod tests {
         let stability_fingerprint = store.key().candidate_fingerprint(stability_attempt_config);
         let stability_attempt_records = stored
             .iter()
-            .filter(|record| record.candidate_fingerprint == stability_fingerprint && record.attempt_index > 0)
+            .filter(|record| {
+                record.candidate_fingerprint == stability_fingerprint && record.attempt_index > 0
+            })
             .collect::<Vec<_>>();
         assert_eq!(stability_attempt_records.len(), 2);
         let stability_pass = stability_attempt_records
