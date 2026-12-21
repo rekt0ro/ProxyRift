@@ -8824,6 +8824,7 @@ mod tests {
             .find(|record| {
                 record.stage == ObservationStage::LightPrecheck
                     && record.outcome == ObservationOutcome::Pass
+                    && record.attempt_index == 0
             })
             .unwrap();
         assert_eq!(precheck_record.target_count, Some(2));
