@@ -35,6 +35,7 @@ abort "End-to-end benchmark must reserve a complete discovery-run Core API budge
     e2e_preflight.dig("run") == "python3 scripts/update/check_github_core_api_budget.py"
 
 [
+  "Install native LightGBM runtime",
   "Build source discovery binary",
   "Run five discovery rounds without publishing",
 ].each do |name|

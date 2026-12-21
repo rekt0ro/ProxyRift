@@ -404,6 +404,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
+      - name: Install native LightGBM runtime
+        if: steps.core-api-budget.outputs.allowed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/install_lightgbm.py
+
       - name: Build source discovery binary
         if: steps.core-api-budget.outputs.allowed == 'true'
         run: cargo build --release --locked --bin discover_sources
