@@ -358,6 +358,8 @@ pub struct CandidateValidationEvidence {
     pub reconnect_attempted: bool,
     pub reconnect_metrics: Option<ProxyMetrics>,
     pub reconnect_failure_category: Option<FailureCategory>,
+    pub reconnect_bytes_transferred: u64,
+    pub reconnect_duration_ms: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -5388,7 +5390,9 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                 duration_ms: 0.0,
                 reconnect_attempted: false,
                 reconnect_metrics: None,
-                reconnect_failure_category: None,
+reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
             });
         entry.metrics = Some(metrics.clone());
         entry.passed = true;
@@ -5410,7 +5414,9 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                 duration_ms: 0.0,
                 reconnect_attempted: false,
                 reconnect_metrics: None,
-                reconnect_failure_category: None,
+reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
             });
     }
 
@@ -5552,7 +5558,9 @@ async fn validate_candidates_targets_inner_with_diagnostics(
                     duration_ms: 0.0,
                     reconnect_attempted: false,
                     reconnect_metrics: None,
-                    reconnect_failure_category: None,
+reconnect_failure_category: None,
+                    reconnect_bytes_transferred: 0,
+                    reconnect_duration_ms: 0.0,
                 },
             );
         }
@@ -5829,6 +5837,8 @@ async fn check_batch_targets(
         let mut reconnect_attempted = vec![false; count];
         let mut reconnect_samples = vec![None::<ProbeSample>; count];
         let mut reconnect_failure_categories = vec![None::<FailureCategory>; count];
+        let mut reconnect_bytes_transferred = vec![0u64; count];
+        let mut reconnect_durations_ms = vec![0.0f64; count];
         let candidate_started = vec![Instant::now(); count];
         let mut active = (0..count).collect::<Vec<_>>();
 
@@ -5861,9 +5871,12 @@ async fn check_batch_targets(
                     let client = &clients[entry_index];
                     let target = targets[0].clone();
                     async move {
+                        let started = Instant::now();
+                        let result = probe_request_with_validation_policy(client, target, policy).await;
                         (
                             entry_index,
-                            probe_request_with_validation_policy(client, target, policy).await,
+                            result,
+                            started.elapsed().as_secs_f64() * 1000.0,
                         )
                     }
                 })
@@ -5871,8 +5884,11 @@ async fn check_batch_targets(
                 .collect::<Vec<_>>()
                 .await;
 
-            for (entry_index, result) in results {
+            for (entry_index, result, request_duration_ms) in results {
                 attempts[entry_index] += 1;
+                if reconnect_attempt {
+                    reconnect_durations_ms[entry_index] = request_duration_ms;
+                }
                 match result {
                     Ok(sample) => {
                         successes[entry_index] += 1;
@@ -5882,6 +5898,7 @@ async fn check_batch_targets(
                             bytes_transferred[entry_index].saturating_add(sample.bytes as u64);
                         if reconnect_attempt {
                             reconnect_samples[entry_index] = Some(sample);
+                            reconnect_bytes_transferred[entry_index] = sample.bytes as u64;
                         }
                         if is_throughput_target(targets[0].as_str()) && sample.latency_ms > 0.0 {
                             throughputs[entry_index]
@@ -6158,7 +6175,9 @@ async fn check_batch_targets(
                         duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
                         reconnect_attempted: reconnect_attempted[index],
                         reconnect_metrics,
-                        reconnect_failure_category: reconnect_failure_categories[index],
+reconnect_failure_category: reconnect_failure_categories[index],
+                        reconnect_bytes_transferred: reconnect_bytes_transferred[index],
+                        reconnect_duration_ms: reconnect_durations_ms[index],
                     },
                 );
             }
