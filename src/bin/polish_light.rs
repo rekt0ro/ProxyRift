@@ -8577,9 +8577,7 @@ mod tests {
 
         let reconnect_record = stored
             .iter()
-            .find(|record| {
-                record.stage == ObservationStage::Reconnect && record.attempt_index == 0
-            })
+            .find(|record| record.stage == ObservationStage::Reconnect && record.attempt_index == 0)
             .unwrap();
         assert_eq!(reconnect_record.outcome, ObservationOutcome::Pass);
         assert_eq!(
