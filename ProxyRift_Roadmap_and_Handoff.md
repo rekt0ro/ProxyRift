@@ -1794,7 +1794,7 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 - Workflow run [`50911626027`](https://github.com/rekt0ro/ProxyRift/actions/runs/50911626027) is running on signed, verified implementation SHA `07860ec8e326ccebc0759a2514e91186970aa5b6`.
 - Environment preparation and isolated-worktree creation passed; `discover_sources` completed successfully. The collection/transport-test step was still running at the time of this handoff update; Light validation and aggregate-report creation had not yet run.
 - No end-to-end usable-yield measurements are claimed yet. This is a single run, not multi-run Phase 3 acceptance evidence.
-- Standard CI for the subsequent concurrency-scope commit is still running. Shell syntax, workflow/composite-action YAML, Python syntax, and the Python test suite have passed in run [`50912230909`](https://github.com/rekt0ro/ProxyRift/actions/runs/50912230909); remaining Rust/export/clean-worktree gates were still in progress at this update.
+- Standard CI for the concurrency-scope commit `23b5fe56c703d37c3eadefeddccca4fb05a4e288` completed successfully in run [`50912230909`](https://github.com/rekt0ro/ProxyRift/actions/runs/50912230909). Workflow/composite-action YAML, shell syntax, Python tests, Rust tests, Clippy, export/consumer-contract checks, and the clean-worktree gate all passed.
 
 #### Acceptance state
 
