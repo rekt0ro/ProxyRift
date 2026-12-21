@@ -3314,7 +3314,23 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn deferred_kcp_and_quic_transports_are_not_reported_as_tcp_reachable() {
+        let kcp = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=none&type=kcp";
+        let quic = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?security=none&type=quic";
+
+        assert!(matches!(
+            super::transport_probe_result(kcp).await,
+            TransportProbeResult::NotTested
+        ));
+        assert!(matches!(
+            super::transport_probe_result(quic).await,
+            TransportProbeResult::NotTested
+        ));
+    }
+
     #[test]
+    fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {    #[test]
     fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {
         let key = proxyrift::observation_v2::ObservationKey::from_secret(&"t".repeat(48))
             .expect("test key should be valid");

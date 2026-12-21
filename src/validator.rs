@@ -7176,34 +7176,64 @@ mod tests {
         let stability_repeatable = stability_latencies.len() == SAMPLE_COUNT
             && stability_spread_ms <= REPEATABILITY_TOLERANCE_MS;
 
-        let stream_responses = vec![ControlledProxyResponse {
-            status: 200,
-            content_length: NINE_MIB,
-            body: vec![b's'; NINE_MIB],
-            chunk_size: ONE_MIB,
-            chunk_delay: Duration::from_millis(5),
-        }];
+        let stream_responses = (0..SAMPLE_COUNT)
+            .map(|_| ControlledProxyResponse {
+                status: 200,
+                content_length: NINE_MIB,
+                body: vec![b's'; NINE_MIB],
+                chunk_size: ONE_MIB,
+                chunk_delay: Duration::from_millis(5),
+            })
+            .collect::<Vec<_>>();
         let (stream_proxy, stream_server) = serve_controlled_http_proxy(stream_responses).await;
         let stream_client = controlled_http_proxy_client(&stream_proxy);
         let stream_target = Url::parse("http://validation-benchmark.invalid/nine-mib").unwrap();
         let stream_started = Instant::now();
-        let stream_result = probe_request_sustained(
-            &stream_client,
-            stream_target,
-            9,
-            ONE_MIB,
-            SUSTAINED_STREAM_MAX_IDLE,
-        )
-        .await;
+        let mut stream_latencies = Vec::new();
+        let mut stream_throughputs = Vec::new();
+        let mut stream_total_bytes = 0u64;
+
+        for _ in 0..SAMPLE_COUNT {
+            match probe_request_sustained(
+                &stream_client,
+                stream_target.clone(),
+                9,
+                ONE_MIB,
+                SUSTAINED_STREAM_MAX_IDLE,
+            )
+            .await
+            {
+                Ok(sample) if sample.bytes == NINE_MIB => {
+                    positive_pass_count += 1;
+                    stream_total_bytes = stream_total_bytes.saturating_add(sample.bytes as u64);
+                    stream_latencies.push(sample.latency_ms);
+                    stream_throughputs.push(
+                        sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE),
+                    );
+                }
+                Ok(_) | Err(_) => {}
+            }
+        }
         stream_server.await.unwrap();
         let stream_elapsed_ms = stream_started.elapsed().as_secs_f64() * 1000.0;
-        let stream_bytes = match stream_result {
-            Ok(sample) if sample.bytes == NINE_MIB => {
-                positive_pass_count += 1;
-                sample.bytes as u64
-            }
-            _ => 0,
-        };
+        let stream_min_latency_ms = stream_latencies
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let stream_max_latency_ms = stream_latencies.iter().copied().fold(0.0, f64::max);
+        let mut sorted_stream_latencies = stream_latencies.clone();
+        sorted_stream_latencies.sort_by(f64::total_cmp);
+        let stream_median_latency_ms = sorted_stream_latencies
+            .get(sorted_stream_latencies.len() / 2)
+            .copied()
+            .unwrap_or_default();
+        let stream_jitter_ms = latency_jitter(&stream_latencies);
+        let stream_throughput_kbps = throughput_kbps(&stream_throughputs);
+        let stream_spread_ms = stream_max_latency_ms - stream_min_latency_ms;
+        let stream_repeatability_tolerance_ms = 250.0;
+        let stream_repeatable = stream_latencies.len() == SAMPLE_COUNT
+            && stream_spread_ms <= stream_repeatability_tolerance_ms;
+        let stream_bytes = stream_total_bytes;
 
         let (authentication_proxy, authentication_server) =
             serve_controlled_http_proxy(vec![ControlledProxyResponse {
@@ -7274,7 +7304,7 @@ mod tests {
             })
         );
 
-        let expected_positive_count = SAMPLE_COUNT + 1;
+        let expected_positive_count = SAMPLE_COUNT * 2;
         let false_negative_count = expected_positive_count.saturating_sub(positive_pass_count);
         let negative_results = [authentication_result, upstream_result, incomplete_result];
         let false_positive_count = negative_results
@@ -7294,6 +7324,7 @@ mod tests {
             "sample_budget": {
                 "stability_1_mib_samples": SAMPLE_COUNT,
                 "stability_1_mib_bytes_per_sample": ONE_MIB,
+                "sustained_stream_samples": SAMPLE_COUNT,
                 "sustained_stream_segments": 9,
                 "sustained_stream_segment_bytes": ONE_MIB,
                 "sustained_stream_expected_bytes": NINE_MIB,
@@ -7328,9 +7359,20 @@ mod tests {
                 "median_throughput_kbps": stability_throughput_kbps,
             },
             "sustained_stream_9_mib": {
-                "bytes_transferred": stream_bytes,
+                "samples": stream_latencies.len(),
+                "bytes_per_sample": NINE_MIB,
+                "total_bytes_transferred": stream_bytes,
+                "latency_min_ms": stream_min_latency_ms,
+                "latency_median_ms": stream_median_latency_ms,
+                "latency_max_ms": stream_max_latency_ms,
+                "latency_jitter_stddev_ms": stream_jitter_ms,
+                "latency_spread_ms": stream_spread_ms,
+                "repeatability_tolerance_ms": stream_repeatability_tolerance_ms,
+                "within_repeatability_tolerance": stream_repeatable,
+                "median_throughput_kbps": stream_throughput_kbps,
                 "elapsed_ms": stream_elapsed_ms,
-                "passed": stream_bytes == NINE_MIB as u64,
+                "passed": stream_latencies.len() == SAMPLE_COUNT
+                    && stream_bytes == (NINE_MIB * SAMPLE_COUNT) as u64,
             },
             "false_positives": false_positive_count,
             "false_negatives": false_negative_count,
@@ -7359,6 +7401,11 @@ mod tests {
         assert!(stability_repeatable);
         assert!(stability_jitter_ms.is_finite());
         assert!(stability_throughput_kbps.is_finite() && stability_throughput_kbps > 0.0);
+        assert_eq!(stream_latencies.len(), SAMPLE_COUNT);
+        assert_eq!(stream_bytes, (NINE_MIB * SAMPLE_COUNT) as u64);
+        assert!(stream_repeatable);
+        assert!(stream_jitter_ms.is_finite());
+        assert!(stream_throughput_kbps.is_finite() && stream_throughput_kbps > 0.0);
     }
 
     #[tokio::test]
@@ -7497,7 +7544,172 @@ mod tests {
         assert_eq!(candidate_evidence.probe_attempts[0].bytes_transferred, 8);
     }
 
+    #[tokio::test]
+    async fn target_pool_concurrency_never_exceeds_worker_budget() {
+        const CANDIDATE_COUNT: usize = 8;
+        const WORKER_BUDGET: usize = 2;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let maximum_active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let server_active = std::sync::Arc::clone(&active);
+        let server_maximum = std::sync::Arc::clone(&maximum_active);
+        let server = tokio::spawn(async move {
+            let mut handlers = Vec::with_capacity(CANDIDATE_COUNT);
+            for _ in 0..CANDIDATE_COUNT {
+                let (mut socket, _) = timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let active = std::sync::Arc::clone(&server_active);
+                let maximum = std::sync::Arc::clone(&server_maximum);
+                handlers.push(tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buffer = [0_u8; 1024];
+                    timeout(Duration::from_secs(2), async {
+                        loop {
+                            let bytes_read = socket.read(&mut buffer).await.unwrap();
+                            assert!(bytes_read > 0);
+                            request.extend_from_slice(&buffer[..bytes_read]);
+                            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+
+                    let current = active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    maximum.fetch_max(current, std::sync::atomic::Ordering::SeqCst);
+                    sleep(Duration::from_millis(40)).await;
+                    socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong",
+                        )
+                        .await
+                        .unwrap();
+                    active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                }));
+            }
+
+            for handler in handlers {
+                handler.await.unwrap();
+            }
+        });
+
+        let clients = (0..CANDIDATE_COUNT)
+            .map(|_| {
+                Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let candidates = (0..CANDIDATE_COUNT)
+            .map(|index| format!("socks5://worker-budget-{index}.invalid:1080"))
+            .collect::<Vec<_>>();
+        let target = Url::parse(&format!("http://{address}/worker-budget")).unwrap();
+        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1)
+            .with_minimum_body_bytes(4)
+            .with_target_pool();
+        let mut evidence = HashMap::new();
+
+        let metrics = validate_clients_with_target_pool_detailed(
+            &clients,
+            std::slice::from_ref(&target),
+            WORKER_BUDGET,
+            policy,
+            &candidates,
+            &mut evidence,
+        )
+        .await;
+        server.await.unwrap();
+
+        assert_eq!(metrics.len(), CANDIDATE_COUNT);
+        assert!(metrics.iter().all(Option::is_some));
+        assert_eq!(
+            maximum_active.load(std::sync::atomic::Ordering::SeqCst),
+            WORKER_BUDGET
+        );
+        assert_eq!(active.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(evidence.len(), CANDIDATE_COUNT);
+        assert!(evidence.values().all(|candidate| {
+            candidate.passed
+                && candidate.attempts == 1
+                && candidate.successes == 1
+                && candidate.bytes_transferred == 4
+                && candidate.probe_attempts.len() == 1
+                && candidate.probe_attempts[0].passed
+        }));
+    }
+
+    #[tokio::test]
+    async fn target_pool_failover_preserves_failed_attempt_before_success() {
+        let responses = vec![
+            ControlledProxyResponse {
+                status: 503,
+                content_length: 0,
+                body: Vec::new(),
+                chunk_size: 1,
+                chunk_delay: Duration::ZERO,
+            },
+            ControlledProxyResponse {
+                status: 200,
+                content_length: 4,
+                body: b"pong".to_vec(),
+                chunk_size: 4,
+                chunk_delay: Duration::ZERO,
+            },
+        ];
+        let (proxy, server) = serve_controlled_http_proxy(responses).await;
+        let client = controlled_http_proxy_client(&proxy);
+        let targets = vec![
+            Url::parse("http://failover-first.invalid/probe").unwrap(),
+            Url::parse("http://failover-second.invalid/probe").unwrap(),
+        ];
+        let candidates = vec!["socks5://failover-candidate.invalid:1080".to_string()];
+        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1)
+            .with_minimum_body_bytes(4)
+            .with_target_pool();
+        let mut evidence = HashMap::new();
+
+        let metrics = validate_clients_with_target_pool_detailed(
+            &[client],
+            &targets,
+            1,
+            policy,
+            &candidates,
+            &mut evidence,
+        )
+        .await;
+        server.await.unwrap();
+
+        let metric = metrics[0].as_ref().unwrap();
+        assert_eq!(metric.attempts, 2);
+        assert_eq!(metric.successes, 1);
+        assert_eq!(metric.successful_targets, vec![targets[1].to_string()]);
+
+        let candidate = evidence.get(&candidates[0]).unwrap();
+        assert!(candidate.passed);
+        assert_eq!(candidate.attempts, 2);
+        assert_eq!(candidate.successes, 1);
+        assert_eq!(candidate.probe_attempts.len(), 2);
+        assert_eq!(
+            candidate.probe_attempts[0].failure_category,
+            Some(FailureCategory::UpstreamBlocked)
+        );
+        assert!(!candidate.probe_attempts[0].passed);
+        assert_eq!(candidate.probe_attempts[0].bytes_transferred, 0);
+        assert!(candidate.probe_attempts[1].passed);
+        assert_eq!(candidate.probe_attempts[1].target, targets[1].to_string());
+        assert_eq!(candidate.probe_attempts[1].bytes_transferred, 4);
+    }
+
     #[test]
+    fn sustained_stream_policy_is_bounded() {    #[test]
     fn sustained_stream_policy_is_bounded() {
         let policy = ValidationPolicy::new(15_000.0, 1, 1, 2).with_sustained_stream(
             SUSTAINED_STREAM_SEGMENTS,
