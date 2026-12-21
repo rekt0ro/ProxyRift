@@ -66,6 +66,7 @@ type PublicTcpHostCache = HashMap<(String, u16), (Instant, IpAddr)>;
 static PUBLIC_TCP_HOST_CACHE: OnceLock<Mutex<PublicTcpHostCache>> = OnceLock::new();
 pub const CORE_START_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+const MIN_INDEPENDENT_TARGET_HOSTS: usize = 2;
 const MAX_CORE_FAILURES_PER_VALIDATION: usize = 12;
 const MAX_ADAPTIVE_BATCH_SIZE: usize = 800;
 const MIN_ADAPTIVE_BATCH_SIZE: usize = 128;
@@ -4735,10 +4736,8 @@ impl TargetHealthEvidence {
         rate_limited_count: usize,
         target_identity: Option<[u8; 32]>,
     ) -> Self {
-        let health = if target_count > 0
-            && target_success_count == target_count
-            && unavailable_count == 0
-            && unknown_count == 0
+        let health = if target_count >= MIN_INDEPENDENT_TARGET_HOSTS
+            && target_success_count >= MIN_INDEPENDENT_TARGET_HOSTS
         {
             TargetHealth::Healthy
         } else if target_count > 0 && unavailable_count == target_count && unknown_count == 0 {
@@ -4766,13 +4765,28 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
 
     for target in targets {
         let target = target.trim();
-        if target.is_empty() || !seen.insert(target.to_string()) {
+        if target.is_empty() {
             continue;
         }
-        target_count = target_count.saturating_add(1);
         match Url::parse(target) {
-            Ok(url) => urls.push(url),
-            Err(_) => unknown_count = unknown_count.saturating_add(1),
+            Ok(url) => {
+                let Some(host) = url.host_str() else {
+                    continue;
+                };
+                let provider_key = format!("host:{}", host.to_ascii_lowercase());
+                if !seen.insert(provider_key) {
+                    continue;
+                }
+                target_count = target_count.saturating_add(1);
+                urls.push(url);
+            }
+            Err(_) => {
+                let provider_key = format!("invalid:{target}");
+                if seen.insert(provider_key) {
+                    target_count = target_count.saturating_add(1);
+                    unknown_count = unknown_count.saturating_add(1);
+                }
+            }
         }
     }
 
@@ -6235,6 +6249,40 @@ mod tests {
 
         assert_eq!(supported.len(), 1);
         assert!(rejected.is_empty());
+    }
+
+    #[test]
+    fn target_health_requires_a_quorum_of_two_independent_hosts() {
+        let quorum = TargetHealthEvidence::from_counts(4, 2, 1, 1, 0, None);
+        assert_eq!(quorum.health, crate::observation_v2::TargetHealth::Healthy);
+
+        let insufficient = TargetHealthEvidence::from_counts(3, 1, 1, 1, 0, None);
+        assert_eq!(insufficient.health, crate::observation_v2::TargetHealth::Unknown);
+
+        let single = TargetHealthEvidence::from_counts(1, 1, 0, 0, 0, None);
+        assert_eq!(single.health, crate::observation_v2::TargetHealth::Unknown);
+
+        let unavailable = TargetHealthEvidence::from_counts(3, 0, 3, 0, 1, None);
+        assert_eq!(
+            unavailable.health,
+            crate::observation_v2::TargetHealth::Unavailable
+        );
+    }
+
+    #[tokio::test]
+    async fn target_health_counts_each_host_only_once() {
+        let (target_url, target_task) = serve_target_status(204).await;
+        let alternate_path = format!("{target_url}alternate");
+
+        let evidence =
+            inspect_target_health(&[target_url.as_str(), alternate_path.as_str()]).await;
+
+        assert_eq!(evidence.target_count, 1);
+        assert_eq!(evidence.target_success_count, 1);
+        assert_eq!(evidence.health, crate::observation_v2::TargetHealth::Unknown);
+        assert!(evidence.target_identity.is_some());
+
+        target_task.await.unwrap();
     }
 
     #[test]
