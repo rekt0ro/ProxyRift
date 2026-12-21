@@ -5632,7 +5632,7 @@ mod tests {
         );
         assert_eq!(
             target_unavailable.failure_category,
-            Some(FailureCategory::TargetRateLimited)
+            Some(FailureCategory::TargetUnavailable)
         );
         let unresolved = classify_light_stage(true, false, &unknown);
         assert_eq!(unresolved.outcome, ObservationOutcome::Unknown);
@@ -7191,7 +7191,7 @@ mod tests {
             super::classify_light_stage(true, false, &unavailable),
             super::LightStageOutcome {
                 outcome: ObservationOutcome::TargetUnavailable,
-                failure_category: Some(FailureCategory::TargetRateLimited),
+                failure_category: Some(FailureCategory::TargetUnavailable),
                 evidence_kind: Some(EvidenceKind::DirectProbe),
             }
         );
@@ -7477,7 +7477,7 @@ mod tests {
             Some(EvidenceKind::DirectProbe),
             None,
             Some(&unavailable_target_health),
-            Some(FailureCategory::TargetRateLimited),
+            Some(FailureCategory::TargetUnavailable),
             None,
         )
         .unwrap();
@@ -7595,7 +7595,7 @@ mod tests {
         assert_eq!(unavailable_record.target_health, TargetHealth::Unavailable);
         assert_eq!(
             unavailable_record.failure_category,
-            Some(FailureCategory::TargetRateLimited)
+            Some(FailureCategory::TargetUnavailable)
         );
         assert_eq!(unavailable_record.attempts, 0);
         assert_eq!(unavailable_record.target_count, Some(4));
