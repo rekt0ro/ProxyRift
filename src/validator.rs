@@ -7709,7 +7709,6 @@ mod tests {
     }
 
     #[test]
-    fn sustained_stream_policy_is_bounded() {    #[test]
     fn sustained_stream_policy_is_bounded() {
         let policy = ValidationPolicy::new(15_000.0, 1, 1, 2).with_sustained_stream(
             SUSTAINED_STREAM_SEGMENTS,

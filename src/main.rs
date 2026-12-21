@@ -3330,7 +3330,6 @@ mod tests {
     }
 
     #[test]
-    fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {    #[test]
     fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {
         let key = proxyrift::observation_v2::ObservationKey::from_secret(&"t".repeat(48))
             .expect("test key should be valid");
