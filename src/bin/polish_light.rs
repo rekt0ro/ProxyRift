@@ -14,7 +14,6 @@ use proxyrift::observation_v2::{
 };
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
-    validate_candidates_with_target_once as validate_singbox_target_once,
     validate_candidates_with_target_once_detailed as validate_singbox_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,
@@ -23,7 +22,6 @@ use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
-    validate_candidates_with_target_once,
     validate_candidates_with_target_once_detailed as validate_xray_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
