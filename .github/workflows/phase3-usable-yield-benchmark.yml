@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: phase3-usable-yield-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   benchmark:
     if: >-
@@ -24,6 +20,9 @@ jobs:
           contains(github.event.head_commit.message, '[phase3-usable-yield-benchmark]')
         )
       )
+    concurrency:
+      group: phase3-usable-yield-${{ github.ref }}
+      cancel-in-progress: true
     name: Read-only source-to-Light benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 120
