@@ -554,6 +554,7 @@ pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
         || message.contains("proxy authentication")
         || message.contains("proxy auth")
         || message.contains("socks authentication")
+        || message.contains("socks5 authentication")
     {
         FailureCategory::AuthenticationFailure
     } else if message.contains("401")
