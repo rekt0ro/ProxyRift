@@ -1,5 +1,6 @@
 use crate::observation_v2::FailureCategory;
 use crate::validator::{
+    ProbeAttemptEvidence,
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
     read_response_body_at_least, read_response_body_limited_to, record_target_rate_limit,
     response_limit_for_target, target_is_rate_limited, uses_udp_transport,
@@ -1248,6 +1249,7 @@ fn record_singbox_core_unavailable(
                     reconnect_failure_category: None,
                     reconnect_bytes_transferred: 0,
                     reconnect_duration_ms: 0.0,
+                    probe_attempts: Vec::new(),
                 });
         }
     }
@@ -1509,6 +1511,7 @@ async fn check_batch_targets(
                             reconnect_failure_category: None,
                             reconnect_bytes_transferred: 0,
                             reconnect_duration_ms: 0.0,
+                            probe_attempts: Vec::new(),
                         });
                 }
             }
@@ -1664,6 +1667,7 @@ async fn check_batch_targets(
         let mut reconnect_failure_categories = vec![None::<FailureCategory>; count];
         let mut reconnect_bytes_transferred = vec![0u64; count];
         let mut reconnect_durations_ms = vec![0.0f64; count];
+        let mut probe_attempts = vec![Vec::<ProbeAttemptEvidence>::new(); count];
         let candidate_started = vec![Instant::now(); count];
         let mut active = (0..count).collect::<Vec<_>>();
 
@@ -1695,6 +1699,7 @@ async fn check_batch_targets(
                 .map(|entry_index| {
                     let client = &clients[entry_index];
                     let target = targets[0].clone();
+                    let target_identity = target.clone();
                     async move {
                         let started = Instant::now();
                         let result =
@@ -1703,6 +1708,7 @@ async fn check_batch_targets(
                             entry_index,
                             result,
                             started.elapsed().as_secs_f64() * 1000.0,
+                            target_identity,
                         )
                     }
                 })
@@ -1728,13 +1734,23 @@ async fn check_batch_targets(
                 continue;
             }
 
-            for (entry_index, result, request_duration_ms) in results {
+            for (entry_index, result, request_duration_ms, target_identity) in results {
                 attempts[entry_index] += 1;
                 if reconnect_attempt {
                     reconnect_durations_ms[entry_index] = request_duration_ms;
                 }
                 match result {
                     Ok(sample) => {
+                        probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                            attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
+                            target: target_identity,
+                            reconnect: reconnect_attempt,
+                            passed: true,
+                            failure_category: None,
+                            latency_ms: Some(sample.latency_ms),
+                            bytes_transferred: sample.bytes as u64,
+                            duration_ms: request_duration_ms,
+                        });
                         successes[entry_index] += 1;
                         late_streak[entry_index] += 1;
                         latencies[entry_index].push(sample.latency_ms);
@@ -1752,6 +1768,16 @@ async fn check_batch_targets(
                         }
                     }
                     Err(ProbeError::Failed(category)) => {
+                        probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                            attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
+                            target: target_identity,
+                            reconnect: reconnect_attempt,
+                            passed: false,
+                            failure_category: Some(category),
+                            latency_ms: None,
+                            bytes_transferred: 0,
+                            duration_ms: request_duration_ms,
+                        });
                         failure_categories[entry_index].get_or_insert(category);
                         if reconnect_attempt {
                             reconnect_failure_categories[entry_index].get_or_insert(category);
@@ -1759,6 +1785,16 @@ async fn check_batch_targets(
                         late_streak[entry_index] = 0;
                     }
                     Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {
+                        probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                            attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
+                            target: target_identity,
+                            reconnect: reconnect_attempt,
+                            passed: false,
+                            failure_category: Some(FailureCategory::TargetRateLimited),
+                            latency_ms: None,
+                            bytes_transferred: 0,
+                            duration_ms: request_duration_ms,
+                        });
                         failure_categories[entry_index]
                             .get_or_insert(FailureCategory::TargetRateLimited);
                         if reconnect_attempt {
@@ -1821,11 +1857,17 @@ async fn check_batch_targets(
                         .map(|entry_index| {
                             let client = &clients[entry_index];
                             let target = target.clone();
+                            let target_identity = target.clone();
                             async move {
+                                let started = Instant::now();
+                                let result =
+                                    request_url_with_validation_policy(client, &target, policy)
+                                        .await;
                                 (
                                     entry_index,
-                                    request_url_with_validation_policy(client, &target, policy)
-                                        .await,
+                                    result,
+                                    started.elapsed().as_secs_f64() * 1000.0,
+                                    target_identity,
                                 )
                             }
                         })
@@ -1833,12 +1875,24 @@ async fn check_batch_targets(
                         .collect::<Vec<_>>()
                         .await;
 
-                    for (entry_index, result) in results {
+                    for (entry_index, result, request_duration_ms, target_identity) in results {
                         secondary_attempts[entry_index] += 1;
                         secondary_attempt_totals[entry_index] =
                             secondary_attempt_totals[entry_index].saturating_add(1);
+                        let attempt_index = attempts[entry_index]
+                            .saturating_add(secondary_attempt_totals[entry_index]);
                         match result {
                             Ok(sample) => {
+                                probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                                    attempt_index: u32::try_from(attempt_index).unwrap_or(u32::MAX),
+                                    target: target_identity,
+                                    reconnect: false,
+                                    passed: true,
+                                    failure_category: None,
+                                    latency_ms: Some(sample.latency_ms),
+                                    bytes_transferred: sample.bytes as u64,
+                                    duration_ms: request_duration_ms,
+                                });
                                 bytes_transferred[entry_index] = bytes_transferred[entry_index]
                                     .saturating_add(sample.bytes as u64);
                                 if sample.latency_ms <= policy.max_latency_ms {
@@ -1852,9 +1906,29 @@ async fn check_batch_targets(
                                 }
                             }
                             Err(ProbeError::Failed(category)) => {
+                                probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                                    attempt_index: u32::try_from(attempt_index).unwrap_or(u32::MAX),
+                                    target: target_identity,
+                                    reconnect: false,
+                                    passed: false,
+                                    failure_category: Some(category),
+                                    latency_ms: None,
+                                    bytes_transferred: 0,
+                                    duration_ms: request_duration_ms,
+                                });
                                 failure_categories[entry_index].get_or_insert(category);
                             }
                             Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {
+                                probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                                    attempt_index: u32::try_from(attempt_index).unwrap_or(u32::MAX),
+                                    target: target_identity,
+                                    reconnect: false,
+                                    passed: false,
+                                    failure_category: Some(FailureCategory::TargetRateLimited),
+                                    latency_ms: None,
+                                    bytes_transferred: 0,
+                                    duration_ms: request_duration_ms,
+                                });
                                 failure_categories[entry_index]
                                     .get_or_insert(FailureCategory::TargetRateLimited);
                             }
@@ -1983,6 +2057,7 @@ async fn check_batch_targets(
                         reconnect_failure_category: reconnect_failure_categories[index],
                         reconnect_bytes_transferred: reconnect_bytes_transferred[index],
                         reconnect_duration_ms: reconnect_durations_ms[index],
+                        probe_attempts: probe_attempts[index].clone(),
                     },
                 );
             }
@@ -2483,6 +2558,10 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                     .as_ref()
                     .map(|value| value.reconnect_duration_ms)
                     .unwrap_or_default(),
+                probe_attempts: previous
+                    .as_ref()
+                    .map(|value| value.probe_attempts.clone())
+                    .unwrap_or_default(),
             },
         );
     }
@@ -2502,6 +2581,7 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                 reconnect_failure_category: None,
                 reconnect_bytes_transferred: 0,
                 reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
             });
     }
     Ok(evidence)
@@ -2622,6 +2702,7 @@ async fn validate_candidates_with_targets_policy_and_diagnostics(
                     reconnect_failure_category: None,
                     reconnect_bytes_transferred: 0,
                     reconnect_duration_ms: 0.0,
+                    probe_attempts: Vec::new(),
                 },
             );
         }
@@ -2661,6 +2742,7 @@ async fn validate_candidates_with_targets_policy_and_diagnostics(
                         reconnect_failure_category: None,
                         reconnect_bytes_transferred: 0,
                         reconnect_duration_ms: 0.0,
+                        probe_attempts: Vec::new(),
                     });
             }
         }

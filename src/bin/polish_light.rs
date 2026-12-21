@@ -4678,6 +4678,7 @@ async fn validate_light_strict_batch(
                         reconnect_failure_category: None,
                         reconnect_bytes_transferred: 0,
                         reconnect_duration_ms: 0.0,
+                        probe_attempts: Vec::new(),
                     });
             }
         }
@@ -4704,6 +4705,7 @@ async fn validate_light_strict_batch(
                         reconnect_failure_category: None,
                         reconnect_bytes_transferred: 0,
                         reconnect_duration_ms: 0.0,
+                        probe_attempts: Vec::new(),
                     });
             }
         }
@@ -4758,6 +4760,7 @@ async fn validate_light_strict_batch(
                 reconnect_failure_category: None,
                 reconnect_bytes_transferred: 0,
                 reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
             });
     }
     Ok(evidence)
@@ -6156,6 +6159,7 @@ mod tests {
             reconnect_failure_category: Some(FailureCategory::TlsFailure),
             reconnect_bytes_transferred: 0,
             reconnect_duration_ms: 73.0,
+            probe_attempts: Vec::new(),
         };
         let partial_stage = classify_candidate_validation_stage(Some(&partial), &healthy, false);
         assert_eq!(partial_stage.outcome, ObservationOutcome::Unknown);
@@ -6176,6 +6180,7 @@ mod tests {
             reconnect_failure_category: None,
             reconnect_bytes_transferred: 0,
             reconnect_duration_ms: 0.0,
+            probe_attempts: Vec::new(),
         };
         let failed_stage = classify_candidate_validation_stage(Some(&tls_failure), &healthy, false);
         assert_eq!(failed_stage.outcome, ObservationOutcome::Fail);
