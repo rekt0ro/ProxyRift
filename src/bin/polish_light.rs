@@ -20,6 +20,7 @@ use proxyrift::singbox::{
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events,
+    target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream, write_lines, ProxyMetrics,
@@ -953,11 +954,7 @@ fn classify_light_stage(
         },
         TargetHealth::Unavailable => LightStageOutcome {
             outcome: ObservationOutcome::TargetUnavailable,
-            failure_category: Some(if target_health.rate_limited_count > 0 {
-                FailureCategory::TargetRateLimited
-            } else {
-                FailureCategory::TargetUnavailable
-            }),
+            failure_category: Some(target_unavailability_failure_category(target_health)),
             evidence_kind: Some(EvidenceKind::DirectProbe),
         },
         TargetHealth::Unknown | TargetHealth::NotEvaluated => LightStageOutcome {

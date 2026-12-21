@@ -16,7 +16,8 @@ use proxyrift::source_discovery::{
 use proxyrift::validator::{
     cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
     endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
-    resolve_public_tcp_host, ProxyMetrics, TargetHealthEvidence,
+    resolve_public_tcp_host, target_unavailability_failure_category, ProxyMetrics,
+    TargetHealthEvidence,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Endpoint};
@@ -188,11 +189,7 @@ fn classify_http_handshake_observation(
         TargetHealth::Unavailable => HttpHandshakeObservation {
             outcome: ObservationOutcome::TargetUnavailable,
             target_health: TargetHealth::Unavailable,
-            failure_category: Some(if target_health.rate_limited_count > 0 {
-                FailureCategory::TargetRateLimited
-            } else {
-                FailureCategory::TargetUnavailable
-            }),
+            failure_category: Some(target_unavailability_failure_category(target_health)),
         },
         TargetHealth::Healthy if hard_latency_failure => HttpHandshakeObservation {
             outcome: ObservationOutcome::Fail,

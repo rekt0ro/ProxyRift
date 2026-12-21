@@ -4757,6 +4757,18 @@ impl TargetHealthEvidence {
     }
 }
 
+pub fn target_unavailability_failure_category(
+    evidence: &TargetHealthEvidence,
+) -> crate::observation_v2::FailureCategory {
+    if evidence.unavailable_count > 0
+        && evidence.rate_limited_count == evidence.unavailable_count
+    {
+        crate::observation_v2::FailureCategory::TargetRateLimited
+    } else {
+        crate::observation_v2::FailureCategory::TargetUnavailable
+    }
+}
+
 pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
     let mut urls = Vec::new();
     let mut seen_origins = HashSet::new();
@@ -6262,6 +6274,21 @@ mod tests {
 
         assert_eq!(supported.len(), 1);
         assert!(rejected.is_empty());
+    }
+
+    #[test]
+    fn target_unavailability_category_requires_all_failures_to_be_rate_limited() {
+        let rate_limited = TargetHealthEvidence::from_counts(4, 0, 4, 0, 4, None);
+        assert_eq!(
+            target_unavailability_failure_category(&rate_limited),
+            crate::observation_v2::FailureCategory::TargetRateLimited
+        );
+
+        let mixed = TargetHealthEvidence::from_counts(4, 0, 4, 0, 1, None);
+        assert_eq!(
+            target_unavailability_failure_category(&mixed),
+            crate::observation_v2::FailureCategory::TargetUnavailable
+        );
     }
 
     #[test]
