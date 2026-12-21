@@ -1406,3 +1406,49 @@ This section records the operator's clarification: the deployment gate applies t
 - No local `.git` checkout is available in this environment. No local branch, staged/unstaged diff, or clean-working-tree claim is made; GitHub refs, commit diffs, and the recorded exact-head CI workspace evidence are the available verification sources.
 
 **Current rollout decision:** deployment freeze ACTIVE. Phase 0 is recorded complete, Phase 1 remains in progress, and Phases 2–8 remain not started unless a later evidence-backed handoff section explicitly changes their status. No roadmap implementation change is authorized on `main` before every phase gate passes.
+
+
+### 14.12 Phase 1 acceptance — 2026-12-21
+
+#### Exact implementation and protected-branch state
+
+- The source implementation was verified on `test` at signed, verified HEAD `379507abd63c4813297d517ec31cf062d4301ca4`. Its source diff is limited to `src/main.rs`: remove an unnecessary `mut` from `light_eligible_http_keys`. The previous source commits in this continuation include the compatibility-artifact privacy correction (removing the unkeyed full-config fingerprint) and the rustfmt-only correction.
+- Functional CI run `50773607812` on that exact SHA completed successfully. Signing run `50773607861` also completed successfully. The CI job had 56 successful steps, zero failed steps, and two skipped cache steps; no test step was skipped.
+- `main` remained at `b3074abd73443223fae9e090843dee40bea2e6a1` and is protected. No source, workflow, subscription, model, or state change was made on `main`. No PR, merge, production workflow dispatch, or publication was performed.
+
+#### Exact-SHA verification
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --release --all-targets`: passed — 571 tests passed, zero failed, zero ignored; one target contained zero tests.
+- `cargo clippy --release --all-targets -- -D warnings`: passed.
+- `git diff --check` and the CI clean-worktree check: passed.
+- Python test scripts: 65 tests passed across the six reported suites. Ruby source syntax and the Ruby workflow/validator checks passed.
+- Observation V2 runtime-wiring validation passed. All eight consumer-contract golden fixtures passed; Sing-box and Mihomo export validation passed.
+
+#### Controlled Observation V2 evidence
+
+- CI artifact: `observation-v2-controlled-50773607812-1`, artifact ID `17426416621`, compressed size 2,941 bytes, retained through `2026-12-28T09:50:23Z`.
+- The archive contains exactly two JSONL files: `observations-v2-controlled.jsonl` (10 records, 10,284 bytes) and `observations-v2-transport-controlled.jsonl` (4 records, 3,853 bytes).
+- Light records: 3 Pass, 2 Fail, 3 NotTested, 1 Unknown, and 1 TargetUnavailable. The fixtures cover Light precheck, stability, sustained-stream, and publication-eligibility outcomes.
+- Transport records: 1 Pass, 1 Fail (`connection_refused`), 1 Unknown (`dns_failure`), and 1 NotTested. All are `transport_reachability`, with `backend: null`; the passing and refused cases use local ephemeral TCP sockets. DNS-Unknown and NotTested are deliberately typed controlled cases, not claims about a live proxy or a live DNS outage.
+- An independent artifact scan parsed all 14 records and checked schema version 2, hexadecimal identity/key-ID shapes, outcome invariants, target-unavailable health consistency, and transport metadata. It found zero invariant failures and zero matches for the fixture's raw URI, host, UUID, credential, or label markers. The exact CI job log was also scanned for those fixture markers and had zero matches. The runtime tests append and read the stores through the keyed store verification path before copying the controlled files into the artifact.
+- The controlled artifact is synthetic test evidence, not production telemetry or a measurement of public proxy candidates. It demonstrates the writer, privacy boundary, outcome semantics, and artifact path without invoking the production subscription publisher.
+
+#### Phase 1 acceptance decision
+
+**Phase 1 — Observation Data Architecture V2: COMPLETE / ACCEPTED.**
+
+The Phase 1 acceptance criteria are met: positive and negative observations are retained; Pass, Fail, NotTested, Unknown, and TargetUnavailable remain distinct; the controlled dataset and CI logs contain no raw candidate URI or fixture credentials; the existing speed-training adapter remains success-only and backward-compatible; and schema, validation, retention, privacy, and data-quality tests pass.
+
+Runtime stage records are wired across source discovery, parse, protocol compatibility, transport reachability, candidate eligibility, HTTP handshake, Light consumer compatibility, Light precheck, stability, sustained stream, reconnect, and publication eligibility. A stage that the current Light path does not execute (StrictValidation or Reconnect) is explicitly recorded as NotTested; it is not represented as a successful measurement. Where validator internals do not provide a defensible candidate failure cause, the writer preserves Unknown rather than guessing. Extending detailed per-candidate DNS/TLS/authentication/reset failure reporting and executing reconnect as part of the Light validation path belong to the subsequent Validation Engine V2 work, not to this observation-schema acceptance gate.
+
+HMAC key rotation uses key-scoped store paths and rejects mixed-key appends. There is no automatic cross-key migration or re-signing; records from a prior key remain in that key's separate store and must not be silently merged. The presence/value of the repository's production HMAC secret is not observable through the repository API. The artifact above uses test-only keys, so it does not prove that production telemetry is active. Production activation remains frozen until the complete Phase 0–8 release gate passes.
+
+No local `.git` checkout was available in this environment, so no local working-tree status is claimed. The exact-SHA CI runner's clean-worktree check passed.
+
+#### Rollout decision
+
+- Phase 0 remains recorded as accepted, subject to final release-time re-verification.
+- Phase 1 is now accepted as complete with the evidence above.
+- Phases 2–8 remain not started.
+- The all-phases deployment freeze remains ACTIVE. Keep all roadmap work on `test`; do not promote anything to `main`, do not dispatch the production Update Configs workflow as a test, and preserve the existing production subscription snapshots.
