@@ -2140,13 +2140,13 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         MAX_ACTIVE_SOURCES
     );
     let quarantine_counts = registry.quarantine_reason_counts(now);
-    let mut family_counts = HashMap::<&'static str, usize>::new();
+    let diversity = source_diversity_stats(&ordered, &registry, now);
+    let family_counts = diversity.families.clone();
     let mut scored_sources = 0usize;
     let mut evidence_samples = 0.0f64;
     let mut productive_sources = 0usize;
     let mut manual_overrides = 0usize;
     for url in &ordered {
-        *family_counts.entry(source_path_family(url)).or_default() += 1;
         if let Some(record) = registry.sources().get(url) {
             if let Some(score) = source_selection_score(record) {
                 scored_sources += 1;
@@ -2160,11 +2160,7 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
             }
         }
     }
-    let mut family_summary = family_counts
-        .iter()
-        .map(|(family, count)| format!("{family}:{count}"))
-        .collect::<Vec<_>>();
-    family_summary.sort();
+    let family_summary = format_count_summary(&family_counts);
     let mut quarantine_summary = quarantine_counts
         .iter()
         .map(|(reason, count)| format!("{reason}:{count}"))
@@ -2177,8 +2173,15 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         if scored_sources == 0 { 0.0 } else { evidence_samples / scored_sources as f64 },
         productive_sources,
         manual_overrides,
-        family_summary.join(","),
+        family_summary,
         quarantine_summary.join(",")
+    );
+    println!(
+        "[INFO] [Discovery] Active-source diversity | Unique repositories: {} | Families: {} | Registry age: {} | Transport evidence: {}",
+        diversity.repositories.len(),
+        family_summary,
+        format_count_summary(&diversity.registry_age),
+        format_count_summary(&diversity.transport_evidence)
     );
 
     Ok((new_candidates.len(), ordered.len()))
@@ -3488,6 +3491,81 @@ fn source_path_family(url: &str) -> &'static str {
     "generic"
 }
 
+#[derive(Default)]
+struct SourceDiversityStats {
+    repositories: HashSet<String>,
+    families: HashMap<&'static str, usize>,
+    registry_age: HashMap<&'static str, usize>,
+    transport_evidence: HashMap<&'static str, usize>,
+}
+
+fn source_registry_age_bucket(first_seen: Option<u64>, now: u64) -> &'static str {
+    let Some(first_seen) = first_seen.filter(|timestamp| *timestamp > 0) else {
+        return "unknown";
+    };
+
+    let age = now.saturating_sub(first_seen);
+    if age < 7 * 86_400 {
+        "under_7d"
+    } else if age < 30 * 86_400 {
+        "7_30d"
+    } else {
+        "over_30d"
+    }
+}
+
+fn source_transport_evidence_bucket(record: Option<&Value>) -> &'static str {
+    let Some(record) = record else {
+        return "unmeasured";
+    };
+    let Some((tested, reachable)) = source_transport_stats(record) else {
+        return "unmeasured";
+    };
+
+    if tested < MIN_KNOWN_TRANSPORT_REACHABLE || reachable < MIN_KNOWN_TRANSPORT_REACHABLE {
+        "insufficient"
+    } else if (reachable as f64 / tested.max(1) as f64) >= MIN_PROVEN_TRANSPORT_RATE {
+        "acceptable"
+    } else {
+        "low"
+    }
+}
+
+fn source_diversity_stats(urls: &[String], registry: &Registry, now: u64) -> SourceDiversityStats {
+    let mut stats = SourceDiversityStats::default();
+
+    for url in urls {
+        *stats.families.entry(source_path_family(url)).or_default() += 1;
+        if let Some(repository) = source_repository_from_raw_url(url) {
+            stats.repositories.insert(repository);
+        }
+
+        let record = registry.sources().get(url);
+        let first_seen = record
+            .and_then(|value| value.get("first_seen"))
+            .and_then(Value::as_u64);
+        *stats
+            .registry_age
+            .entry(source_registry_age_bucket(first_seen, now))
+            .or_default() += 1;
+        *stats
+            .transport_evidence
+            .entry(source_transport_evidence_bucket(record))
+            .or_default() += 1;
+    }
+
+    stats
+}
+
+fn format_count_summary(counts: &HashMap<&'static str, usize>) -> String {
+    let mut entries = counts
+        .iter()
+        .map(|(key, count)| format!("{key}:{count}"))
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries.join(",")
+}
+
 fn persisted_active_sources(registry: &Registry) -> Option<Vec<String>> {
     let active = registry.active_urls(MAX_ACTIVE_SOURCES, &HashSet::new(), &HashSet::new());
     (!active.is_empty()).then_some(active)
@@ -4051,7 +4129,11 @@ mod tests {
                 .map(|request| request.query_index)
                 .collect::<HashSet<_>>();
 
-            assert_eq!(indices, expected, "query set {}", SEARCH_QUERY_SET_NAMES[query_set]);
+            assert_eq!(
+                indices, expected,
+                "query set {}",
+                SEARCH_QUERY_SET_NAMES[query_set]
+            );
         }
     }
 
@@ -4549,6 +4631,82 @@ mod tests {
         assert!(super::source_has_meaningful_transport_history(
             registry.sources().get(&source.url).expect("source exists")
         ));
+    }
+
+    #[test]
+    fn active_source_diversity_reports_repository_family_age_and_transport_coverage() {
+        let now = 1_800_000_000u64;
+        let fixtures = [
+            (
+                "https://raw.githubusercontent.com/owner-a/repo-a/main/subscriptions/vless.txt",
+                now - 86_400,
+                Some((100u64, 30u64)),
+            ),
+            (
+                "https://raw.githubusercontent.com/owner-b/repo-b/main/subscriptions/clash.yaml",
+                now - (10 * 86_400),
+                Some((10u64, 8u64)),
+            ),
+            (
+                "https://raw.githubusercontent.com/owner-c/repo-c/main/subscriptions/all.txt",
+                now - (45 * 86_400),
+                Some((400u64, 30u64)),
+            ),
+            (
+                "https://raw.githubusercontent.com/owner-c/repo-c/main/subscriptions/feed.txt",
+                now,
+                None,
+            ),
+        ];
+        let mut registry = Registry::new(now);
+        let mut urls = Vec::new();
+
+        for (index, (url, first_seen, transport)) in fixtures.into_iter().enumerate() {
+            let url = url.to_string();
+            let candidate = Candidate {
+                url: url.clone(),
+                repo: source_repository_from_raw_url(&url).expect("source repository"),
+                repo_rank: index,
+                priority: 100,
+            };
+            registry.add_candidate(&candidate, first_seen);
+            if let Some((tested, reachable)) = transport {
+                let record = registry
+                    .sources_mut()
+                    .get_mut(&url)
+                    .and_then(Value::as_object_mut)
+                    .expect("source record");
+                record.insert("transport_tested_last_run".into(), Value::from(tested));
+                record.insert("transport_reachable_last_run".into(), Value::from(reachable));
+            }
+            if index == 3 {
+                registry
+                    .sources_mut()
+                    .get_mut(&url)
+                    .and_then(Value::as_object_mut)
+                    .expect("source record")
+                    .remove("first_seen");
+            }
+            urls.push(url);
+        }
+
+        let stats = source_diversity_stats(&urls, &registry, now);
+        assert_eq!(stats.repositories.len(), 3);
+        assert_eq!(stats.families.get("vless"), Some(&1));
+        assert_eq!(stats.families.get("clash"), Some(&1));
+        assert_eq!(stats.families.get("generic"), Some(&2));
+        assert_eq!(stats.registry_age.get("under_7d"), Some(&1));
+        assert_eq!(stats.registry_age.get("7_30d"), Some(&1));
+        assert_eq!(stats.registry_age.get("over_30d"), Some(&1));
+        assert_eq!(stats.registry_age.get("unknown"), Some(&1));
+        assert_eq!(stats.transport_evidence.get("acceptable"), Some(&1));
+        assert_eq!(stats.transport_evidence.get("insufficient"), Some(&1));
+        assert_eq!(stats.transport_evidence.get("low"), Some(&1));
+        assert_eq!(stats.transport_evidence.get("unmeasured"), Some(&1));
+        assert_eq!(
+            format_count_summary(&stats.registry_age),
+            "7_30d:1,over_30d:1,under_7d:1,unknown:1"
+        );
     }
 
     #[test]

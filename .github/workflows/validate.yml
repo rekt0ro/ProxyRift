@@ -456,7 +456,19 @@ jobs:
               "selection": re.compile(
                   r"Source selection evidence \| Scored: (\d+) \| Unknown: (\d+) \| Mean samples: ([0-9.]+) \| Productive retained: (\d+) \| Manual overrides: (\d+) \| Families: ([^|]*) \| Quarantine reasons: (.*)"
               ),
+              "diversity": re.compile(
+                  r"Active-source diversity \| Unique repositories: (\d+) \| Families: ([^|]*) \| Registry age: ([^|]*) \| Transport evidence: (.*)"
+              ),
           }
+
+          def parse_count_summary(value):
+              counts = {}
+              for entry in value.split(","):
+                  if not entry.strip():
+                      continue
+                  key, count = entry.split(":", 1)
+                  counts[key.strip()] = int(count)
+              return counts
 
           for line in log_text.splitlines():
               begin = re.search(r"\[BENCHMARK\] ROUND_BEGIN run=(\d+)", line)
@@ -526,6 +538,14 @@ jobs:
                       "families": match.group(6).strip(),
                       "quarantine_reasons": match.group(7).strip(),
                   }
+              match = patterns["diversity"].search(line)
+              if match:
+                  current["source_diversity"] = {
+                      "unique_repositories": int(match.group(1)),
+                      "families": parse_count_summary(match.group(2)),
+                      "registry_age": parse_count_summary(match.group(3)),
+                      "transport_evidence": parse_count_summary(match.group(4)),
+                  }
 
           if len(rounds) != 5:
               raise SystemExit(f"expected five discovery rounds, found {len(rounds)}")
@@ -537,8 +557,16 @@ jobs:
           for round_data in rounds:
               search = round_data.get("search")
               lens_yield = round_data["lens_yield"]
-              if search is None or len(lens_yield) != 5:
+              diversity = round_data.get("source_diversity")
+              source_pool = round_data.get("source_pool")
+              if search is None or len(lens_yield) != 5 or diversity is None or source_pool is None:
                   raise SystemExit(f"incomplete discovery metrics for run {round_data['run_number']}")
+              active_selection = source_pool["active_selection"]
+              if diversity["unique_repositories"] > active_selection:
+                  raise SystemExit(f"repository diversity exceeds active selection for run {round_data['run_number']}")
+              for field in ("families", "registry_age", "transport_evidence"):
+                  if sum(diversity[field].values()) != active_selection:
+                      raise SystemExit(f"{field} metrics do not reconcile for run {round_data['run_number']}")
               if search["requests"] != 16 or search["stopped_for_rate_limit"]:
                   raise SystemExit(f"incomplete search budget for run {round_data['run_number']}")
               if sum(item["incremental_repositories"] for item in lens_yield.values()) != search["repositories_discovered"]:

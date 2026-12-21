@@ -1670,3 +1670,54 @@ The implementation and formatting commits are `bf5e1eadffbf932d0bb00deea4466b8ba
 - All Phase 3 implementation remains on `test`; `main` was not changed. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed.
 - The all-phases deployment freeze remains ACTIVE. Phase 3 must independently pass its acceptance gate before Phase 4 starts; Phases 4–8 remain not started.
 - No local `.git` checkout was available in this environment. Exact-SHA CI's clean-worktree verification passed.
+
+
+### 14.17 Phase 3 read-only five-run discovery benchmark — 2026-12-21
+
+This entry supersedes the Phase 3 statement in §14.16 that no multi-run discovery benchmark had been recorded. **The first live, read-only five-run GitHub discovery benchmark completed successfully. Phase 3 remains IN PROGRESS; the benchmark does not establish improved usable-config yield.**
+
+#### Benchmark scope and API budget
+
+- Workflow run [`50901965214`](https://github.com/rekt0ro/ProxyRift/actions/runs/50901965214), job `phase3-source-discovery-benchmark`, completed successfully on `710a479f8e3fb266ae24978922b2cc6d1bb863a1`.
+- Artifact `phase3-discovery-benchmark-50901965214-1`, artifact ID `17480589347`, 4,588 bytes; retained through `2026-12-28T21:31:12Z`.
+- The benchmark ran aligned scheduled-run numbers 2795–2799: five runs, 16 repository-search requests per run, 80 requests total. Each run completed all 16 requests without a rate-limit stop; GitHub Search API remaining was 14 after every run.
+- The five-run query cycle delivered all 16 configured query indices for each of the five lenses. The freshness/low-star lens remained sorted by `updated`; total request budget was unchanged.
+- The job used the discovery binary only. It did not collect proxy configs, execute Light validation, write publication outputs, dispatch Update Configs, or publish subscriptions. Generated source files were restored and the CI worktree check was clean.
+
+#### Measured incremental repository yield
+
+Per-lens incremental repositories are counted once at the first scheduled lens that returns a repository within a run. Totals below combine the five runs; each lens received 16 requests across the cycle.
+
+| Search lens | Incremental repositories | Requests | Incremental repositories/request |
+|---|---:|---:|---:|
+| protocol | 960 | 16 | 60.00 |
+| sources | 1,164 | 16 | 72.75 |
+| fresh-low-star | 1,318 | 16 | 82.38 |
+| Chinese | 1,116 | 16 | 69.75 |
+| Persian | 1,071 | 16 | 66.94 |
+| **Total** | **5,629** | **80** | **70.36** |
+
+Across the five rounds, the search returned 7,846 eligible result rows; 1,562 were same-lens repeats and 655 were cross-lens overlaps, leaving 5,629 incremental repositories. Run-level unique source candidate yield was 13,323 URLs: 9,811 from README scanning and 3,512 from recursive tree scanning. Per-run candidate yield varied from 1,669 to 4,194, so the results are discovery-volume evidence, not proof of quality.
+
+#### Active selection and registry baseline
+
+- Active selection across the five rounds totalled 1,323 source URLs, ranging from 172 to 375 per run against the 600-source cap. The registry remained at its 10,000-record cap after each round.
+- Path-family labels across those selections totalled: Clash/Mihomo 554, generic 427, sing-box 124, VLESS 55, VMess 47, Reality 32, Trojan 28, Hysteria 24, TUIC 17, and Shadowsocks 15. Clash/Mihomo plus generic accounted for 981 of 1,323 selected URLs (74.2%). These are filename/path heuristics, not protocol verification.
+- All 1,323 selected URLs were reported as unscored/unknown in this discovery-only run. No Light pass or unique usable-config metric was produced; productive-retained count was zero in the benchmark's active selection.
+- A separate read of the 10,000-record schema-v1 registry found 1,110 distinct source repositories. Path-family counts were generic 5,054, Clash/Mihomo 2,826, sing-box 523, VLESS 497, VMess 312, Trojan 277, Hysteria 192, Shadowsocks 121, Reality 105, and TUIC 93. Registry first-seen age buckets were 7,161 under 7 days, 669 between 7 and 30 days, and 2,170 over 30 days.
+- Transport evidence in the registry was still sparse: 8,314 unmeasured, 641 insufficient-sample, 781 acceptable, and 264 low under the existing minimum-sample/rate rules. These are registry-level counts, not counts from the active set.
+
+The read-only workflow's sibling `validate` job did not pass on this SHA: `cargo fmt --all -- --check` reported a single formatting difference in the five-run query-window assertion, so Rust tests and Clippy were skipped in that run. The dedicated discovery benchmark job itself succeeded. A format-only correction and the next exact-SHA CI run are recorded separately.
+
+#### Follow-up implementation
+
+- Labeled source-path fixtures are now present: 17 expected-positive and 22 expected-negative paths, with explicit precision, recall, and false-positive-rate gates. Their assertions are controlled fixture coverage, not an independently sampled real-world corpus.
+- The measured path-family skew and sparse transport evidence justify diagnostics before policy changes. The next increment adds active-selection counts for unique repositories, path families, registry-age cohorts, and transport-evidence states. It does not lower quality thresholds or claim that path names identify actual protocol support.
+- Do not impose new repository, family, age, or transport quotas solely from this discovery-only benchmark. First measure those dimensions in the actual active selection and retain a separate Light/9 MiB usable-yield denominator before changing ranking or quotas.
+
+**Phase 3 acceptance remains pending.** The five-run benchmark validates query rotation, bounded API usage, and repository/candidate discovery yield. It does not validate unique sustained-stream usable yield, final selected usable output, or a production proxy population.
+
+#### Rollout and branch state
+
+- These changes remain on `test`; no Phase 3 changes were applied to `main`. No PR, merge, production dispatch, subscription publication, or deployment was performed.
+- The all-phases deployment freeze remains ACTIVE. Phase 4 remains blocked on Phase 3 acceptance.
