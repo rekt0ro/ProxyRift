@@ -5349,6 +5349,70 @@ pub async fn validate_candidates_with_targets_strict(
     .await
 }
 
+pub async fn validate_candidates_with_targets_strict_detailed(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
+    let mut evidence = HashMap::new();
+    let metrics = validate_candidates_targets_inner_with_diagnostics(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        ValidationPolicy::new(
+            MAX_LATENCY_MS,
+            STRICT_STABILITY_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_TARGETS,
+        ),
+        Some(&mut evidence),
+    )
+    .await?;
+
+    for (config, metrics) in metrics {
+        let entry = evidence.entry(config).or_insert(CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::Unknown),
+            attempts: metrics.attempts,
+            successes: metrics.successes,
+            bytes_transferred: 0,
+            duration_ms: 0.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+        });
+        entry.metrics = Some(metrics.clone());
+        entry.passed = true;
+        entry.failure_category = None;
+        entry.attempts = metrics.attempts;
+        entry.successes = metrics.successes;
+    }
+
+    for config in candidates {
+        evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::MalformedConfig),
+            attempts: 0,
+            successes: 0,
+            bytes_transferred: 0,
+            duration_ms: 0.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+        });
+    }
+
+    Ok(evidence)
+}
+
 pub async fn validate_candidates_with_consumer_targets(
     binary: &str,
     candidates: &[String],
@@ -5398,6 +5462,29 @@ async fn validate_candidates_targets_inner(
     timeout_seconds: f64,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
+    validate_candidates_targets_inner_with_diagnostics(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        policy,
+        None,
+    )
+    .await
+}
+
+async fn validate_candidates_targets_inner_with_diagnostics(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+    policy: ValidationPolicy,
+    mut diagnostics: Option<&mut HashMap<String, CandidateValidationEvidence>>,
+) -> Result<HashMap<String, ProxyMetrics>, String> {
     let mut seen_targets = HashSet::new();
     let mut targets = targets
         .iter()
@@ -5441,6 +5528,30 @@ async fn validate_candidates_targets_inner(
     let (parsed, mut rejected) = unique_parsed(candidates);
     let (parsed, mut compatibility_rejected) = xray_compatibility_filter(parsed);
     rejected.append(&mut compatibility_rejected);
+    if let Some(evidence) = diagnostics.as_deref_mut() {
+        for (config, reason) in &rejected {
+            let category = if reason.to_ascii_lowercase().contains("unsupported") {
+                FailureCategory::UnsupportedProtocol
+            } else {
+                FailureCategory::MalformedConfig
+            };
+            evidence.insert(
+                config.clone(),
+                CandidateValidationEvidence {
+                    metrics: None,
+                    passed: false,
+                    failure_category: Some(category),
+                    attempts: 0,
+                    successes: 0,
+                    bytes_transferred: 0,
+                    duration_ms: 0.0,
+                    reconnect_attempted: false,
+                    reconnect_metrics: None,
+                    reconnect_failure_category: None,
+                },
+            );
+        }
+    }
 
     crate::emit_log_if!(!crate::compact_logs_enabled();
         "[INFO] [Xray] Input | {} Configs | Accepted: {} | Rejected: {}",
@@ -5486,6 +5597,7 @@ async fn validate_candidates_targets_inner(
             timeout_seconds,
             policy,
             &mut xray_cache,
+            diagnostics.as_deref_mut(),
         )
         .await?;
 
@@ -5524,6 +5636,7 @@ async fn check_batch_targets(
     timeout_seconds: f64,
     policy: ValidationPolicy,
     xray_cache: &mut XrayEndpointCache,
+    mut diagnostics: Option<&mut HashMap<String, CandidateValidationEvidence>>,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
     if entries.is_empty() || targets.is_empty() {
         return Ok(HashMap::new());
@@ -5703,6 +5816,14 @@ async fn check_batch_targets(
         let mut late_streak = vec![0usize; count];
         let mut latencies = vec![Vec::<f64>::new(); count];
         let mut throughputs = vec![Vec::<f64>::new(); count];
+        let mut bytes_transferred = vec![0u64; count];
+        let mut secondary_attempt_totals = vec![0usize; count];
+        let mut secondary_success_totals = vec![0usize; count];
+        let mut failure_categories = vec![None::<FailureCategory>; count];
+        let mut reconnect_attempted = vec![false; count];
+        let mut reconnect_samples = vec![None::<ProbeSample>; count];
+        let mut reconnect_failure_categories = vec![None::<FailureCategory>; count];
+        let candidate_started = vec![Instant::now(); count];
         let mut active = (0..count).collect::<Vec<_>>();
 
         for attempt in 0..policy.stability_attempts {
@@ -5710,10 +5831,11 @@ async fn check_batch_targets(
                 break;
             }
 
-            if policy.stability_attempts >= STRICT_STABILITY_ATTEMPTS
-                && STRICT_RECONNECT_AFTER_ATTEMPTS.contains(&(attempt + 1))
-            {
+            let reconnect_attempt = policy.stability_attempts >= STRICT_STABILITY_ATTEMPTS
+                && STRICT_RECONNECT_AFTER_ATTEMPTS.contains(&(attempt + 1));
+            if reconnect_attempt {
                 for &entry_index in &active {
+                    reconnect_attempted[entry_index] = true;
                     let client =
                         match client_for_port(local_ports[entry_index], timeout_seconds, true) {
                             Ok(client) => client,
@@ -5750,16 +5872,37 @@ async fn check_batch_targets(
                         successes[entry_index] += 1;
                         late_streak[entry_index] += 1;
                         latencies[entry_index].push(sample.latency_ms);
+                        bytes_transferred[entry_index] = bytes_transferred[entry_index]
+                            .saturating_add(sample.bytes as u64);
+                        if reconnect_attempt {
+                            reconnect_samples[entry_index] = Some(sample);
+                        }
                         if is_throughput_target(targets[0].as_str()) && sample.latency_ms > 0.0 {
                             throughputs[entry_index]
                                 .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                         }
                     }
-                    Err(
-                        ProbeError::Failed(_)
-                        | ProbeError::RateLimited
-                        | ProbeError::TargetCoolingDown,
-                    ) => late_streak[entry_index] = 0,
+                    Err(ProbeError::Failed(category)) => {
+                        failure_categories[entry_index].get_or_insert(category);
+                        if reconnect_attempt {
+                            reconnect_failure_categories[entry_index].get_or_insert(category);
+                        }
+                        late_streak[entry_index] = 0;
+                    }
+                    Err(ProbeError::RateLimited) => {
+                        if reconnect_attempt {
+                            reconnect_failure_categories[entry_index]
+                                .get_or_insert(FailureCategory::TargetRateLimited);
+                        }
+                        late_streak[entry_index] = 0;
+                    }
+                    Err(ProbeError::TargetCoolingDown) => {
+                        if reconnect_attempt {
+                            reconnect_failure_categories[entry_index]
+                                .get_or_insert(FailureCategory::TargetRateLimited);
+                        }
+                        late_streak[entry_index] = 0;
+                    }
                 }
             }
 
@@ -5828,14 +5971,26 @@ async fn check_batch_targets(
 
                     for (entry_index, result) in results {
                         secondary_attempts[entry_index] += 1;
-                        if let Ok(sample) = result {
-                            if sample.latency_ms <= policy.max_latency_ms {
-                                secondary_successes[entry_index] += 1;
+                        secondary_attempt_totals[entry_index] =
+                            secondary_attempt_totals[entry_index].saturating_add(1);
+                        match result {
+                            Ok(sample) => {
+                                bytes_transferred[entry_index] = bytes_transferred[entry_index]
+                                    .saturating_add(sample.bytes as u64);
+                                if sample.latency_ms <= policy.max_latency_ms {
+                                    secondary_successes[entry_index] += 1;
+                                    secondary_success_totals[entry_index] =
+                                        secondary_success_totals[entry_index].saturating_add(1);
+                                }
+                                if is_throughput_target(target.as_str()) && sample.latency_ms > 0.0 {
+                                    throughputs[entry_index]
+                                        .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
+                                }
                             }
-                            if is_throughput_target(target.as_str()) && sample.latency_ms > 0.0 {
-                                throughputs[entry_index]
-                                    .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
+                            Err(ProbeError::Failed(category)) => {
+                                failure_categories[entry_index].get_or_insert(category);
                             }
+                            Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {}
                         }
                     }
 
@@ -5892,12 +6047,42 @@ async fn check_batch_targets(
             let target_count =
                 usize::from(successes[index] > 0) + usize::from(secondary_success[index]);
 
-            if successes[index] >= policy.min_successful_attempts
+            let passed = successes[index] >= policy.min_successful_attempts
                 && target_count >= policy.min_successful_targets
                 && (policy.stability_attempts < STRICT_STABILITY_ATTEMPTS
                     || late_streak[index] >= STRICT_LATE_SUCCESS_STREAK)
-                && latencies[index].iter().copied().fold(0.0, f64::max) <= policy.max_latency_ms
-            {
+                && latencies[index].iter().copied().fold(0.0, f64::max) <= policy.max_latency_ms;
+
+            let mut values = latencies[index].clone();
+            values.sort_by(f64::total_cmp);
+            let measurement_metrics = if values.is_empty() {
+                None
+            } else {
+                let median = if values.len() % 2 == 1 {
+                    values[values.len() / 2]
+                } else {
+                    let right = values.len() / 2;
+                    (values[right - 1] + values[right]) / 2.0
+                };
+                let mut successful_targets = Vec::new();
+                if successes[index] > 0 {
+                    successful_targets.push(targets[0].as_str().to_string());
+                }
+                if secondary_success[index] && targets.len() > 1 {
+                    successful_targets.push(targets[1].as_str().to_string());
+                }
+                Some(ProxyMetrics {
+                    successes: successes[index].saturating_add(secondary_success_totals[index]),
+                    attempts: attempts[index].saturating_add(secondary_attempt_totals[index]),
+                    median_ms: median,
+                    min_ms: values[0],
+                    jitter_ms: latency_jitter(&values),
+                    throughput_kbps: throughput_kbps(&throughputs[index]),
+                    successful_targets,
+                })
+            };
+
+            if passed {
                 let mut values = std::mem::take(&mut latencies[index]);
                 values.sort_by(f64::total_cmp);
                 let median = if values.len() % 2 == 1 {
@@ -5906,7 +6091,6 @@ async fn check_batch_targets(
                     let right = values.len() / 2;
                     (values[right - 1] + values[right]) / 2.0
                 };
-
                 combined.insert(
                     batch_entries[index].0.clone(),
                     ProxyMetrics {
@@ -5917,15 +6101,57 @@ async fn check_batch_targets(
                         jitter_ms: latency_jitter(&values),
                         throughput_kbps: throughput_kbps(&throughputs[index]),
                         successful_targets: {
-                            let mut passed = Vec::new();
+                            let mut passed_targets = Vec::new();
                             if successes[index] > 0 {
-                                passed.push(targets[0].as_str().to_string());
+                                passed_targets.push(targets[0].as_str().to_string());
                             }
                             if secondary_success[index] && targets.len() > 1 {
-                                passed.push(targets[1].as_str().to_string());
+                                passed_targets.push(targets[1].as_str().to_string());
                             }
-                            passed
+                            passed_targets
                         },
+                    },
+                );
+            }
+
+            if let Some(evidence) = diagnostics.as_deref_mut() {
+                let reconnect_metrics = reconnect_samples[index].map(|sample| ProxyMetrics {
+                    successes: 1,
+                    attempts: 1,
+                    median_ms: sample.latency_ms,
+                    min_ms: sample.latency_ms,
+                    jitter_ms: 0.0,
+                    throughput_kbps: if sample.latency_ms > 0.0 {
+                        sample.bytes as f64 * 8.0 / sample.latency_ms
+                    } else {
+                        0.0
+                    },
+                    successful_targets: vec![targets[0].as_str().to_string()],
+                });
+                let total_attempts =
+                    attempts[index].saturating_add(secondary_attempt_totals[index]);
+                let total_successes =
+                    successes[index].saturating_add(secondary_success_totals[index]);
+                let failure_category = if passed {
+                    None
+                } else if total_successes > 0 {
+                    Some(FailureCategory::Unknown)
+                } else {
+                    Some(failure_categories[index].unwrap_or(FailureCategory::HardValidationFailed))
+                };
+                evidence.insert(
+                    batch_entries[index].0.clone(),
+                    CandidateValidationEvidence {
+                        metrics: measurement_metrics,
+                        passed,
+                        failure_category,
+                        attempts: total_attempts,
+                        successes: total_successes,
+                        bytes_transferred: bytes_transferred[index],
+                        duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
+                        reconnect_attempted: reconnect_attempted[index],
+                        reconnect_metrics,
+                        reconnect_failure_category: reconnect_failure_categories[index],
                     },
                 );
             }
