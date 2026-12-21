@@ -1782,6 +1782,29 @@ async fn check_batch_targets(
                                 .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                         }
                     }
+                    Err(ProbeError::FailedWithBytes {
+                        category,
+                        bytes_transferred: partial_bytes,
+                    }) => {
+                        probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                            attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
+                            target: target_identity,
+                            reconnect: reconnect_attempt,
+                            passed: false,
+                            failure_category: Some(category),
+                            latency_ms: None,
+                            bytes_transferred: partial_bytes as u64,
+                            duration_ms: request_duration_ms,
+                        });
+                        bytes_transferred[entry_index] =
+                            bytes_transferred[entry_index].saturating_add(partial_bytes as u64);
+                        if reconnect_attempt {
+                            reconnect_bytes_transferred[entry_index] = partial_bytes as u64;
+                            reconnect_failure_categories[entry_index].get_or_insert(category);
+                        }
+                        failure_categories[entry_index].get_or_insert(category);
+                        late_streak[entry_index] = 0;
+                    }
                     Err(ProbeError::Failed(category)) => {
                         probe_attempts[entry_index].push(ProbeAttemptEvidence {
                             attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
@@ -1919,6 +1942,24 @@ async fn check_batch_targets(
                                     throughputs[entry_index]
                                         .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                                 }
+                            }
+                            Err(ProbeError::FailedWithBytes {
+                                category,
+                                bytes_transferred: partial_bytes,
+                            }) => {
+                                probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                                    attempt_index: u32::try_from(attempt_index).unwrap_or(u32::MAX),
+                                    target: target_identity,
+                                    reconnect: false,
+                                    passed: false,
+                                    failure_category: Some(category),
+                                    latency_ms: None,
+                                    bytes_transferred: partial_bytes as u64,
+                                    duration_ms: request_duration_ms,
+                                });
+                                bytes_transferred[entry_index] = bytes_transferred[entry_index]
+                                    .saturating_add(partial_bytes as u64);
+                                failure_categories[entry_index].get_or_insert(category);
                             }
                             Err(ProbeError::Failed(category)) => {
                                 probe_attempts[entry_index].push(ProbeAttemptEvidence {
