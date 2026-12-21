@@ -13,7 +13,6 @@ use proxyrift::observation_v2::{
     ProbeProfile, ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
-    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once_detailed as validate_singbox_target_once_detailed,
     validate_candidates_with_target_pool_once_with_minimum_body_detailed as validate_singbox_target_pool_once_with_minimum_body_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
@@ -22,7 +21,6 @@ use proxyrift::singbox::{
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
-    validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body_detailed as validate_xray_target_pool_once_with_minimum_body_detailed,
     validate_candidates_with_target_once_detailed as validate_xray_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream,
@@ -1860,6 +1858,7 @@ async fn persist_light_result(
     final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
     precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
+    stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -3200,6 +3199,7 @@ async fn fill_transfer_stability_gate(
     final_metadata: &HashMap<String, ProxyMetrics>,
     mut stability_verified: HashMap<String, ProxyMetrics>,
     mut stability_tested: HashSet<String>,
+    stability_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     stability_sender: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
     transfer_done: Arc<AtomicBool>,
     global_positions: &HashMap<String, usize>,
@@ -3823,6 +3823,7 @@ async fn run_transfer_gate_consumer(
 struct TransferGateSnapshot {
     stability_verified: HashMap<String, ProxyMetrics>,
     stability_tested: HashSet<String>,
+    stability_observation_evidence: HashMap<String, CandidateValidationEvidence>,
     transfer_verified: HashMap<String, ProxyMetrics>,
     transfer_tested: HashSet<String>,
 }
@@ -3834,6 +3835,7 @@ struct TransferGateRequest {
     final_metadata: HashMap<String, ProxyMetrics>,
     stability_verified: HashMap<String, ProxyMetrics>,
     stability_tested: HashSet<String>,
+    stability_observation_evidence: HashMap<String, CandidateValidationEvidence>,
     transfer_verified: HashMap<String, ProxyMetrics>,
     transfer_tested: HashSet<String>,
     global_positions: HashMap<String, usize>,
@@ -3853,6 +3855,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
     tokio::spawn(async move {
         let mut stability_verified = request.stability_verified;
         let mut stability_tested = request.stability_tested;
+        let mut stability_observation_evidence = request.stability_observation_evidence;
         let mut transfer_verified = request.transfer_verified;
         let mut transfer_tested = request.transfer_tested;
 
@@ -3863,6 +3866,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
             &request.final_metadata,
             &mut stability_verified,
             &mut stability_tested,
+            &mut stability_observation_evidence,
             &mut transfer_verified,
             &mut transfer_tested,
             &request.global_positions,
@@ -3880,6 +3884,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
         Ok(TransferGateSnapshot {
             stability_verified,
             stability_tested,
+            stability_observation_evidence,
             transfer_verified,
             transfer_tested,
         })
@@ -3890,11 +3895,13 @@ fn apply_transfer_gate_snapshot(
     snapshot: TransferGateSnapshot,
     stability_verified: &mut HashMap<String, ProxyMetrics>,
     stability_tested: &mut HashSet<String>,
+    stability_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
 ) {
     *stability_verified = snapshot.stability_verified;
     *stability_tested = snapshot.stability_tested;
+    *stability_observation_evidence = snapshot.stability_observation_evidence;
     *transfer_verified = snapshot.transfer_verified;
     *transfer_tested = snapshot.transfer_tested;
 }
@@ -3907,6 +3914,7 @@ async fn fill_transfer_gate(
     final_metadata: &HashMap<String, ProxyMetrics>,
     stability_verified: &mut HashMap<String, ProxyMetrics>,
     stability_tested: &mut HashSet<String>,
+    stability_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
     global_positions: &HashMap<String, usize>,
@@ -3944,6 +3952,7 @@ async fn fill_transfer_gate(
         final_metadata,
         std::mem::take(stability_verified),
         std::mem::take(stability_tested),
+        stability_observation_evidence,
         stability_sender,
         transfer_done.clone(),
         global_positions,
@@ -5522,6 +5531,7 @@ async fn main() -> Result<(), String> {
                     snapshot,
                     &mut stability_verified,
                     &mut stability_tested,
+                    &mut stability_observation_evidence,
                     &mut transfer_verified,
                     &mut transfer_tested,
                 );
@@ -5874,6 +5884,7 @@ async fn main() -> Result<(), String> {
                     final_metadata: final_metadata.clone(),
                     stability_verified: stability_verified.clone(),
                     stability_tested: stability_tested.clone(),
+                    stability_observation_evidence: stability_observation_evidence.clone(),
                     transfer_verified: transfer_verified.clone(),
                     transfer_tested: transfer_tested.clone(),
                     global_positions: global_positions.clone(),
@@ -6064,6 +6075,7 @@ async fn main() -> Result<(), String> {
             snapshot,
             &mut stability_verified,
             &mut stability_tested,
+            &mut stability_observation_evidence,
             &mut transfer_verified,
             &mut transfer_tested,
         );
@@ -6082,6 +6094,7 @@ async fn main() -> Result<(), String> {
         &final_metadata,
         &mut stability_verified,
         &mut stability_tested,
+        &mut stability_observation_evidence,
         &mut transfer_verified,
         &mut transfer_tested,
         &global_positions,
