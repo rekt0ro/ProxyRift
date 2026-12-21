@@ -1666,15 +1666,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let metrics = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
                 });
-                let valid_latency_metrics = metrics.filter(|metrics| {
-                    metrics.median_ms.is_finite() && metrics.median_ms >= 0.0
-                });
-                let passed = valid_latency_metrics.is_some_and(|metrics| {
-                    metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS
-                });
-                let hard_latency_failure = valid_latency_metrics.is_some_and(|metrics| {
-                    metrics.median_ms > HTTP_HANDSHAKE_MAX_LATENCY_MS
-                });
+                let valid_latency_metrics = metrics
+                    .filter(|metrics| metrics.median_ms.is_finite() && metrics.median_ms >= 0.0);
+                let passed = valid_latency_metrics
+                    .is_some_and(|metrics| metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS);
+                let hard_latency_failure = valid_latency_metrics
+                    .is_some_and(|metrics| metrics.median_ms > HTTP_HANDSHAKE_MAX_LATENCY_MS);
                 let classification = classify_http_handshake_observation(
                     true,
                     passed,
@@ -1786,14 +1783,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             && metrics.median_ms >= 0.0
             && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS
         {
-            http_latency_by_key
-                .insert(dedup_key(config), metrics.median_ms.round() as u64);
+            http_latency_by_key.insert(dedup_key(config), metrics.median_ms.round() as u64);
         }
     }
 
     let mut light_eligible_http_keys = http_latency_by_key.keys().cloned().collect::<HashSet<_>>();
     let mut downstream_not_tested_events = Vec::new();
-    let mut observation_candidate_configs = compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+    let mut observation_candidate_configs =
+        compatibility_rejections.keys().cloned().collect::<Vec<_>>();
     observation_candidate_configs.extend(configs.iter().cloned());
     append_light_downstream_not_tested_events(
         &mut downstream_not_tested_events,
@@ -5758,10 +5755,10 @@ async fn diagnose_configs(configs: &[String]) {
 mod transport_observation_tests {
     use super::{
         append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
-        append_transport_observations,
-        classify_http_handshake_observation, dedup_key, http_candidate_is_eligible,
-        tcp_latency_addresses, FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent,
-        TargetHealthEvidence, TransportProbeResult,
+        append_transport_observations, classify_http_handshake_observation, dedup_key,
+        http_candidate_is_eligible, tcp_latency_addresses, FailureCategory,
+        HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
+        TransportProbeResult,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
