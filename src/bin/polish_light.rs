@@ -5003,9 +5003,7 @@ fn merge_light_validation_evidence(
                 existing.metrics = additional.metrics;
             }
         } else if !existing.passed {
-            existing.failure_category = existing
-                .failure_category
-                .or(additional.failure_category);
+            existing.failure_category = existing.failure_category.or(additional.failure_category);
         }
     }
     Ok(())
@@ -5422,8 +5420,7 @@ async fn main() -> Result<(), String> {
     let mut global_verified = Vec::<String>::new();
     let mut global_positions = HashMap::<String, usize>::new();
     let mut global_metadata = HashMap::<String, ProxyMetrics>::new();
-    let mut precheck_observation_evidence =
-        HashMap::<String, CandidateValidationEvidence>::new();
+    let mut precheck_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut precheck_tested = HashSet::<String>::new();
     let mut precheck_reused = HashSet::<String>::new();
     let mut final_verified = Vec::<String>::new();
@@ -8768,7 +8765,9 @@ mod tests {
             probe_attempts: vec![
                 ProbeAttemptEvidence {
                     attempt_index: 1,
-                    target: "https://precheck-pass-secret.invalid/probe?key=raw-precheck-pass-token".to_string(),
+                    target:
+                        "https://precheck-pass-secret.invalid/probe?key=raw-precheck-pass-token"
+                            .to_string(),
                     reconnect: false,
                     passed: true,
                     failure_category: None,
@@ -8778,7 +8777,9 @@ mod tests {
                 },
                 ProbeAttemptEvidence {
                     attempt_index: 2,
-                    target: "https://precheck-fail-secret.invalid/probe?key=raw-precheck-fail-token".to_string(),
+                    target:
+                        "https://precheck-fail-secret.invalid/probe?key=raw-precheck-fail-token"
+                            .to_string(),
                     reconnect: false,
                     passed: false,
                     failure_category: Some(FailureCategory::ConnectionTimeout),
@@ -8929,15 +8930,10 @@ mod tests {
             )
         );
 
-        let precheck_fingerprint = store
-            .key()
-            .candidate_fingerprint(precheck_attempt_config);
+        let precheck_fingerprint = store.key().candidate_fingerprint(precheck_attempt_config);
         let precheck_attempt_records = stored
             .iter()
-            .filter(|record| {
-                record.candidate_fingerprint == precheck_fingerprint
-                    && record.attempt_index > 0
-            })
+            .filter(|record| record.candidate_fingerprint == precheck_fingerprint && record.attempt_index > 0)
             .collect::<Vec<_>>();
         assert_eq!(precheck_attempt_records.len(), 2);
         let precheck_pass = precheck_attempt_records
