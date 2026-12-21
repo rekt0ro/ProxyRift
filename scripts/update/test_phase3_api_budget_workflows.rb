@@ -42,10 +42,19 @@ abort "End-to-end benchmark must reserve a complete discovery-run Core API budge
   end
 end
 
-%w[Prepare validation environment Create isolated benchmark worktree Discover subscription sources Collect and transport-test configs Run Light validation through 9 MiB sustained stream Write aggregate-only benchmark report].each do |name|
+[
+  "Prepare validation environment",
+  "Create isolated benchmark worktree",
+  "Discover subscription sources",
+  "Collect and transport-test configs",
+  "Run Light validation through 9 MiB sustained stream",
+  "Write aggregate-only benchmark report",
+].each do |name|
   step = e2e_steps.find { |item| item["name"] == name }
-  abort "End-to-end benchmark step must be gated by the Core API preflight" unless
-    step && step["if"] == "steps.core-api-budget.outputs.allowed == 'true'"
+  condition = step&.fetch("if", nil)
+  unless condition.to_s.strip == "steps.core-api-budget.outputs.allowed == 'true'"
+    abort "End-to-end benchmark step #{name.inspect} must be gated by the Core API preflight; found #{condition.inspect}"
+  end
 end
 
 puts "Phase 3 benchmarks reserve Core API headroom and serialize all quota-heavy workflow jobs."
