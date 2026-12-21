@@ -6863,8 +6863,14 @@ mod tests {
             ("connect timed out", FailureCategory::ConnectionTimeout),
             ("connection timeout", FailureCategory::ConnectionTimeout),
             ("operation timed out", FailureCategory::ProxyTimeout),
-            ("TLS certificate verification failed", FailureCategory::TlsFailure),
-            ("SNI server name does not match certificate", FailureCategory::TlsFailure),
+            (
+                "TLS certificate verification failed",
+                FailureCategory::TlsFailure,
+            ),
+            (
+                "SNI server name does not match certificate",
+                FailureCategory::TlsFailure,
+            ),
             ("connection reset by peer", FailureCategory::ProxyReset),
             ("reset by peer", FailureCategory::ProxyReset),
             (
@@ -6875,10 +6881,19 @@ mod tests {
                 "SOCKS5 authentication failed",
                 FailureCategory::AuthenticationFailure,
             ),
-            ("upstream returned HTTP 403", FailureCategory::UpstreamBlocked),
-            ("protocol handshake mismatch", FailureCategory::ProtocolMismatch),
+            (
+                "upstream returned HTTP 403",
+                FailureCategory::UpstreamBlocked,
+            ),
+            (
+                "protocol handshake mismatch",
+                FailureCategory::ProtocolMismatch,
+            ),
             ("unsupported protocol", FailureCategory::ProtocolMismatch),
-            ("response body was malformed", FailureCategory::MalformedResponse),
+            (
+                "response body was malformed",
+                FailureCategory::MalformedResponse,
+            ),
             (
                 "response shorter than required minimum",
                 FailureCategory::MeasurementIncomplete,
@@ -6886,7 +6901,11 @@ mod tests {
         ];
 
         for (message, expected) in cases {
-            assert_eq!(super::classify_probe_failure_message(message), expected, "{message}");
+            assert_eq!(
+                super::classify_probe_failure_message(message),
+                expected,
+                "{message}"
+            );
         }
     }
 
@@ -6906,7 +6925,11 @@ mod tests {
             (429, FailureCategory::MalformedResponse),
             (502, FailureCategory::UpstreamBlocked),
         ] {
-            assert_eq!(super::classify_http_probe_status(status), expected, "HTTP {status}");
+            assert_eq!(
+                super::classify_http_probe_status(status),
+                expected,
+                "HTTP {status}"
+            );
         }
     }
 
