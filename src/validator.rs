@@ -6445,12 +6445,12 @@ mod tests {
                         .unwrap();
                     assert!(bytes_read > 0);
                     request.extend_from_slice(&buffer[..bytes_read]);
-                    if request.windows(4).any(|window| window == b"\\r\\n\\r\\n") {
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
                         break;
                     }
                 }
                 let response =
-                    b"HTTP/1.1 200 OK\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\npong";
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong";
                 socket.write_all(response).await.unwrap();
             }
         });
