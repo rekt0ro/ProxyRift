@@ -472,6 +472,15 @@ jobs:
               "diversity": re.compile(
                   r"Active-source diversity \| Unique repositories: (\d+) \| Families: ([^|]*) \| Registry age: ([^|]*) \| Transport evidence: (.*)"
               ),
+              "core_budget": re.compile(
+                  r"GitHub core API preflight \\| Remaining: (\\d+)/(\\d+) \\| Reserved: (\\d+) \\| Tree probe budget: (\\d+)/(\\d+) \\| Reset epoch: (\\d+)"
+              ),
+              "readme_probes": re.compile(
+                  r"README probe summary \\| Planned: (\\d+) \\| Completed: (\\d+) \\| Failures: (\\d+) \\| Raw content rate limited: (true|false)"
+              ),
+              "tree_probes": re.compile(
+                  r"Tree probe summary \\| Planned: (\\d+) \\| Completed: (\\d+) \\| Failures: (\\d+) \\| Core API rate limited: (true|false)"
+              ),
           }
 
           def parse_count_summary(value):
@@ -559,6 +568,32 @@ jobs:
                       "registry_age": parse_count_summary(match.group(3)),
                       "transport_evidence": parse_count_summary(match.group(4)),
                   }
+              match = patterns["core_budget"].search(line)
+              if match:
+                  current["core_api_budget"] = {
+                      "remaining_before_scan": int(match.group(1)),
+                      "limit": int(match.group(2)),
+                      "reserved": int(match.group(3)),
+                      "tree_probe_budget": int(match.group(4)),
+                      "maximum_tree_probes": int(match.group(5)),
+                      "reset_epoch": int(match.group(6)),
+                  }
+              match = patterns["readme_probes"].search(line)
+              if match:
+                  current["readme_probes"] = {
+                      "planned": int(match.group(1)),
+                      "completed": int(match.group(2)),
+                      "failures": int(match.group(3)),
+                      "rate_limited": match.group(4) == "true",
+                  }
+              match = patterns["tree_probes"].search(line)
+              if match:
+                  current["tree_probes"] = {
+                      "planned": int(match.group(1)),
+                      "completed": int(match.group(2)),
+                      "failures": int(match.group(3)),
+                      "rate_limited": match.group(4) == "true",
+                  }
 
           if len(rounds) != 5:
               raise SystemExit(f"expected five discovery rounds, found {len(rounds)}")
@@ -572,8 +607,34 @@ jobs:
               lens_yield = round_data["lens_yield"]
               diversity = round_data.get("source_diversity")
               source_pool = round_data.get("source_pool")
-              if search is None or len(lens_yield) != 5 or diversity is None or source_pool is None:
+              core_budget = round_data.get("core_api_budget")
+              readme_probes = round_data.get("readme_probes")
+              tree_probes = round_data.get("tree_probes")
+              if (
+                  search is None
+                  or len(lens_yield) != 5
+                  or diversity is None
+                  or source_pool is None
+                  or core_budget is None
+                  or readme_probes is None
+                  or tree_probes is None
+              ):
                   raise SystemExit(f"incomplete discovery metrics for run {round_data['run_number']}")
+              if (
+                  readme_probes["planned"] != readme_probes["completed"]
+                  or readme_probes["failures"] != 0
+                  or readme_probes["rate_limited"]
+              ):
+                  raise SystemExit(f"incomplete or rate-limited README scan for run {round_data['run_number']}")
+              if (
+                  tree_probes["planned"] != tree_probes["completed"]
+                  or tree_probes["failures"] != 0
+                  or tree_probes["rate_limited"]
+                  or tree_probes["planned"] > core_budget["tree_probe_budget"]
+                  or core_budget["tree_probe_budget"] > core_budget["maximum_tree_probes"]
+                  or core_budget["remaining_before_scan"] < core_budget["reserved"]
+              ):
+                  raise SystemExit(f"incomplete or over-budget tree scan for run {round_data['run_number']}")
               active_selection = source_pool["active_selection"]
               if diversity["unique_repositories"] > active_selection:
                   raise SystemExit(f"repository diversity exceeds active selection for run {round_data['run_number']}")
