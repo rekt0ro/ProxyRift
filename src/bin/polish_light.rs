@@ -1042,6 +1042,7 @@ fn create_light_observation_record_with_source_and_override(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_light_probe_attempt_observation_record(
     store: &ObservationStore,
     config: &str,
@@ -1080,7 +1081,7 @@ fn create_light_probe_attempt_observation_record(
     };
     let duration_ms = (attempt.duration_ms > 0.0).then_some(attempt.duration_ms);
     let throughput_kbps = duration_ms
-        .filter(|duration| attempt.bytes_transferred > 0)
+        .filter(|_| attempt.bytes_transferred > 0)
         .map(|duration| attempt.bytes_transferred as f64 * 8.0 / duration)
         .filter(|value| value.is_finite() && *value > 0.0);
 
