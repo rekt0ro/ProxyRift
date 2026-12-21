@@ -1052,6 +1052,8 @@ fn create_light_probe_attempt_observation_record(
     run_id: &str,
     observed_at: u64,
     backend: ObservationBackend,
+    attempt_stage: ObservationStage,
+    attempt_probe_profile: Option<ProbeProfile>,
     attempt: &ProbeAttemptEvidence,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
@@ -1079,7 +1081,12 @@ fn create_light_probe_attempt_observation_record(
     let stage = if attempt.reconnect {
         ObservationStage::Reconnect
     } else {
-        ObservationStage::StrictValidation
+        attempt_stage
+    };
+    let probe_profile = if attempt.reconnect {
+        Some(ProbeProfile::Reconnect)
+    } else {
+        attempt_probe_profile
     };
     let duration_ms = (attempt.duration_ms > 0.0).then_some(attempt.duration_ms);
     let throughput_kbps = duration_ms
@@ -1096,7 +1103,7 @@ fn create_light_probe_attempt_observation_record(
             validator_version: Some(VALIDATOR_VERSION),
             model_version: None,
             target_version: None,
-            probe_profile: attempt.reconnect.then_some(ProbeProfile::Reconnect),
+            probe_profile,
             run_id: Some(run_id),
             observed_at,
             attempt_index: attempt.attempt_index,
@@ -1141,6 +1148,8 @@ fn append_light_probe_attempt_observations(
     observed_at: u64,
     backend: ObservationBackend,
     evidence: &CandidateValidationEvidence,
+    attempt_stage: ObservationStage,
+    attempt_probe_profile: Option<ProbeProfile>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<(), String> {
     for attempt in &evidence.probe_attempts {
@@ -1151,6 +1160,8 @@ fn append_light_probe_attempt_observations(
             run_id,
             observed_at,
             backend,
+            attempt_stage,
+            attempt_probe_profile,
             attempt,
             probe_vantage,
         )?);
@@ -1327,6 +1338,7 @@ async fn write_observation_v2_and_adapt_rows(
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
     global_metadata: &HashMap<String, ProxyMetrics>,
+    precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1500,6 +1512,27 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(precheck_record);
 
+        if let Some(evidence) = precheck_observation_evidence.get(config) {
+            if append_light_probe_attempt_observations(
+                &store,
+                &mut records,
+                config,
+                source_identity,
+                &run_id,
+                observed_at,
+                backend,
+                evidence,
+                ObservationStage::LightPrecheck,
+                Some(ProbeProfile::LightPrecheck),
+                probe_vantage.as_ref(),
+            )
+            .is_err()
+            {
+                println!("[WARN] [Observation V2] Could not normalize per-attempt Light precheck evidence; retaining the existing training path.");
+                return None;
+            }
+        }
+
         let strict_evidence = strict_observation_evidence.get(config);
         let strict_metrics = strict_evidence.and_then(|evidence| evidence.metrics.as_ref());
         let strict_stage =
@@ -1670,6 +1703,8 @@ async fn write_observation_v2_and_adapt_rows(
                 observed_at,
                 backend,
                 evidence,
+                ObservationStage::StrictValidation,
+                None,
                 probe_vantage.as_ref(),
             )
             .is_err()
@@ -1802,6 +1837,7 @@ async fn persist_light_result(
     final_attempts: &HashMap<String, usize>,
     final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
+    precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1820,6 +1856,7 @@ async fn persist_light_result(
         history,
         final_attempts,
         global_metadata,
+        precheck_observation_evidence,
         strict_observation_evidence,
         precheck_tested,
         precheck_reused,
@@ -5040,8 +5077,8 @@ async fn validate_light_precheck(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let mut singbox_evidence = singbox_result?;
-    let mut xray_evidence = xray_result?;
+    let singbox_evidence = singbox_result?;
+    let xray_evidence = xray_result?;
     let mut observation_evidence = HashMap::new();
     merge_light_validation_evidence(&mut observation_evidence, singbox_evidence.clone())?;
     merge_light_validation_evidence(&mut observation_evidence, xray_evidence.clone())?;
@@ -5385,6 +5422,8 @@ async fn main() -> Result<(), String> {
     let mut global_verified = Vec::<String>::new();
     let mut global_positions = HashMap::<String, usize>::new();
     let mut global_metadata = HashMap::<String, ProxyMetrics>::new();
+    let mut precheck_observation_evidence =
+        HashMap::<String, CandidateValidationEvidence>::new();
     let mut precheck_tested = HashSet::<String>::new();
     let mut precheck_reused = HashSet::<String>::new();
     let mut final_verified = Vec::<String>::new();
@@ -5594,7 +5633,7 @@ async fn main() -> Result<(), String> {
         );
 
         if !unprevalidated_chunk.is_empty() {
-            let unprevalidated_metadata = validate_light_precheck(
+            let (unprevalidated_metadata, unprevalidated_evidence) = validate_light_precheck(
                 &xray,
                 &singbox,
                 &unprevalidated_chunk,
@@ -5606,6 +5645,10 @@ async fn main() -> Result<(), String> {
                 },
             )
             .await?;
+            merge_light_validation_evidence(
+                &mut precheck_observation_evidence,
+                unprevalidated_evidence,
+            )?;
             precheck_tested.extend(unprevalidated_chunk.iter().cloned());
             target_metadata.extend(unprevalidated_metadata);
         }
@@ -6215,6 +6258,7 @@ async fn main() -> Result<(), String> {
         &final_attempts,
         &final_metadata,
         &global_metadata,
+        &precheck_observation_evidence,
         &strict_observation_evidence,
         &precheck_tested,
         &precheck_reused,
