@@ -350,15 +350,25 @@ jobs:
 
   # Opt-in, test-branch-only discovery run; no config collection or publication.
   phase3-source-discovery-benchmark:
-    if: github.ref == 'refs/heads/test' && github.event_name == 'push' && contains(github.event.head_commit.message, '[phase3-discovery-benchmark]')
+    if: github.ref == 'refs/heads/test' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase3-discovery-benchmark]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
     permissions:
       contents: read
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+
+      - name: Preflight GitHub Core API budget
+        id: core-api-budget
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROXYRIFT_GITHUB_CORE_REQUIRED: "2000"
+        run: python3 scripts/update/check_github_core_api_budget.py
 
       - name: Set up Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
@@ -374,14 +384,17 @@ jobs:
             ${{ runner.os }}-cargo-registry-
 
       - name: Install native LightGBM runtime
+        if: steps.core-api-budget.outputs.allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/install_lightgbm.py
 
       - name: Build source discovery binary
+        if: steps.core-api-budget.outputs.allowed == 'true'
         run: cargo build --release --locked --bin discover_sources
 
       - name: Run five discovery rounds without publishing
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -618,8 +631,12 @@ jobs:
           git diff --check
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
+      - name: Report skipped discovery benchmark
+        if: steps.core-api-budget.outputs.allowed != 'true'
+        run: echo "The five-round discovery benchmark was not run because the required Core API budget was unavailable." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Phase 3 discovery benchmark
-        if: always()
+        if: always() && steps.core-api-budget.outputs.allowed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: phase3-discovery-benchmark-${{ github.run_id }}-${{ github.run_attempt }}

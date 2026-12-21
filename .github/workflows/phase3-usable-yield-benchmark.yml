@@ -21,8 +21,8 @@ jobs:
         )
       )
     concurrency:
-      group: phase3-usable-yield-${{ github.ref }}
-      cancel-in-progress: true
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
     name: Read-only source-to-Light benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -41,7 +41,14 @@ jobs:
         with:
           show-progress: false
 
+      - name: Preflight GitHub Core API budget
+        id: core-api-budget
+        env:
+          PROXYRIFT_GITHUB_CORE_REQUIRED: "1400"
+        run: python3 scripts/update/check_github_core_api_budget.py
+
       - name: Prepare validation environment
+        if: steps.core-api-budget.outputs.allowed == 'true'
         uses: ./.github/actions/prepare-update
         with:
           lock_hash: ${{ hashFiles('Cargo.lock') }}
@@ -51,6 +58,7 @@ jobs:
           github_token: ${{ github.token }}
 
       - name: Create isolated benchmark worktree
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -67,6 +75,7 @@ jobs:
           printf 'PHASE3_SCRATCH_DIR=%s\n' "$scratch_dir" >> "$GITHUB_ENV"
 
       - name: Discover subscription sources
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -74,6 +83,7 @@ jobs:
           ./target/release/discover_sources > "${RUNNER_TEMP}/phase3-discovery.log" 2>&1
 
       - name: Collect and transport-test configs
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +91,7 @@ jobs:
           ./target/release/ProxyRift > "${RUNNER_TEMP}/phase3-collection.log" 2>&1
 
       - name: Run Light validation through 9 MiB sustained stream
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -88,6 +99,7 @@ jobs:
           python3 scripts/update/build_light_subscription.py > "${RUNNER_TEMP}/phase3-light.log" 2>&1
 
       - name: Write aggregate-only benchmark report
+        if: steps.core-api-budget.outputs.allowed == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -277,8 +289,12 @@ jobs:
           git diff --check
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
+      - name: Report skipped benchmark
+        if: steps.core-api-budget.outputs.allowed != 'true'
+        run: echo "The end-to-end benchmark was not run because the required Core API budget was unavailable." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload aggregate metrics
-        if: always()
+        if: steps.core-api-budget.outputs.allowed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: phase3-usable-yield-${{ github.run_id }}-${{ github.run_attempt }}

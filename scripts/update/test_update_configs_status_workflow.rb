@@ -4,6 +4,14 @@ workflow_path = ".github/workflows/update.yml"
 workflow_text = File.read(workflow_path, encoding: "UTF-8")
 workflow = YAML.load_file(workflow_path)
 collect = workflow.dig("jobs", "collect")
+update_status = workflow.dig("jobs", "update-status")
+shared_api_group = "proxyrift-github-core-api"
+abort "Collect & Validate must serialize access to the shared GitHub Core API budget" unless
+  collect.dig("concurrency", "group") == shared_api_group &&
+    collect.dig("concurrency", "cancel-in-progress") == false
+abort "Final status publication must serialize access to the shared GitHub Core API budget" unless
+  update_status.dig("concurrency", "group") == shared_api_group &&
+    update_status.dig("concurrency", "cancel-in-progress") == false
 collect_permissions = collect.fetch("permissions")
 steps = collect.fetch("steps")
 initial_status = steps.find { |step| step["name"] == "Start Update Configs status" }

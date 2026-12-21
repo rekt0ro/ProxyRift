@@ -1,0 +1,45 @@
+require "yaml"
+
+api_group = "proxyrift-github-core-api"
+validate = YAML.load_file(".github/workflows/validate.yml")
+e2e = YAML.load_file(".github/workflows/phase3-usable-yield-benchmark.yml")
+update = YAML.load_file(".github/workflows/update.yml")
+
+discovery = validate.dig("jobs", "phase3-source-discovery-benchmark")
+usable_yield = e2e.dig("jobs", "benchmark")
+collect = update.dig("jobs", "collect")
+
+[discovery, usable_yield, collect].each do |job|
+  abort "Every live discovery workflow must share the same Core API concurrency group" unless
+    job.dig("concurrency", "group") == api_group &&
+      job.dig("concurrency", "cancel-in-progress") == false
+end
+
+validate_steps = discovery.fetch("steps")
+e2e_steps = usable_yield.fetch("steps")
+validate_preflight = validate_steps.find { |step| step["name"] == "Preflight GitHub Core API budget" }
+e2e_preflight = e2e_steps.find { |step| step["name"] == "Preflight GitHub Core API budget" }
+
+abort "Five-round discovery benchmark must reserve the full multi-round Core API budget" unless
+  validate_preflight &&
+    validate_preflight.dig("env", "PROXYRIFT_GITHUB_CORE_REQUIRED") == "2000" &&
+    validate_preflight.dig("run") == "python3 scripts/update/check_github_core_api_budget.py"
+
+abort "End-to-end benchmark must reserve a complete discovery-run Core API budget" unless
+  e2e_preflight &&
+    e2e_preflight.dig("env", "PROXYRIFT_GITHUB_CORE_REQUIRED") == "1400" &&
+    e2e_preflight.dig("run") == "python3 scripts/update/check_github_core_api_budget.py"
+
+%w[Install native LightGBM runtime Build source discovery binary Run five discovery rounds without publishing].each do |name|
+  step = validate_steps.find { |item| item["name"] == name }
+  abort "Five-round benchmark step must be gated by the Core API preflight" unless
+    step && step["if"] == "steps.core-api-budget.outputs.allowed == 'true'"
+end
+
+%w[Prepare validation environment Create isolated benchmark worktree Discover subscription sources Collect and transport-test configs Run Light validation through 9 MiB sustained stream Write aggregate-only benchmark report].each do |name|
+  step = e2e_steps.find { |item| item["name"] == name }
+  abort "End-to-end benchmark step must be gated by the Core API preflight" unless
+    step && step["if"] == "steps.core-api-budget.outputs.allowed == 'true'"
+end
+
+puts "Phase 3 benchmarks reserve Core API headroom and serialize all quota-heavy workflow jobs."

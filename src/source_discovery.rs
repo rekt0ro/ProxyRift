@@ -13,6 +13,11 @@ const SEARCH_PER_PAGE: usize = 100;
 const MAX_DISCOVERY_REPOS: usize = 500;
 const MAX_CUTOFF_AUDIT_REPOS: usize = 25;
 const MAX_TREE_SCANS: usize = 150;
+const CORE_API_RESERVED_REQUESTS: u64 = 1_200;
+const MIN_CORE_API_TREE_PROBES: u64 = 20;
+const CORE_API_RATE_LIMIT_MARKER: &str = "GitHub core API rate limit exhausted";
+const RAW_CONTENT_RATE_LIMIT_MARKER: &str = "GitHub raw content rate limit exhausted";
+const README_PATHS: [&str; 6] = ["README.md", "README", "README.rst", "README.txt", "readme.md", "Readme.md"];
 const MAX_TREE_FILES_PER_REPO: usize = 40;
 const MAX_ACTIVE_SOURCES: usize = 600;
 const SOURCE_CONTENT_STALE_SECS: u64 = 2 * 60 * 60;
@@ -40,7 +45,6 @@ const GITHUB_REQUEST_RETRIES: usize = 2;
 const GITHUB_RETRY_BASE_MS: u64 = 500;
 const GITHUB_RETRY_AFTER_MAX_SECS: u64 = 10;
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
-const GITHUB_README_ACCEPT: &str = "application/vnd.github.raw+json";
 const USER_AGENT: &str = "ProxyRift-source-discovery/1.0";
 const README_MAX_BYTES: usize = 256 * 1024;
 const MAX_SOURCE_URL_LENGTH: usize = 8192;
@@ -1881,12 +1885,15 @@ fn parse_core_rate_limit(payload: &Value) -> Option<(u64, u64, u64)> {
     ))
 }
 
-async fn log_github_core_rate_limit_headroom(client: &Client, token: Option<&str>) {
+async fn fetch_github_core_rate_limit_budget(
+    client: &Client,
+    token: Option<&str>,
+) -> Option<(u64, u64, u64)> {
     let response = match github_get(client, "https://api.github.com/rate_limit", token).await {
         Ok(response) => response,
         Err(error) => {
             println!("[WARN] [Discovery] GitHub core API budget unavailable: {error}");
-            return;
+            return None;
         }
     };
     if !response.status().is_success() {
@@ -1894,38 +1901,53 @@ async fn log_github_core_rate_limit_headroom(client: &Client, token: Option<&str
             "[WARN] [Discovery] GitHub core API budget unavailable: HTTP {}",
             response.status()
         );
-        return;
+        return None;
     }
 
     let body = match read_limited_body(response, 64 * 1024).await {
         Ok(body) => body,
         Err(error) => {
             println!("[WARN] [Discovery] GitHub core API budget unavailable: {error}");
-            return;
+            return None;
         }
     };
     let payload: Value = match serde_json::from_slice(&body) {
         Ok(payload) => payload,
         Err(error) => {
             println!("[WARN] [Discovery] GitHub core API budget response invalid: {error}");
-            return;
+            return None;
         }
     };
-    match parse_core_rate_limit(&payload) {
+    parse_core_rate_limit(&payload)
+}
+
+fn core_api_tree_probe_budget(remaining: u64, limit: u64) -> usize {
+    let reserve = if limit <= 60 {
+        15
+    } else {
+        CORE_API_RESERVED_REQUESTS
+    };
+    let available = remaining.saturating_sub(reserve);
+    if available < MIN_CORE_API_TREE_PROBES {
+        0
+    } else {
+        available.min(MAX_TREE_SCANS as u64) as usize
+    }
+}
+
+async fn log_github_core_rate_limit_headroom(client: &Client, token: Option<&str>) {
+    match fetch_github_core_rate_limit_budget(client, token).await {
         Some((remaining, limit, reset)) => println!(
             "[INFO] [Discovery] GitHub core API budget | Remaining: {}/{} | Reset epoch: {}",
             remaining, limit, reset
         ),
-        None => {
-            println!("[WARN] [Discovery] GitHub core API budget unavailable: missing core fields")
-        }
+        None => println!("[WARN] [Discovery] GitHub core API budget unavailable"),
     }
 }
 
 async fn audit_cutoff_readme_yield(
     client: &Client,
     repositories: &[(usize, Repository)],
-    token: Option<&str>,
     already_discovered: &HashSet<String>,
     known_urls: &HashSet<String>,
 ) {
@@ -1936,15 +1958,15 @@ async fn audit_cutoff_readme_yield(
     let mut probes = stream::iter(repositories.iter().map(|(repo_rank, repository)| {
         let client = client.clone();
         let repository = repository.clone();
-        let token = token.map(str::to_owned);
         let repo_rank = *repo_rank;
-        async move { discover_repo(&client, &repository, repo_rank, token.as_deref()).await }
+        async move { discover_repo(&client, &repository, repo_rank).await }
     }))
     .buffer_unordered(8);
 
     let mut successful_readmes = 0usize;
     let mut expected_skips = 0usize;
     let mut probe_failures = 0usize;
+    let mut rate_limited = false;
     let mut candidates = Vec::new();
 
     while let Some(result) = probes.next().await {
@@ -1952,6 +1974,10 @@ async fn audit_cutoff_readme_yield(
             Ok(found) => {
                 successful_readmes += 1;
                 candidates.extend(found);
+            }
+            Err(error) if is_raw_content_rate_limit_error(&error.to_string()) => {
+                rate_limited = true;
+                break;
             }
             Err(error) if is_expected_probe_skip(&error.to_string()) => expected_skips += 1,
             Err(_) => probe_failures += 1,
@@ -1972,14 +1998,15 @@ async fn audit_cutoff_readme_yield(
         .len();
 
     println!(
-        "[INFO] [Discovery] Cutoff shadow audit (read-only) | Repositories sampled: {} | README succeeded: {} | Expected skips: {} | Probe failures: {} | Unique candidates: {} | New to pool/registry: {} | Candidate-producing repositories: {}",
+        "[INFO] [Discovery] Cutoff shadow audit (read-only) | Repositories sampled: {} | README succeeded: {} | Expected skips: {} | Probe failures: {} | Unique candidates: {} | New to pool/registry: {} | Candidate-producing repositories: {} | Raw content rate limited: {}",
         repositories.len(),
         successful_readmes,
         expected_skips,
         probe_failures,
         candidates.len(),
         new_to_current_pool,
-        candidate_repositories
+        candidate_repositories,
+        rate_limited
     );
 }
 
@@ -2034,14 +2061,38 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         .collect::<Vec<_>>();
     repos.truncate(MAX_DISCOVERY_REPOS);
 
-    let discovered = if repos.is_empty() {
-        Vec::new()
+    let tree_scan_budget = if repos.is_empty() {
+        0
     } else {
-        discover_from_repos(&client, &repos, token.as_deref()).await?
+        match fetch_github_core_rate_limit_budget(&client, token.as_deref()).await {
+            Some((remaining, limit, reset)) => {
+                let budget = core_api_tree_probe_budget(remaining, limit);
+                println!(
+                    "[INFO] [Discovery] GitHub core API preflight | Remaining: {}/{} | Reserved: {} | Tree probe budget: {}/{} | Reset epoch: {}",
+                    remaining,
+                    limit,
+                    if limit <= 60 { 15 } else { CORE_API_RESERVED_REQUESTS },
+                    budget,
+                    MAX_TREE_SCANS,
+                    reset
+                );
+                budget
+            }
+            None => {
+                println!("[WARN] [Discovery] Tree scanning disabled because the GitHub core API budget could not be verified");
+                0
+            }
+        }
+    };
+
+    let (discovered, readme_rate_limited) = if repos.is_empty() {
+        (Vec::new(), false)
+    } else {
+        discover_from_repos(&client, &repos, token.as_deref(), tree_scan_budget).await?
     };
     let discovered = deduplicate_candidates(discovered);
 
-    if !cutoff_audit_repositories.is_empty() {
+    if !cutoff_audit_repositories.is_empty() && !readme_rate_limited {
         let discovered_urls = discovered
             .iter()
             .map(|candidate| candidate.url.clone())
@@ -2050,11 +2101,12 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         audit_cutoff_readme_yield(
             &client,
             &cutoff_audit_repositories,
-            token.as_deref(),
             &discovered_urls,
             &known_urls,
         )
         .await;
+    } else if readme_rate_limited {
+        println!("[INFO] [Discovery] Cutoff README audit skipped because raw content was rate limited");
     }
     log_github_core_rate_limit_headroom(&client, token.as_deref()).await;
 
@@ -2427,20 +2479,27 @@ async fn discover_from_repos(
     client: &Client,
     repos: &[Repository],
     token: Option<&str>,
-) -> Result<Vec<Candidate>, Box<dyn std::error::Error + Send + Sync>> {
+    tree_scan_budget: usize,
+) -> Result<(Vec<Candidate>, bool), Box<dyn std::error::Error + Send + Sync>> {
     let mut stream = stream::iter(repos.iter().cloned().enumerate().map(|(repo_rank, repo)| {
         let client = client.clone();
-        let token = token.map(str::to_owned);
-        async move { discover_repo(&client, &repo, repo_rank, token.as_deref()).await }
+        async move { discover_repo(&client, &repo, repo_rank).await }
     }))
     .buffer_unordered(24);
 
     let mut all = Vec::new();
     let mut repository_probe_failures = 0usize;
+    let mut readme_probes_completed = 0usize;
+    let mut readme_rate_limited = false;
     while let Some(result) = stream.next().await {
+        readme_probes_completed += 1;
         match result {
             Ok(candidates) => {
                 all.extend(candidates);
+            }
+            Err(error) if is_raw_content_rate_limit_error(&error.to_string()) => {
+                readme_rate_limited = true;
+                break;
             }
             Err(error) if is_expected_probe_skip(&error.to_string()) => {
                 let _ = error;
@@ -2454,20 +2513,21 @@ async fn discover_from_repos(
             }
         }
     }
-    if repository_probe_failures > 0 {
-        println!(
-            "[WARN] [Discovery] Repository probes failed: {repository_probe_failures}/{}",
-            repos.len()
-        );
-    }
+    println!(
+        "[INFO] [Discovery] README probe summary | Planned: {} | Completed: {} | Failures: {} | Raw content rate limited: {}",
+        repos.len(),
+        readme_probes_completed,
+        repository_probe_failures,
+        readme_rate_limited
+    );
 
     let readme_counts = count_candidates_by_origin_repo(repos, &all);
-
+    let tree_limit = tree_scan_budget.min(MAX_TREE_SCANS);
     let mut tree_targets = repos
         .iter()
         .enumerate()
         .filter(|(_, repo)| readme_counts.get(&repo.name).copied().unwrap_or_default() < 5)
-        .take(MAX_TREE_SCANS)
+        .take(tree_limit)
         .map(|(repo_rank, repo)| (repo_rank, repo.clone()))
         .collect::<Vec<_>>();
 
@@ -2476,9 +2536,9 @@ async fn discover_from_repos(
         .map(|(_, repo)| repo.name.clone())
         .collect::<HashSet<_>>();
 
-    if tree_targets.len() < MAX_TREE_SCANS {
+    if tree_targets.len() < tree_limit {
         for (repo_rank, repo) in repos.iter().enumerate() {
-            if tree_targets.len() >= MAX_TREE_SCANS {
+            if tree_targets.len() >= tree_limit {
                 break;
             }
 
@@ -2487,6 +2547,14 @@ async fn discover_from_repos(
             }
         }
     }
+
+    let planned_tree_probes = tree_targets.len();
+    let mut tree_probes_completed = 0usize;
+    let mut tree_404_skipped = 0usize;
+    let mut tree_conflict_skipped = 0usize;
+    let mut tree_expected_skips = 0usize;
+    let mut tree_probe_failures = 0usize;
+    let mut tree_rate_limited = false;
 
     if !tree_targets.is_empty() {
         let mut tree_stream = stream::iter(tree_targets.into_iter().map(|(repo_rank, repo)| {
@@ -2501,14 +2569,14 @@ async fn discover_from_repos(
         }))
         .buffer_unordered(8);
 
-        let mut tree_404_skipped = 0usize;
-        let mut tree_conflict_skipped = 0usize;
-        let mut tree_expected_skips = 0usize;
-        let mut tree_probe_failures = 0usize;
-
         while let Some((repo, result)) = tree_stream.next().await {
+            tree_probes_completed += 1;
             match result {
                 Ok(candidates) => all.extend(candidates),
+                Err(error) if is_core_api_rate_limit_error(&error.to_string()) => {
+                    tree_rate_limited = true;
+                    break;
+                }
                 Err(error) if error.to_string().contains("HTTP 404 Not Found") => {
                     tree_404_skipped += 1;
                 }
@@ -2529,19 +2597,26 @@ async fn discover_from_repos(
                 }
             }
         }
-
-        if tree_404_skipped > 0 || tree_conflict_skipped > 0 || tree_expected_skips > 0 {
-            println!(
-                "[INFO] [Discovery] Tree probes skipped | HTTP 404: {} | HTTP 409: {} | Size limit: {}",
-                tree_404_skipped,
-                tree_conflict_skipped,
-                tree_expected_skips
-            );
-        }
-        if tree_probe_failures > 0 {
-            println!("[WARN] [Discovery] Tree probes failed: {tree_probe_failures}");
-        }
     }
+
+    if tree_404_skipped > 0 || tree_conflict_skipped > 0 || tree_expected_skips > 0 {
+        println!(
+            "[INFO] [Discovery] Tree probes skipped | HTTP 404: {} | HTTP 409: {} | Size limit: {}",
+            tree_404_skipped,
+            tree_conflict_skipped,
+            tree_expected_skips
+        );
+    }
+    if tree_probe_failures > 0 {
+        println!("[WARN] [Discovery] Tree probes failed: {tree_probe_failures}");
+    }
+    println!(
+        "[INFO] [Discovery] Tree probe summary | Planned: {} | Completed: {} | Failures: {} | Core API rate limited: {}",
+        planned_tree_probes,
+        tree_probes_completed,
+        tree_probe_failures,
+        tree_rate_limited
+    );
 
     let mut all = deduplicate_candidates(all);
     let unique_before_cap = all.len();
@@ -2591,7 +2666,7 @@ async fn discover_from_repos(
     );
     all.truncate(MAX_DISCOVERED_CANDIDATES);
 
-    Ok(all)
+    Ok((all, readme_rate_limited))
 }
 
 fn is_expected_tree_probe_skip(error: &str) -> bool {
@@ -2611,33 +2686,48 @@ async fn discover_repo(
     client: &Client,
     repo: &Repository,
     repo_rank: usize,
-    token: Option<&str>,
 ) -> Result<Vec<Candidate>, Box<dyn std::error::Error + Send + Sync>> {
     let name = &repo.name;
     if is_self_repository(name) {
         return Ok(Vec::new());
     }
-    let branch = &repo.branch;
-    let url = format!(
-        "https://api.github.com/repos/{}/readme?ref={}",
-        percent_encode_path(name),
-        percent_encode(branch)
-    );
 
-    let response = github_get_with_accept(client, &url, token, GITHUB_README_ACCEPT).await?;
-    if !response.status().is_success() {
-        return Err(format!("GitHub README endpoint returned HTTP {}", response.status()).into());
+    for readme_path in README_PATHS {
+        let url = raw_github_file_url(name, &repo.branch, readme_path);
+        let response = github_get(client, &url, None).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        if is_raw_content_rate_limited_response(
+            response.status(),
+            response.headers().contains_key("retry-after"),
+        ) {
+            return Err(format!(
+                "{RAW_CONTENT_RATE_LIMIT_MARKER}: HTTP {}",
+                response.status()
+            )
+            .into());
+        }
+        if !response.status().is_success() {
+            return Err(format!(
+                "GitHub README endpoint returned HTTP {}",
+                response.status()
+            )
+            .into());
+        }
+
+        if response
+            .content_length()
+            .is_some_and(|length| length > README_MAX_BYTES as u64)
+        {
+            return Err("GitHub README exceeds discovery size limit".into());
+        }
+
+        let body = read_limited_body(response, README_MAX_BYTES).await?;
+        return Ok(readme_candidates_from_raw_body(&body, name, repo_rank));
     }
 
-    if response
-        .content_length()
-        .is_some_and(|length| length > README_MAX_BYTES as u64)
-    {
-        return Err("GitHub README exceeds discovery size limit".into());
-    }
-
-    let body = read_limited_body(response, README_MAX_BYTES).await?;
-    Ok(readme_candidates_from_raw_body(&body, name, repo_rank))
+    Err("GitHub README endpoint returned HTTP 404 Not Found".into())
 }
 
 fn readme_candidates_from_raw_body(body: &[u8], repo: &str, repo_rank: usize) -> Vec<Candidate> {
@@ -2666,6 +2756,13 @@ async fn scan_repo_tree(
 
     let response = github_get(client, &url, token).await?;
     if !response.status().is_success() {
+        if is_github_core_rate_limited_response(&response) {
+            return Err(format!(
+                "{CORE_API_RATE_LIMIT_MARKER}: HTTP {}",
+                response.status()
+            )
+            .into());
+        }
         return Err(format!("GitHub tree API returned HTTP {}", response.status()).into());
     }
 
@@ -3153,6 +3250,52 @@ fn github_search_rate_limit_reset(response: &reqwest::Response) -> Option<u64> {
         .get("x-ratelimit-reset")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
+}
+
+fn is_github_core_rate_limited(
+    status: reqwest::StatusCode,
+    resource: Option<&str>,
+    remaining: Option<u64>,
+    has_retry_after: bool,
+) -> bool {
+    (status == reqwest::StatusCode::FORBIDDEN
+        && resource == Some("core")
+        && (remaining == Some(0) || has_retry_after))
+        || (status == reqwest::StatusCode::TOO_MANY_REQUESTS && resource == Some("core"))
+}
+
+fn is_github_core_rate_limited_response(response: &reqwest::Response) -> bool {
+    let resource = response
+        .headers()
+        .get("x-ratelimit-resource")
+        .and_then(|value| value.to_str().ok());
+    let remaining = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    is_github_core_rate_limited(
+        response.status(),
+        resource,
+        remaining,
+        response.headers().contains_key("retry-after"),
+    )
+}
+
+fn is_core_api_rate_limit_error(error: &str) -> bool {
+    error.contains(CORE_API_RATE_LIMIT_MARKER)
+}
+
+fn is_raw_content_rate_limited_response(
+    status: reqwest::StatusCode,
+    has_retry_after: bool,
+) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || (status == reqwest::StatusCode::FORBIDDEN && has_retry_after)
+}
+
+fn is_raw_content_rate_limit_error(error: &str) -> bool {
+    error.contains(RAW_CONTENT_RATE_LIMIT_MARKER)
 }
 
 fn retry_after_delay(response: &reqwest::Response, attempt: usize) -> Duration {
@@ -4360,6 +4503,73 @@ mod tests {
         assert_eq!(super::discovery_rank_bucket(399), 2);
         assert_eq!(super::discovery_rank_bucket(400), 3);
         assert_eq!(super::discovery_rank_bucket(499), 3);
+    }
+
+    #[test]
+    fn core_api_tree_probe_budget_preserves_reserved_headroom() {
+        assert_eq!(super::core_api_tree_probe_budget(5_000, 5_000), 150);
+        assert_eq!(super::core_api_tree_probe_budget(1_300, 5_000), 100);
+        assert_eq!(super::core_api_tree_probe_budget(1_219, 5_000), 0);
+        assert_eq!(super::core_api_tree_probe_budget(45, 60), 30);
+    }
+
+    #[test]
+    fn github_core_rate_limit_detection_is_scoped_to_core_exhaustion() {
+        assert!(super::is_github_core_rate_limited(
+            reqwest::StatusCode::FORBIDDEN,
+            Some("core"),
+            Some(0),
+            false
+        ));
+        assert!(super::is_github_core_rate_limited(
+            reqwest::StatusCode::FORBIDDEN,
+            Some("core"),
+            Some(10),
+            true
+        ));
+        assert!(!super::is_github_core_rate_limited(
+            reqwest::StatusCode::FORBIDDEN,
+            Some("core"),
+            Some(10),
+            false
+        ));
+        assert!(!super::is_github_core_rate_limited(
+            reqwest::StatusCode::FORBIDDEN,
+            Some("search"),
+            Some(0),
+            false
+        ));
+    }
+
+    #[test]
+    fn raw_readme_content_rate_limit_is_not_a_repository_failure() {
+        assert!(super::is_raw_content_rate_limited_response(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            false
+        ));
+        assert!(super::is_raw_content_rate_limited_response(
+            reqwest::StatusCode::FORBIDDEN,
+            true
+        ));
+        assert!(!super::is_raw_content_rate_limited_response(
+            reqwest::StatusCode::FORBIDDEN,
+            false
+        ));
+        assert!(super::is_raw_content_rate_limit_error(
+            "GitHub raw content rate limit exhausted: HTTP 429"
+        ));
+    }
+
+    #[test]
+    fn raw_readme_urls_preserve_nested_default_branches() {
+        assert_eq!(
+            super::raw_github_file_url(
+                "example/project",
+                "feature/source-list",
+                "README.md"
+            ),
+            "https://raw.githubusercontent.com/example/project/refs/heads/feature/source-list/README.md"
+        );
     }
 
     #[test]

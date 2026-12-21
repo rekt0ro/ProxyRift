@@ -21,6 +21,9 @@ env:
 
 jobs:
   collect:
+    concurrency:
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
     name: "Collect & Validate"
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -419,6 +422,9 @@ jobs:
 
   update-status:
     if: always()
+    concurrency:
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
     name: "Complete Update Configs Status"
     needs:
       - collect
