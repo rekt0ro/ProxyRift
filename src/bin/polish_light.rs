@@ -8232,7 +8232,10 @@ mod tests {
             .find(|record| record.stage == ObservationStage::Reconnect)
             .unwrap();
         assert_eq!(reconnect_record.outcome, ObservationOutcome::Pass);
-        assert_eq!(reconnect_record.probe_profile, Some(ProbeProfile::Reconnect));
+        assert_eq!(
+            reconnect_record.probe_profile,
+            Some(ProbeProfile::Reconnect)
+        );
         assert_eq!(reconnect_record.attempts, 1);
         assert_eq!(reconnect_record.successes, 1);
         assert_eq!(reconnect_record.bytes_transferred, Some(1_024));
