@@ -1511,3 +1511,69 @@ This increment does not complete Phase 2. Remaining work includes:
 - All Phase 2 implementation remains on `test`. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. No subscription names, paths, output formats, or consumer contracts were changed.
 - The all-phases deployment freeze remains ACTIVE. Do not promote any roadmap changes to `main` until Phase 0–8 have each independently passed their acceptance criteria and the final release checklist is explicitly recorded.
 - No local `.git` checkout was available in this environment, so no local branch or working-tree status is claimed. The exact-SHA CI runner clean-worktree check passed.
+
+
+### 14.14 Phase 2 failure taxonomy and controlled per-attempt evidence — 2026-12-21
+
+#### Scope and implementation snapshot
+
+Phase 2 — Validation Engine V2 — remains **IN PROGRESS**. This section supersedes the older Phase 2 version numbers, execution snapshot, and remaining-work wording in §14.13 where they conflict with the newer verified code below. Phase 1 remains complete/accepted under §14.12.
+
+The latest signed source HEAD is `f46041274d5475f7c99286cc57dcc5da7cdb6576` on `test`. Relative to the immediately preceding verified Phase 2 source HEAD `2e3ca849a30b6c5464eef583564fab4f16ead68c`, this increment changes only:
+- `src/validator.rs`: more specific failure categorization and regression/integration tests.
+- `src/observation_v2.rs`: validator version `2.4.0`.
+
+The Observation V2 schema remains version 2; no pipeline schema, consumer output, LightGBM feature vector, eligibility rule, subscription path, publication threshold, or production workflow was changed.
+
+#### Verified failure taxonomy
+
+- DNS classification also recognizes common resolver messages such as “no such host” and “could not resolve”.
+- TCP connection timeout is distinct from a request/response timeout. A reqwest error flagged as both connect and timeout is classified as `ConnectionTimeout`; an ordinary request timeout remains `ProxyTimeout`.
+- TLS classification recognizes certificate, TLS/SSL, SNI, and server-name mismatch evidence.
+- Reset classification recognizes connection reset, reset-by-peer, broken-pipe, unexpected-EOF, aborted, and remote-close evidence.
+- Proxy authentication (HTTP 407 and proxy/SOCKS authentication errors) remains distinct from upstream authorization/blocking (HTTP 401/403).
+- Protocol-handshake, unsupported-protocol, and protocol-mismatch messages map to `ProtocolMismatch`.
+- HTTP status, message-classification, and real reqwest error paths now have dedicated regression tests. The reqwest integration test uses loopback sockets to verify a connection-refused failure separately from an HTTP response timeout; it does not depend on a public proxy or external target.
+- Failure messages are classified in memory; raw error text is not added to Observation V2 records.
+
+#### Controlled per-attempt evidence
+
+The Light strict-validation function is currently run as a **bounded shadow sample**. It invokes the detailed Sing-box/Xray validators, including the configured fresh reconnect attempt, and explicitly logs that shadow evidence does not change eligibility. It does not replace or relax the existing precheck, stability, sustained-stream, consumer, or publication gates.
+
+Per-attempt strict/reconnect evidence is converted to separate Observation V2 records. Attempt-level target identities are HMAC fingerprints; raw target URLs, candidate URIs, credentials, and tokens are not persisted. Failed individual probes retain typed failure evidence with `Unknown` outcome unless independent target-health evidence justifies a candidate-level conclusion. Summary rows use `attempt_index = 0`; individual attempt rows use their positive attempt indices.
+
+Functional CI artifact `observation-v2-controlled-50855036596-1`, artifact ID `17461616072`, compressed size 3,490 bytes, retained through `2026-12-28T17:14:22Z`:
+- `observations-v2-controlled.jsonl`: 15 records, including the strict pass (attempt 1), TLS failure (attempt 2), and reconnect pass (attempt 3), plus stage summaries and the existing synthetic Light fixtures.
+- `observations-v2-transport-controlled.jsonl`: 4 controlled transport records.
+- An independent parse of all 19 records found no raw candidate URI, raw target URL, credential, token, or fixture marker in either JSONL file. The strict/reconnect target fingerprints are present and the attempt-level outcomes/categories match the controlled evidence.
+- This remains synthetic CI evidence. It proves writer behavior, typed outcomes, HMAC redaction, and artifact wiring; it is **not** a benchmark of public proxy candidates or production telemetry.
+
+#### Exact-SHA verification
+
+Commit-signing run `50855036588` and functional CI run `50855036596` both completed successfully on exact signed SHA `f46041274d5475f7c99286cc57dcc5da7cdb6576`:
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --release --all-targets`: passed — 582 tests passed, zero failed, zero ignored (Rust test-target totals: 388, 82, 3, 0, 6, and 103).
+- `cargo clippy --release --all-targets -- -D warnings`: passed.
+- `git diff --check` and the CI clean-worktree check: passed.
+- Python suites: 65 tests passed across the six suites.
+- Ruby source syntax and workflow/validator checks, pinned-core checks, Observation V2 runtime wiring, all eight consumer-contract golden fixtures, Sing-box export validation, and Mihomo export validation passed.
+- The controlled artifact above uploaded successfully.
+
+#### Remaining Phase 2 work
+
+This increment improves typed diagnostics but does **not** complete Phase 2. Remaining work includes:
+1. Extend defensible per-attempt diagnostic coverage beyond the bounded strict shadow sample to the Light precheck, 1 MiB stability, and sustained-stream paths where their probe implementations can expose true per-attempt samples. Preserve explicit stage provenance, units, sample counts, and the distinction between candidate failure and target unavailability.
+2. Add controlled target benchmarks and repeatability/baseline checks with clear denominators and equivalent test budgets. The synthetic CI artifact above is not a performance benchmark. Assess threshold behavior and false-positive changes without relaxing consumer or publication gates.
+3. Finish the retry/backoff/concurrency/resource-budget test matrix and protocol/transport coverage. Keep the retry, timeout, body-size, worker, batch, and core-failure budgets bounded; do not infer UDP/QUIC capability from TCP reachability.
+4. Keep strict validation/reconnect in shadow mode until their baseline and acceptance evidence is sufficient. Do not silently turn shadow results into eligibility or publication gates.
+
+#### Rollout decision and protected-branch state
+
+- Phase 0 remains recorded as accepted, subject to final release-time re-verification.
+- Phase 1 remains complete/accepted.
+- Phase 2 remains in progress; it is not accepted or complete.
+- Phases 3–8 remain not started.
+- Live `main` HEAD at this audit is `121e42343e4aec09e3677b383528b32852b077c6`, protected. It is a generated subscription/state refresh; no Phase 2 source or workflow changes from this continuation were applied to `main`.
+- All Phase 2 work remains on `test`. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. Existing subscription snapshots and contracts were left unchanged.
+- The all-phases deployment freeze remains ACTIVE. Do not promote roadmap changes to `main` until Phase 0–8 have each independently passed their acceptance criteria and the final Phase 8 report is explicitly recorded.
+- No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
