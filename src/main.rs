@@ -5749,7 +5749,8 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_http_handshake_not_tested_events, append_transport_observations,
+        append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
+        append_transport_observations,
         classify_http_handshake_observation, dedup_key, http_candidate_is_eligible,
         tcp_latency_addresses, FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent,
         TargetHealthEvidence, TransportProbeResult,
@@ -5762,6 +5763,42 @@ mod transport_observation_tests {
     use std::net::SocketAddr;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn http_rejected_candidates_have_explicit_not_tested_light_stages() {
+        let config = "socks5://user:password@example.invalid:1080#label".to_string();
+        let configs = vec![config.clone()];
+        let mut events = Vec::new();
+
+        append_light_downstream_not_tested_events(
+            &mut events,
+            &configs,
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+        );
+
+        let expected = [
+            ObservationStage::LightConsumerCompatibility,
+            ObservationStage::LightPrecheck,
+            ObservationStage::StrictValidation,
+            ObservationStage::Stability1MiB,
+            ObservationStage::SustainedStream9MiB,
+            ObservationStage::Reconnect,
+            ObservationStage::PublicationEligibility,
+        ];
+        assert_eq!(events.len(), expected.len());
+        for (event, stage) in events.iter().zip(expected) {
+            assert_eq!(event.config, config);
+            assert_eq!(event.stage, stage);
+            assert_eq!(event.outcome, ObservationOutcome::NotTested);
+            assert_eq!(event.target_health, TargetHealth::NotEvaluated);
+            assert_eq!(event.attempts, 0);
+            assert_eq!(event.successes, 0);
+            assert_eq!(event.failure_category, None);
+            assert_eq!(event.evidence_kind, None);
+        }
+    }
 
     #[test]
     fn deferred_transport_candidates_remain_eligible_for_http_handshake() {
@@ -5829,7 +5866,7 @@ mod transport_observation_tests {
         };
 
         assert_eq!(
-            classify_http_handshake_observation(true, true, &unavailable),
+            classify_http_handshake_observation(true, true, false, &unavailable),
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::Pass,
                 target_health: TargetHealth::NotEvaluated,
@@ -5837,7 +5874,7 @@ mod transport_observation_tests {
             }
         );
         assert_eq!(
-            classify_http_handshake_observation(false, false, &healthy),
+            classify_http_handshake_observation(false, false, false, &healthy),
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::NotTested,
                 target_health: TargetHealth::NotEvaluated,
@@ -5845,7 +5882,7 @@ mod transport_observation_tests {
             }
         );
         assert_eq!(
-            classify_http_handshake_observation(true, false, &unavailable),
+            classify_http_handshake_observation(true, false, false, &unavailable),
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::TargetUnavailable,
                 target_health: TargetHealth::Unavailable,
@@ -5853,7 +5890,15 @@ mod transport_observation_tests {
             }
         );
         assert_eq!(
-            classify_http_handshake_observation(true, false, &healthy),
+            classify_http_handshake_observation(true, false, true, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::Healthy,
+                failure_category: Some(FailureCategory::HardValidationFailed),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, false, &healthy),
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::Unknown,
                 target_health: TargetHealth::Healthy,
@@ -5861,7 +5906,7 @@ mod transport_observation_tests {
             }
         );
         assert_eq!(
-            classify_http_handshake_observation(true, false, &unknown),
+            classify_http_handshake_observation(true, false, false, &unknown),
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::Unknown,
                 target_health: TargetHealth::Unknown,
