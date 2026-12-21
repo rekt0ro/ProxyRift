@@ -8152,6 +8152,105 @@ mod tests {
     }
 
     #[test]
+    fn light_precheck_evidence_merge_reindexes_fallback_attempts() {
+        use proxyrift::observation_v2::FailureCategory;
+        use proxyrift::validator::ProbeAttemptEvidence;
+
+        let config = "socks5://user:password@proxy.example:1080";
+        let primary = CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::TargetRateLimited),
+            attempts: 1,
+            successes: 0,
+            bytes_transferred: 0,
+            duration_ms: 10.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+            probe_attempts: vec![ProbeAttemptEvidence {
+                attempt_index: 1,
+                target: "https://primary.example/probe".to_string(),
+                reconnect: false,
+                passed: false,
+                failure_category: Some(FailureCategory::TargetRateLimited),
+                latency_ms: None,
+                bytes_transferred: 0,
+                duration_ms: 10.0,
+            }],
+        };
+        let fallback = CandidateValidationEvidence {
+            metrics: Some(ProxyMetrics {
+                successes: 1,
+                attempts: 1,
+                median_ms: 20.0,
+                min_ms: 20.0,
+                jitter_ms: 0.0,
+                throughput_kbps: 0.0,
+                successful_targets: vec!["https://fallback.example/probe".to_string()],
+            }),
+            passed: true,
+            failure_category: None,
+            attempts: 1,
+            successes: 1,
+            bytes_transferred: 256,
+            duration_ms: 20.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+            probe_attempts: vec![ProbeAttemptEvidence {
+                attempt_index: 1,
+                target: "https://fallback.example/probe".to_string(),
+                reconnect: false,
+                passed: true,
+                failure_category: None,
+                latency_ms: Some(20.0),
+                bytes_transferred: 256,
+                duration_ms: 20.0,
+            }],
+        };
+        let mut merged = HashMap::from([(config.to_string(), primary)]);
+        super::merge_light_validation_evidence(
+            &mut merged,
+            HashMap::from([(config.to_string(), fallback)]),
+        )
+        .unwrap();
+
+        let evidence = merged.get(config).unwrap();
+        assert!(evidence.passed);
+        assert_eq!(evidence.failure_category, None);
+        assert_eq!(evidence.attempts, 2);
+        assert_eq!(evidence.successes, 1);
+        assert_eq!(
+            evidence
+                .probe_attempts
+                .iter()
+                .map(|attempt| attempt.attempt_index)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            evidence
+                .probe_attempts
+                .iter()
+                .map(|attempt| attempt.target.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "https://primary.example/probe",
+                "https://fallback.example/probe"
+            ]
+        );
+        assert_eq!(
+            super::light_metadata_from_validation_evidence(&merged).len(),
+            1
+        );
+    }
+
+    #[test]
     fn light_stage_outcomes_keep_all_five_states_distinct() {
         let healthy = TargetHealthEvidence {
             health: TargetHealth::Healthy,
