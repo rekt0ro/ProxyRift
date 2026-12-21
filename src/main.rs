@@ -1411,7 +1411,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_reachable_configs = transport_results
-        .into_iter()
+        .iter()
+        .copied()
         .zip(configs.iter())
         .filter_map(|(result, config)| match result {
             TransportProbeResult::Pass(latency) => Some((config.clone(), latency)),
