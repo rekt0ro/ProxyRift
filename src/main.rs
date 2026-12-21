@@ -4391,9 +4391,7 @@ async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResu
         {
             TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
         }
-        Ok(Err(failures))
-            if failures.contains(&std::io::ErrorKind::TimedOut) =>
-        {
+        Ok(Err(failures)) if failures.contains(&std::io::ErrorKind::TimedOut) => {
             TransportProbeResult::Unknown(FailureCategory::ConnectionTimeout)
         }
         Ok(Err(_)) => TransportProbeResult::Unknown(FailureCategory::ProxyConnection),
