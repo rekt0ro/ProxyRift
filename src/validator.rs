@@ -7113,7 +7113,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn controlled_loopback_validation_benchmark_checks_repeatability_and_failure_classification() {
+    async fn controlled_loopback_validation_benchmark_checks_repeatability_and_failure_classification(
+    ) {
         const SAMPLE_COUNT: usize = 5;
         const ONE_MIB: usize = 1_048_576;
         const NINE_MIB: usize = 9 * ONE_MIB;
@@ -7132,10 +7133,9 @@ mod tests {
         let (stability_proxy, stability_server) =
             serve_controlled_http_proxy(stability_responses).await;
         let stability_client = controlled_http_proxy_client(&stability_proxy);
-        let stability_target =
-            Url::parse("http://validation-benchmark.invalid/one-mib").unwrap();
-        let stability_policy = ValidationPolicy::new(15_000.0, 1, 1, 1)
-            .with_minimum_body_bytes(ONE_MIB);
+        let stability_target = Url::parse("http://validation-benchmark.invalid/one-mib").unwrap();
+        let stability_policy =
+            ValidationPolicy::new(15_000.0, 1, 1, 1).with_minimum_body_bytes(ONE_MIB);
         let mut stability_latencies = Vec::new();
         let mut stability_throughputs = Vec::new();
         let mut positive_pass_count = 0usize;
@@ -7151,9 +7151,8 @@ mod tests {
                 Ok(sample) if sample.bytes == ONE_MIB => {
                     positive_pass_count += 1;
                     stability_latencies.push(sample.latency_ms);
-                    stability_throughputs.push(
-                        sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE),
-                    );
+                    stability_throughputs
+                        .push(sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE));
                 }
                 Ok(_) | Err(_) => {}
             }
@@ -7164,10 +7163,7 @@ mod tests {
             .iter()
             .copied()
             .fold(f64::INFINITY, f64::min);
-        let stability_max_latency_ms = stability_latencies
-            .iter()
-            .copied()
-            .fold(0.0, f64::max);
+        let stability_max_latency_ms = stability_latencies.iter().copied().fold(0.0, f64::max);
         let mut sorted_stability_latencies = stability_latencies.clone();
         sorted_stability_latencies.sort_by(f64::total_cmp);
         let stability_median_latency_ms = sorted_stability_latencies
@@ -7176,8 +7172,7 @@ mod tests {
             .unwrap_or_default();
         let stability_jitter_ms = latency_jitter(&stability_latencies);
         let stability_throughput_kbps = throughput_kbps(&stability_throughputs);
-        let stability_spread_ms =
-            stability_max_latency_ms - stability_min_latency_ms;
+        let stability_spread_ms = stability_max_latency_ms - stability_min_latency_ms;
         let stability_repeatable = stability_latencies.len() == SAMPLE_COUNT
             && stability_spread_ms <= REPEATABILITY_TOLERANCE_MS;
 
@@ -7190,8 +7185,7 @@ mod tests {
         }];
         let (stream_proxy, stream_server) = serve_controlled_http_proxy(stream_responses).await;
         let stream_client = controlled_http_proxy_client(&stream_proxy);
-        let stream_target =
-            Url::parse("http://validation-benchmark.invalid/nine-mib").unwrap();
+        let stream_target = Url::parse("http://validation-benchmark.invalid/nine-mib").unwrap();
         let stream_started = Instant::now();
         let stream_result = probe_request_sustained(
             &stream_client,
@@ -7211,16 +7205,15 @@ mod tests {
             _ => 0,
         };
 
-        let (authentication_proxy, authentication_server) = serve_controlled_http_proxy(vec![
-            ControlledProxyResponse {
+        let (authentication_proxy, authentication_server) =
+            serve_controlled_http_proxy(vec![ControlledProxyResponse {
                 status: 407,
                 content_length: 0,
                 body: Vec::new(),
                 chunk_size: 1,
                 chunk_delay: Duration::ZERO,
-            },
-        ])
-        .await;
+            }])
+            .await;
         let authentication_client = controlled_http_proxy_client(&authentication_proxy);
         let authentication_result = probe_request_with_validation_policy(
             &authentication_client,
@@ -7234,16 +7227,15 @@ mod tests {
             Err(ProbeError::Failed(FailureCategory::AuthenticationFailure))
         );
 
-        let (upstream_proxy, upstream_server) = serve_controlled_http_proxy(vec![
-            ControlledProxyResponse {
+        let (upstream_proxy, upstream_server) =
+            serve_controlled_http_proxy(vec![ControlledProxyResponse {
                 status: 503,
                 content_length: 0,
                 body: Vec::new(),
                 chunk_size: 1,
                 chunk_delay: Duration::ZERO,
-            },
-        ])
-        .await;
+            }])
+            .await;
         let upstream_client = controlled_http_proxy_client(&upstream_proxy);
         let upstream_result = probe_request_with_validation_policy(
             &upstream_client,
@@ -7257,16 +7249,15 @@ mod tests {
             Err(ProbeError::Failed(FailureCategory::UpstreamBlocked))
         );
 
-        let (incomplete_proxy, incomplete_server) = serve_controlled_http_proxy(vec![
-            ControlledProxyResponse {
+        let (incomplete_proxy, incomplete_server) =
+            serve_controlled_http_proxy(vec![ControlledProxyResponse {
                 status: 200,
                 content_length: ONE_MIB,
                 body: vec![b'i'; 64_000],
                 chunk_size: 64_000,
                 chunk_delay: Duration::ZERO,
-            },
-        ])
-        .await;
+            }])
+            .await;
         let incomplete_client = controlled_http_proxy_client(&incomplete_proxy);
         let incomplete_result = probe_request_with_validation_policy(
             &incomplete_client,
@@ -7285,11 +7276,7 @@ mod tests {
 
         let expected_positive_count = SAMPLE_COUNT + 1;
         let false_negative_count = expected_positive_count.saturating_sub(positive_pass_count);
-        let negative_results = [
-            authentication_result,
-            upstream_result,
-            incomplete_result,
-        ];
+        let negative_results = [authentication_result, upstream_result, incomplete_result];
         let false_positive_count = negative_results
             .iter()
             .filter(|result| result.is_ok())
@@ -7980,10 +7967,7 @@ mod tests {
                 };
                 let headers = format!(
                     "HTTP/1.1 {} {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
-                    response.status,
-                    reason,
-                    proxy_authentication,
-                    response.content_length
+                    response.status, reason, proxy_authentication, response.content_length
                 );
                 socket.write_all(headers.as_bytes()).await.unwrap();
 
