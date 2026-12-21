@@ -1580,6 +1580,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             &named_config_sources,
             ObservationStage::HttpHandshake,
         ));
+        let mut observation_candidate_configs =
+            compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+        observation_candidate_configs.extend(configs.iter().cloned());
+        let mut downstream_not_tested_events = Vec::new();
+        append_light_downstream_not_tested_events(
+            &mut downstream_not_tested_events,
+            &observation_candidate_configs,
+            &HashMap::new(),
+            &HashSet::new(),
+            &named_config_sources,
+        );
+        write_runtime_observations(downstream_not_tested_events);
         println!(
             "[WARN] No usable configs remained after transport-aware reachability and compatibility screening."
         );
