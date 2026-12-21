@@ -489,7 +489,7 @@ pub(crate) fn throughput_kbps(values: &[f64]) -> f64 {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ProbeError {
+pub(crate) enum ProbeError {
     Failed(FailureCategory),
     RateLimited,
     TargetCoolingDown,
@@ -4342,7 +4342,7 @@ async fn probe_request_sustained_mode(
     })
 }
 
-async fn probe_request_with_validation_policy(
+pub(crate) async fn probe_request_with_validation_policy(
     client: &Client,
     url: Url,
     policy: ValidationPolicy,
@@ -5403,7 +5403,7 @@ pub async fn validate_candidates_with_targets_strict_detailed(
             .or_insert(CandidateValidationEvidence {
                 metrics: None,
                 passed: false,
-                failure_category: Some(FailureCategory::MalformedConfig),
+                failure_category: Some(FailureCategory::Unknown),
                 attempts: 0,
                 successes: 0,
                 bytes_transferred: 0,
