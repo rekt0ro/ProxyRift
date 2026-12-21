@@ -2906,7 +2906,7 @@ async fn validate_light_transfer_stability_batch(
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
     let singbox_evidence = singbox_result?;
     let xray_evidence = xray_result?;
-    let mut singbox_metadata = light_metadata_from_validation_evidence(&singbox_evidence);
+    let singbox_metadata = light_metadata_from_validation_evidence(&singbox_evidence);
     let mut xray_metadata = light_metadata_from_validation_evidence(&xray_evidence);
     let mut observation_evidence = HashMap::new();
     merge_light_validation_evidence(&mut observation_evidence, singbox_evidence)?;
@@ -8867,7 +8867,9 @@ mod tests {
             probe_attempts: vec![
                 ProbeAttemptEvidence {
                     attempt_index: 1,
-                    target: "https://stability-pass-secret.invalid/1MiB?key=raw-stability-pass-token".to_string(),
+                    target:
+                        "https://stability-pass-secret.invalid/1MiB?key=raw-stability-pass-token"
+                            .to_string(),
                     reconnect: false,
                     passed: true,
                     failure_category: None,
@@ -8877,7 +8879,9 @@ mod tests {
                 },
                 ProbeAttemptEvidence {
                     attempt_index: 2,
-                    target: "https://stability-fail-secret.invalid/1MiB?key=raw-stability-fail-token".to_string(),
+                    target:
+                        "https://stability-fail-secret.invalid/1MiB?key=raw-stability-fail-token"
+                            .to_string(),
                     reconnect: false,
                     passed: false,
                     failure_category: Some(FailureCategory::MeasurementIncomplete),
@@ -9075,13 +9079,12 @@ mod tests {
             )
         );
 
-        let stability_fingerprint = store
-            .key()
-            .candidate_fingerprint(stability_attempt_config);
+        let stability_fingerprint = store.key().candidate_fingerprint(stability_attempt_config);
         let stability_attempt_records = stored
             .iter()
             .filter(|record| {
-                record.candidate_fingerprint == stability_fingerprint && record.attempt_index > 0
+                record.candidate_fingerprint == stability_fingerprint
+                    && record.attempt_index > 0
             })
             .collect::<Vec<_>>();
         assert_eq!(stability_attempt_records.len(), 2);

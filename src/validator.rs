@@ -5404,7 +5404,7 @@ pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body
     )
     .await?;
 
-    for ((config, metrics)) in metrics {
+    for (config, metrics) in metrics {
         let entry = evidence
             .entry(config)
             .or_insert(CandidateValidationEvidence {
@@ -5448,7 +5448,6 @@ pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body
     }
 
     Ok(evidence)
-
 }
 
 #[allow(clippy::too_many_arguments)]
