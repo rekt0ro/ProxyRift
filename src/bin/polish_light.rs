@@ -1342,9 +1342,7 @@ async fn write_observation_v2_and_adapt_rows(
             )
         )
         .then_some(&strict_target_health);
-        let reconnect_probe_profile = strict_metrics
-            .is_some()
-            .then_some(ProbeProfile::Reconnect);
+        let reconnect_probe_profile = strict_metrics.is_some().then_some(ProbeProfile::Reconnect);
         let reconnect_vantage = reconnect_probe_profile
             .is_some()
             .then_some(probe_vantage.as_ref())
@@ -5792,25 +5790,25 @@ mod tests {
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, classify_light_stage,
-        classify_shadow_validation_stage,
-        discovery_downstream_progressed, final_publication_limit, has_disabled_tls_verification,
-        history_fingerprint, initial_transfer_target_states, interleave_repeat_candidates,
-        light_backend, light_training_features, light_validation_report_configuration,
-        mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
-        persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
-        select_current_publication, select_recheck_candidates, select_stability_test_batch,
-        select_transfer_target, select_verified_configs,
-        select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
-        selection_additional_potential_count, selection_eligible_count, selection_potential_count,
-        selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
+        classify_shadow_validation_stage, discovery_downstream_progressed, final_publication_limit,
+        has_disabled_tls_verification, history_fingerprint, initial_transfer_target_states,
+        interleave_repeat_candidates, light_backend, light_training_features,
+        light_validation_report_configuration, mirror_sustained_stream_results,
+        normalize_light_config, observation_fingerprint, persist_candidate_ledger,
+        rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
+        select_recheck_candidates, select_stability_test_batch, select_transfer_target,
+        select_verified_configs, select_verified_configs_with_freshness_quota,
+        select_verified_configs_with_repeat_cap, selection_additional_potential_count,
+        selection_eligible_count, selection_potential_count, selection_rejection_counts,
+        should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
         FailureCategory, LightBackend, LightGbmScores, ObservationOutcome, ProxyMetrics,
         TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
-        FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
-        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
-        LIGHT_STRICT_VALIDATION_TARGETS, STRICT_OBSERVATION_BUDGET,
+        FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_STRICT_VALIDATION_TARGETS,
+        LIGHT_TRANSFER_STABILITY_BYTES, STREAM_CONTINUITY_SEGMENTS,
+        STREAM_CONTINUITY_SEGMENT_BYTES, STRICT_OBSERVATION_BUDGET,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
