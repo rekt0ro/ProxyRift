@@ -1480,7 +1480,7 @@ async fn check_batch_targets(
                             duration_ms: 0.0,
                             reconnect_attempted: false,
                             reconnect_metrics: None,
-reconnect_failure_category: None,
+                            reconnect_failure_category: None,
                             reconnect_bytes_transferred: 0,
                             reconnect_duration_ms: 0.0,
                         });
@@ -1950,7 +1950,7 @@ reconnect_failure_category: None,
                         duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
                         reconnect_attempted: reconnect_attempted[index],
                         reconnect_metrics,
-reconnect_failure_category: reconnect_failure_categories[index],
+                        reconnect_failure_category: reconnect_failure_categories[index],
                         reconnect_bytes_transferred: reconnect_bytes_transferred[index],
                         reconnect_duration_ms: reconnect_durations_ms[index],
                     },
@@ -2414,11 +2414,20 @@ pub async fn validate_candidates_with_targets_strict_detailed(
         evidence.insert(
             candidate,
             CandidateValidationEvidence {
-                metrics: Some(metrics.clone()),
+                metrics: previous
+                    .as_ref()
+                    .and_then(|value| value.metrics.clone())
+                    .or_else(|| Some(metrics.clone())),
                 passed: true,
                 failure_category: None,
-                attempts: metrics.attempts,
-                successes: metrics.successes,
+                attempts: previous
+                    .as_ref()
+                    .map(|value| value.attempts)
+                    .unwrap_or(metrics.attempts),
+                successes: previous
+                    .as_ref()
+                    .map(|value| value.successes)
+                    .unwrap_or(metrics.successes),
                 bytes_transferred: previous
                     .as_ref()
                     .map(|value| value.bytes_transferred)
@@ -2460,7 +2469,7 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                 duration_ms: 0.0,
                 reconnect_attempted: false,
                 reconnect_metrics: None,
-reconnect_failure_category: None,
+                reconnect_failure_category: None,
                 reconnect_bytes_transferred: 0,
                 reconnect_duration_ms: 0.0,
             });
@@ -2580,7 +2589,7 @@ async fn validate_candidates_with_targets_policy_and_diagnostics(
                     duration_ms: 0.0,
                     reconnect_attempted: false,
                     reconnect_metrics: None,
-reconnect_failure_category: None,
+                    reconnect_failure_category: None,
                     reconnect_bytes_transferred: 0,
                     reconnect_duration_ms: 0.0,
                 },
@@ -2619,7 +2628,7 @@ reconnect_failure_category: None,
                         duration_ms: 0.0,
                         reconnect_attempted: false,
                         reconnect_metrics: None,
-reconnect_failure_category: None,
+                        reconnect_failure_category: None,
                         reconnect_bytes_transferred: 0,
                         reconnect_duration_ms: 0.0,
                     });

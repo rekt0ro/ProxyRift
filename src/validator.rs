@@ -5390,15 +5390,13 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                 duration_ms: 0.0,
                 reconnect_attempted: false,
                 reconnect_metrics: None,
-reconnect_failure_category: None,
+                reconnect_failure_category: None,
                 reconnect_bytes_transferred: 0,
                 reconnect_duration_ms: 0.0,
             });
-        entry.metrics = Some(metrics.clone());
+        entry.metrics.get_or_insert_with(|| metrics.clone());
         entry.passed = true;
         entry.failure_category = None;
-        entry.attempts = metrics.attempts;
-        entry.successes = metrics.successes;
     }
 
     for config in candidates {
@@ -5414,7 +5412,7 @@ reconnect_failure_category: None,
                 duration_ms: 0.0,
                 reconnect_attempted: false,
                 reconnect_metrics: None,
-reconnect_failure_category: None,
+                reconnect_failure_category: None,
                 reconnect_bytes_transferred: 0,
                 reconnect_duration_ms: 0.0,
             });
@@ -5558,7 +5556,7 @@ async fn validate_candidates_targets_inner_with_diagnostics(
                     duration_ms: 0.0,
                     reconnect_attempted: false,
                     reconnect_metrics: None,
-reconnect_failure_category: None,
+                    reconnect_failure_category: None,
                     reconnect_bytes_transferred: 0,
                     reconnect_duration_ms: 0.0,
                 },
@@ -5872,7 +5870,8 @@ async fn check_batch_targets(
                     let target = targets[0].clone();
                     async move {
                         let started = Instant::now();
-                        let result = probe_request_with_validation_policy(client, target, policy).await;
+                        let result =
+                            probe_request_with_validation_policy(client, target, policy).await;
                         (
                             entry_index,
                             result,
@@ -6175,7 +6174,7 @@ async fn check_batch_targets(
                         duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
                         reconnect_attempted: reconnect_attempted[index],
                         reconnect_metrics,
-reconnect_failure_category: reconnect_failure_categories[index],
+                        reconnect_failure_category: reconnect_failure_categories[index],
                         reconnect_bytes_transferred: reconnect_bytes_transferred[index],
                         reconnect_duration_ms: reconnect_durations_ms[index],
                     },
