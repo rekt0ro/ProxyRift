@@ -1577,3 +1577,56 @@ This increment improves typed diagnostics but does **not** complete Phase 2. Rem
 - All Phase 2 work remains on `test`. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. Existing subscription snapshots and contracts were left unchanged.
 - The all-phases deployment freeze remains ACTIVE. Do not promote roadmap changes to `main` until Phase 0–8 have each independently passed their acceptance criteria and the final Phase 8 report is explicitly recorded.
 - No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
+
+### 14.15 Phase 2 acceptance and verification — 2026-12-21
+
+This section supersedes the older Phase 2 status, remaining-work list, and implementation snapshots in §14.13–§14.14. **Phase 2 — Validation Engine V2 — is complete and accepted on `test` for the controlled implementation and regression-acceptance scope.** This is not a production rollout and is not a claim about a live public-proxy population.
+
+#### Completed validation stages and evidence
+
+- The validator exposes versioned stage and failure evidence. Observation V2 remains schema `2`, validator version `2.5.0`.
+- Light precheck, 1 MiB stability, and 9 MiB sustained-stream validation now retain per-attempt evidence. Summary rows use `attempt_index = 0`; individual attempts use positive indices. Strict validation and reconnect evidence remain a bounded shadow sample and do not alter eligibility or publication decisions.
+- Candidate and target-health outcomes remain distinct. Independent target-health quorum, target unavailability, rate limiting, measurement incompleteness, and candidate transport/protocol failures retain separate classifications. A failed target attempt is kept in attempt history even when an alternate target succeeds.
+- Observation V2 candidate and target identities are HMAC fingerprints. Controlled artifact tests reject serialization or storage of raw candidate URIs, raw target URLs, credentials, labels, fixture markers, and tokens. Vantage metadata remains opt-in.
+- Consumer compatibility, existing hard validation requirements, selection quotas, publication limits, subscription paths, file formats, and golden consumer contracts were not relaxed or changed.
+
+#### Measurement and controlled benchmark
+
+The controlled loopback benchmark now uses equal repeated budgets for both transfer stages:
+
+- 1 MiB stability: 5 samples, each requiring the full 1 MiB response; latency min/median/max, population-standard-deviation jitter, spread, and median throughput are recorded. Repeatability tolerance: 100 ms.
+- 9 MiB sustained stream: 5 samples, each requiring nine 1 MiB segments; latency min/median/max, jitter, spread, total bytes, median throughput, and elapsed time are recorded. Maximum idle gap: 4 seconds; request timeout: 15 seconds. Repeatability tolerance: 250 ms.
+- Positive denominator: 10 controlled samples (5 at 1 MiB and 5 at 9 MiB). Negative denominator: 3 fixed fixtures — HTTP 407 authentication failure, HTTP 503 upstream blocked, and an incomplete 64,000-byte response against a 100,000-byte minimum.
+- The CI benchmark asserts 10/10 positive samples, zero false negatives, zero false positives, zero failure-category mismatches, and repeatability within the stated tolerances. The benchmark report contains no loopback address, raw URL, or fixture hostname.
+
+This is a deterministic golden-fixture baseline, not a historical or production proxy-cohort comparison. No live proxy pool or user traffic was used. The existing latency, success-count, consumer, and publication thresholds were left unchanged; no threshold was lowered to improve these fixture results. Any future production rollout must still perform its separately approved live-population baseline and release-time verification.
+
+#### Retry, concurrency, resource, and transport acceptance
+
+- Target-pool concurrency has a loopback integration test with 8 candidates and a 2-worker budget; observed in-flight requests equal the configured budget and never exceed it.
+- Target failover has a controlled 503-then-success test. The candidate passes on the alternate target while both the failed upstream attempt and successful attempt remain in the detailed evidence.
+- Existing bounded-budget tests cover Retry-After values (1–300 seconds, 5-second default), host-specific rate-limit circuit behavior (8 events within a 30-second window and a 90-second cooldown), adaptive target chunks (8–32), transfer-worker backoff to 2 on rate limits, core startup timeout (5 seconds), and a bounded core-failure budget (12).
+- Transport reachability uses native TCP, QUIC handshakes for supported Hysteria/Hysteria2/TUIC paths, and WireGuard UDP handshakes. KCP and VLESS QUIC transport configurations that lack a matching native probe remain `NotTested`; an ordinary TCP connection cannot make them appear transport-capable. QUIC target concurrency remains capped at 8 and WireGuard address concurrency at 4.
+- Existing IPv4/IPv6 address filtering, DNS, TLS/SNI, timeout, proxy-authentication, protocol-mismatch, reconnect, response-size, and independent-target-health regression tests remain active.
+- Strict validation/reconnect remains shadow-only. No shadow outcome feeds candidate eligibility, selection, or publication.
+
+#### Exact-SHA CI evidence
+
+Final signed source HEAD: `eeae9963f7072eceb1c0b61d7c5e668f46535dd1`.
+
+- Signing workflow run `50886449701`: success.
+- Exact-SHA CI run `50886449749`: success.
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --release --all-targets`: passed — 589 tests, zero failures (Rust test-target totals: 393, 83, 3, 0, 6, and 104).
+- `cargo clippy --release --all-targets -- -D warnings`: passed.
+- `git diff --check` and the CI clean-worktree check: passed.
+- Observation V2 controlled artifact `observation-v2-controlled-50886449749-1`, artifact ID `17475650755`, 4,286 bytes; benchmark artifact `validator-benchmark-controlled-50886449749-1`, artifact ID `17475756352`, 800 bytes. Both were uploaded successfully and retained through `2026-12-28T20:01:27Z`.
+- The controlled Light Observation V2 fixture asserts 21 stored records, including the per-attempt 9 MiB pass and incomplete-stream records; the controlled transport fixture asserts four distinct pass/fail/unknown/not-tested records. Their tests verify HMAC identities and scan the serialized artifacts for raw fixture secrets.
+
+#### Rollout and branch state
+
+- Phase 0 remains recorded as accepted, subject to final release-time re-verification. Phase 1 remains complete/accepted. Phase 2 is complete/accepted for the controlled implementation scope above. Phases 3–8 remain not started.
+- The live `main` branch at this audit is `4d19da52be5a18d4be00b327425c3604ef36916d` (`Update subscriptions and validation state`). This continuation wrote only to `test`; no Phase 2 source or workflow changes were applied to `main`.
+- No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. Subscription snapshots and consumer contracts were left unchanged.
+- The all-phases deployment freeze remains ACTIVE. Phase 2 acceptance does not authorize promotion: do not promote to `main` until Phases 3–8 independently pass their acceptance criteria and the final release checklist is explicitly recorded.
+- No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
