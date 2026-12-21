@@ -6398,7 +6398,10 @@ mod tests {
             target_origin_pool_identity(&first),
             target_origin_pool_identity(&reordered)
         );
-        assert_ne!(target_origin_pool_identity(&first), target_origin_pool_identity(&changed));
+        assert_ne!(
+            target_origin_pool_identity(&first),
+            target_origin_pool_identity(&changed)
+        );
     }
 
     #[test]
