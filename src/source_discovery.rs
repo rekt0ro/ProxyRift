@@ -4121,7 +4121,7 @@ mod tests {
             .collect::<Vec<_>>();
         let expected = (0..SEARCH_QUERIES_PER_SET).collect::<HashSet<_>>();
 
-        for query_set in 0..SEARCH_QUERY_SET_NAMES.len() {
+        for (query_set, query_set_name) in SEARCH_QUERY_SET_NAMES.iter().enumerate() {
             let indices = schedules
                 .iter()
                 .flat_map(|schedule| schedule.iter())
@@ -4129,11 +4129,7 @@ mod tests {
                 .map(|request| request.query_index)
                 .collect::<HashSet<_>>();
 
-            assert_eq!(
-                indices, expected,
-                "query set {}",
-                SEARCH_QUERY_SET_NAMES[query_set]
-            );
+            assert_eq!(indices, expected, "query set {}", query_set_name);
         }
     }
 
