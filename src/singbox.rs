@@ -2,7 +2,8 @@ use crate::validator::{
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
     read_response_body_at_least, read_response_body_at_least_with_max_idle,
     read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
-    target_is_rate_limited, uses_udp_transport, ProxyMetrics, ValidationPolicy,
+    target_is_rate_limited, uses_udp_transport, CandidateValidationEvidence,
+    FailureCategory, ProxyMetrics, ValidationPolicy,
     GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
     MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY,
     STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS,
@@ -2307,6 +2308,50 @@ pub async fn validate_candidates_with_targets_strict(
         ),
     )
     .await
+}
+
+pub async fn validate_candidates_with_targets_strict_detailed(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    max_latency_ms: f64,
+) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
+    let metrics = validate_candidates_with_targets_strict(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        max_latency_ms,
+    )
+    .await?;
+    let mut evidence = HashMap::with_capacity(candidates.len());
+    for candidate in candidates {
+        let candidate_metrics = metrics.get(candidate).cloned();
+        let passed = candidate_metrics.is_some();
+        let (attempts, successes) = candidate_metrics
+            .as_ref()
+            .map(|value| (value.attempts, value.successes))
+            .unwrap_or_default();
+        evidence.insert(
+            candidate.clone(),
+            CandidateValidationEvidence {
+                metrics: candidate_metrics,
+                passed,
+                failure_category: (!passed).then_some(FailureCategory::Unknown),
+                attempts,
+                successes,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+            },
+        );
+    }
+    Ok(evidence)
 }
 
 pub async fn validate_candidates_with_consumer_targets(
