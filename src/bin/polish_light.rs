@@ -15,6 +15,7 @@ use proxyrift::observation_v2::{
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once as validate_singbox_target_once,
+    validate_candidates_with_target_once_detailed as validate_singbox_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,
 };
@@ -23,6 +24,7 @@ use proxyrift::validator::{
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
+    validate_candidates_with_target_once_detailed as validate_xray_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
     write_lines, CandidateValidationEvidence, ProbeAttemptEvidence, ProxyMetrics,
@@ -4899,13 +4901,92 @@ async fn validate_light_strict_batch(
     Ok(evidence)
 }
 
+fn light_metadata_from_validation_evidence(
+    evidence: &HashMap<String, CandidateValidationEvidence>,
+) -> HashMap<String, ProxyMetrics> {
+    evidence
+        .iter()
+        .filter_map(|(config, value)| {
+            (value.passed)
+                .then(|| value.metrics.clone())
+                .flatten()
+                .map(|metrics| (config.clone(), metrics))
+        })
+        .collect()
+}
+
+fn merge_light_validation_evidence(
+    target: &mut HashMap<String, CandidateValidationEvidence>,
+    incoming: HashMap<String, CandidateValidationEvidence>,
+) -> Result<(), String> {
+    for (config, mut additional) in incoming {
+        let Some(existing) = target.get_mut(&config) else {
+            target.insert(config, additional);
+            continue;
+        };
+
+        let attempt_offset = existing
+            .probe_attempts
+            .iter()
+            .map(|attempt| attempt.attempt_index)
+            .max()
+            .unwrap_or_default();
+        for attempt in &mut additional.probe_attempts {
+            attempt.attempt_index = attempt
+                .attempt_index
+                .checked_add(attempt_offset)
+                .ok_or_else(|| "Light precheck attempt index overflow".to_string())?;
+        }
+
+        existing.probe_attempts.extend(additional.probe_attempts);
+        existing
+            .probe_attempts
+            .sort_by_key(|attempt| attempt.attempt_index);
+        existing.attempts = existing.attempts.saturating_add(additional.attempts);
+        existing.successes = existing.successes.saturating_add(additional.successes);
+        existing.bytes_transferred = existing
+            .bytes_transferred
+            .saturating_add(additional.bytes_transferred);
+        existing.duration_ms += additional.duration_ms;
+        existing.reconnect_attempted |= additional.reconnect_attempted;
+        if existing.reconnect_metrics.is_none() {
+            existing.reconnect_metrics = additional.reconnect_metrics.take();
+        }
+        existing.reconnect_failure_category = existing
+            .reconnect_failure_category
+            .or(additional.reconnect_failure_category);
+        existing.reconnect_bytes_transferred = existing
+            .reconnect_bytes_transferred
+            .saturating_add(additional.reconnect_bytes_transferred);
+        existing.reconnect_duration_ms += additional.reconnect_duration_ms;
+        if additional.passed {
+            existing.passed = true;
+            existing.failure_category = None;
+            if additional.metrics.is_some() {
+                existing.metrics = additional.metrics;
+            }
+        } else if !existing.passed {
+            existing.failure_category = existing
+                .failure_category
+                .or(additional.failure_category);
+        }
+    }
+    Ok(())
+}
+
 async fn validate_light_precheck(
     xray: &str,
     singbox: &str,
     candidates: &[String],
     target: &str,
     settings: PrecheckSettings,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<
+    (
+        HashMap<String, ProxyMetrics>,
+        HashMap<String, CandidateValidationEvidence>,
+    ),
+    String,
+> {
     let mut singbox_candidates = Vec::new();
     let mut xray_candidates = Vec::new();
     let mut fallback_candidates = Vec::new();
@@ -4929,7 +5010,7 @@ async fn validate_light_precheck(
         if singbox_validation_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_singbox_target_once(
+            validate_singbox_target_once_detailed(
                 singbox,
                 &singbox_validation_candidates,
                 target,
@@ -4945,7 +5026,7 @@ async fn validate_light_precheck(
         if xray_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_candidates_with_target_once(
+            validate_xray_target_once_detailed(
                 xray,
                 &xray_candidates,
                 target,
@@ -4959,8 +5040,13 @@ async fn validate_light_precheck(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let mut singbox_metadata = singbox_result?;
-    let mut xray_metadata = xray_result?;
+    let mut singbox_evidence = singbox_result?;
+    let mut xray_evidence = xray_result?;
+    let mut observation_evidence = HashMap::new();
+    merge_light_validation_evidence(&mut observation_evidence, singbox_evidence.clone())?;
+    merge_light_validation_evidence(&mut observation_evidence, xray_evidence.clone())?;
+    let mut singbox_metadata = light_metadata_from_validation_evidence(&singbox_evidence);
+    let mut xray_metadata = light_metadata_from_validation_evidence(&xray_evidence);
     let primary_rate_limits = target_rate_limit_events(target).saturating_sub(rate_limits_before);
     let primary_target_limited =
         proxyrift::validator::target_is_rate_limited(target) || primary_rate_limits >= 3;
@@ -4989,7 +5075,7 @@ async fn validate_light_precheck(
                 if singbox_retry.is_empty() {
                     Ok(HashMap::new())
                 } else {
-                    validate_singbox_target_once(
+                    validate_singbox_target_once_detailed(
                         singbox,
                         &singbox_retry,
                         LIGHT_PRECHECK_FALLBACK_TARGET,
@@ -5004,7 +5090,7 @@ async fn validate_light_precheck(
                 if xray_retry.is_empty() {
                     Ok(HashMap::new())
                 } else {
-                    validate_candidates_with_target_once(
+                    validate_xray_target_once_detailed(
                         xray,
                         &xray_retry,
                         LIGHT_PRECHECK_FALLBACK_TARGET,
@@ -5018,8 +5104,12 @@ async fn validate_light_precheck(
             };
             let (singbox_fallback, xray_fallback) =
                 tokio::join!(singbox_fallback_future, xray_fallback_future);
-            singbox_metadata.extend(singbox_fallback?);
-            xray_metadata.extend(xray_fallback?);
+            let singbox_fallback = singbox_fallback?;
+            let xray_fallback = xray_fallback?;
+            singbox_metadata.extend(light_metadata_from_validation_evidence(&singbox_fallback));
+            xray_metadata.extend(light_metadata_from_validation_evidence(&xray_fallback));
+            merge_light_validation_evidence(&mut observation_evidence, singbox_fallback)?;
+            merge_light_validation_evidence(&mut observation_evidence, xray_fallback)?;
         }
     }
 
@@ -5039,7 +5129,7 @@ async fn validate_light_precheck(
             fallback_retry.len(),
             fallback_target
         );
-        let fallback_xray = validate_candidates_with_target_once(
+        let fallback_xray = validate_xray_target_once_detailed(
             xray,
             &fallback_retry,
             fallback_target,
@@ -5049,12 +5139,13 @@ async fn validate_light_precheck(
             settings.timeout_seconds * 1000.0,
         )
         .await?;
-        xray_metadata.extend(fallback_xray);
+        xray_metadata.extend(light_metadata_from_validation_evidence(&fallback_xray));
+        merge_light_validation_evidence(&mut observation_evidence, fallback_xray)?;
     }
 
     let verified = singbox_qualified_metadata(xray_metadata, singbox_metadata);
 
-    Ok(verified)
+    Ok((verified, observation_evidence))
 }
 
 #[tokio::main]
