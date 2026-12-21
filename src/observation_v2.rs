@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u8 = 2;
-pub const VALIDATOR_VERSION: &str = "2.2.0";
+pub const VALIDATOR_VERSION: &str = "2.3.0";
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_RECORDS: usize = 20_000;
@@ -757,7 +757,17 @@ impl ObservationRecord {
                     | FailureCategory::MeasurementError
                     | FailureCategory::Unknown => false,
                 };
-                if self.attempts == 0 || self.successes != 0 || !target_health_matches {
+                let local_rejection = matches!(
+                    category,
+                    FailureCategory::MalformedConfig
+                        | FailureCategory::UnsupportedProtocol
+                        | FailureCategory::ConsumerIncompatible
+                        | FailureCategory::SelectionPolicyRejected
+                );
+                if (self.attempts == 0 && !local_rejection)
+                    || self.successes != 0
+                    || !target_health_matches
+                {
                     return Err(
                         "Fail observations require deterministic local rejection or proxy failure against a healthy target"
                             .to_string(),
@@ -784,8 +794,8 @@ impl ObservationRecord {
                 }
             }
             ObservationOutcome::Unknown => {
-                if self.successes > 0 || self.target_health == TargetHealth::Unavailable {
-                    return Err("Unknown observations cannot contradict success or known target unavailability".to_string());
+                if self.target_health == TargetHealth::Unavailable {
+                    return Err("Unknown observations cannot contradict known target unavailability".to_string());
                 }
             }
             ObservationOutcome::TargetUnavailable => {

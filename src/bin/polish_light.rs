@@ -13,10 +13,9 @@ use proxyrift::observation_v2::{
     ProbeProfile, ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
-    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
+    validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once as validate_singbox_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
-    validate_candidates_with_targets_strict as validate_singbox_targets_strict,
 };
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
@@ -24,8 +23,8 @@ use proxyrift::validator::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream,
-    validate_candidates_with_targets_strict as validate_xray_targets_strict, write_lines,
-    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
+    write_lines, CandidateValidationEvidence,    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
     LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
@@ -100,7 +99,9 @@ const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
 const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
-const STRICT_OBSERVATION_BUDGET: usize = 24;
+const STRICT_OBSERVATION_BUDGET: usize = 8;
+const STRICT_OBSERVATION_WORKERS_MAX: usize = 4;
+const STRICT_OBSERVATION_TIMEOUT_SECS: f64 = 5.0;
 const LIGHT_STRICT_VALIDATION_TARGETS: &[&str] = &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
 
 fn final_publication_limit(selection_target: usize) -> usize {
@@ -693,17 +694,65 @@ fn create_light_observation_record_with_source(
     failure_category: Option<FailureCategory>,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
+    create_light_observation_record_with_source_and_override(
+        store,
+        config,
+        source_identity,
+        run_id,
+        observed_at,
+        backend,
+        stage,
+        target_profile,
+        probe_profile,
+        outcome,
+        evidence_kind,
+        metrics,
+        target_health_evidence,
+        failure_category,
+        probe_vantage,
+        None,
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ObservationMeasurementOverride {
+    attempts: Option<usize>,
+    successes: Option<usize>,
+    bytes_transferred: Option<u64>,
+    duration_ms: Option<f64>,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn create_light_observation_record_with_source_and_override(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    stage: ObservationStage,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    outcome: ObservationOutcome,
+    evidence_kind: Option<EvidenceKind>,
+    metrics: Option<&ProxyMetrics>,
+    target_health_evidence: Option<&TargetHealthEvidence>,
+    failure_category: Option<FailureCategory>,
+    probe_vantage: Option<&ProbeVantage>,
+    measurement_override: Option<ObservationMeasurementOverride>,
+) -> Result<ObservationRecord, String> {
     let (
         target_health,
-        attempts,
-        successes,
+        mut attempts,
+        mut successes,
         target_count,
         target_success_count,
         median_latency_ms,
         jitter_ms,
         throughput_kbps,
-        bytes_transferred,
-        duration_ms,
+        mut bytes_transferred,
+        mut duration_ms,
     ) = match (outcome, metrics) {
         (ObservationOutcome::Pass, Some(metrics)) => {
             if metrics.attempts == 0 || metrics.successes == 0 {
@@ -754,45 +803,55 @@ fn create_light_observation_record_with_source(
             None,
             None,
         ),
-        (ObservationOutcome::Fail, None)
-            if failure_category == Some(FailureCategory::HardValidationFailed) =>
-        {
-            let evidence = target_health_evidence
-                .filter(|value| value.health == TargetHealth::Healthy)
-                .ok_or_else(|| {
-                    "hard validation failure requires healthy target evidence".to_string()
-                })?;
-            if evidence.target_success_count == 0 || evidence.target_count == 0 {
-                return Err(
-                    "hard validation failure is missing successful target-health samples"
-                        .to_string(),
-                );
+        (ObservationOutcome::Fail, None) => {
+            let category = failure_category.ok_or_else(|| {
+                "Fail observation requires an explicit failure category".to_string()
+            })?;
+            let local_rejection = matches!(
+                category,
+                FailureCategory::MalformedConfig
+                    | FailureCategory::UnsupportedProtocol
+                    | FailureCategory::ConsumerIncompatible
+                    | FailureCategory::SelectionPolicyRejected
+            );
+            if local_rejection {
+                (
+                    TargetHealth::NotEvaluated,
+                    0,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            } else {
+                let evidence = target_health_evidence
+                    .filter(|value| value.health == TargetHealth::Healthy)
+                    .ok_or_else(|| {
+                        "proxy failure requires independent healthy target evidence".to_string()
+                    })?;
+                if evidence.target_success_count == 0 || evidence.target_count == 0 {
+                    return Err(
+                        "proxy failure is missing successful target-health samples".to_string()
+                    );
+                }
+                (
+                    TargetHealth::Healthy,
+                    1,
+                    0,
+                    Some(observation_metric_count(evidence.target_count)),
+                    Some(observation_metric_count(evidence.target_success_count)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
             }
-            (
-                TargetHealth::Healthy,
-                1,
-                0,
-                Some(observation_metric_count(evidence.target_count)),
-                Some(observation_metric_count(evidence.target_success_count)),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
         }
-        (ObservationOutcome::Fail, None) => (
-            TargetHealth::NotEvaluated,
-            1,
-            0,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
         (ObservationOutcome::TargetUnavailable, None) => {
             let evidence = target_health_evidence
                 .filter(|value| value.health == TargetHealth::Unavailable)
@@ -817,50 +876,44 @@ fn create_light_observation_record_with_source(
                 None,
             )
         }
-        (ObservationOutcome::Unknown, None)
-            if failure_category == Some(FailureCategory::Unknown) =>
-        {
+        (ObservationOutcome::Unknown, Some(metrics)) => {
+            if metrics.attempts == 0 || metrics.successes == 0 || metrics.successes > metrics.attempts {
+                return Err("partial Light observation requires consistent attempt and success evidence".to_string());
+            }
             let evidence = target_health_evidence
-                .filter(|value| {
-                    matches!(
-                        value.health,
-                        TargetHealth::Healthy | TargetHealth::NotEvaluated
-                    )
-                })
-                .ok_or_else(|| {
-                    "unknown outcome requires non-outage target-health evidence".to_string()
-                })?;
+                .filter(|value| value.health != TargetHealth::Unavailable)
+                .ok_or_else(|| "partial success cannot be recorded during known target outage".to_string())?;
             (
                 evidence.health,
-                0,
-                0,
+                observation_metric_count(metrics.attempts),
+                observation_metric_count(metrics.successes),
                 (evidence.target_count > 0)
                     .then(|| observation_metric_count(evidence.target_count)),
                 (evidence.target_count > 0)
                     .then(|| observation_metric_count(evidence.target_success_count)),
-                None,
-                None,
-                None,
+                (metrics.median_ms.is_finite() && metrics.median_ms >= 0.0)
+                    .then_some(metrics.median_ms),
+                (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                    .then_some(metrics.jitter_ms),
+                (metrics.throughput_kbps.is_finite() && metrics.throughput_kbps > 0.0)
+                    .then_some(metrics.throughput_kbps),
                 None,
                 None,
             )
         }
-        (ObservationOutcome::Unknown, None)
-            if failure_category == Some(FailureCategory::MeasurementError) =>
-        {
+        (ObservationOutcome::Unknown, None) => {
             let evidence = target_health_evidence
-                .filter(|value| value.health == TargetHealth::Unknown)
-                .ok_or_else(|| {
-                    "unknown outcome requires unresolved target-health evidence".to_string()
-                })?;
+                .filter(|value| value.health != TargetHealth::Unavailable);
             (
-                TargetHealth::Unknown,
-                1,
+                evidence.map_or(TargetHealth::Unknown, |value| value.health),
                 0,
-                (evidence.target_count > 0)
-                    .then(|| observation_metric_count(evidence.target_count)),
-                (evidence.target_count > 0)
-                    .then(|| observation_metric_count(evidence.target_success_count)),
+                0,
+                evidence
+                    .filter(|value| value.target_count > 0)
+                    .map(|value| observation_metric_count(value.target_count)),
+                evidence
+                    .filter(|value| value.target_count > 0)
+                    .map(|value| observation_metric_count(value.target_success_count)),
                 None,
                 None,
                 None,
@@ -868,18 +921,6 @@ fn create_light_observation_record_with_source(
                 None,
             )
         }
-        (ObservationOutcome::Unknown, None) => (
-            TargetHealth::Unknown,
-            0,
-            0,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
         (ObservationOutcome::NotTested, None) => (
             TargetHealth::NotEvaluated,
             0,
@@ -894,6 +935,21 @@ fn create_light_observation_record_with_source(
         ),
         _ => return Err("Light observation outcome and metrics are inconsistent".to_string()),
     };
+
+    if let Some(measurement) = measurement_override {
+        if let Some(value) = measurement.attempts {
+            attempts = observation_metric_count(value);
+        }
+        if let Some(value) = measurement.successes {
+            successes = observation_metric_count(value);
+        }
+        if let Some(value) = measurement.bytes_transferred {
+            bytes_transferred = (value > 0).then_some(value);
+        }
+        if let Some(value) = measurement.duration_ms {
+            duration_ms = (value.is_finite() && value > 0.0).then_some(value);
+        }
+    }
 
     let probe_vantage = if stage == ObservationStage::PublicationEligibility {
         None
@@ -1042,8 +1098,7 @@ async fn write_observation_v2_and_adapt_rows(
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
     global_metadata: &HashMap<String, ProxyMetrics>,
-    strict_observation_tested: &HashSet<String>,
-    strict_observation_verified: &HashMap<String, ProxyMetrics>,
+    strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1106,7 +1161,7 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(final_attempts.keys())
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
-        .chain(strict_observation_tested.iter())
+        .chain(strict_observation_evidence.keys())
     {
         if seen_candidates.insert(config.clone()) {
             candidate_order.push(config.clone());
@@ -1216,17 +1271,23 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(precheck_record);
 
-        let strict_metrics = strict_observation_verified.get(config);
-        let strict_was_tested = strict_observation_tested.contains(config);
-        let strict_stage = classify_shadow_validation_stage(
-            strict_was_tested,
-            strict_metrics.is_some(),
+        let strict_evidence = strict_observation_evidence.get(config);
+        let strict_metrics = strict_evidence.and_then(|evidence| evidence.metrics.as_ref());
+        let strict_stage = classify_candidate_validation_stage(
+            strict_evidence,
             &strict_target_health,
+            false,
         );
+        let strict_measurement = strict_evidence.map(|evidence| ObservationMeasurementOverride {
+            attempts: Some(evidence.attempts),
+            successes: Some(evidence.successes),
+            bytes_transferred: Some(evidence.bytes_transferred),
+            duration_ms: Some(evidence.duration_ms),
+        });
         let strict_vantage = (strict_stage.outcome != ObservationOutcome::NotTested)
             .then_some(probe_vantage.as_ref())
             .flatten();
-        let strict_record = match create_light_observation_record_with_source(
+        let strict_record = match create_light_observation_record_with_source_and_override(
             &store,
             config,
             source_identity,
@@ -1242,6 +1303,7 @@ async fn write_observation_v2_and_adapt_rows(
             Some(&strict_target_health),
             strict_stage.failure_category,
             strict_vantage,
+            strict_measurement,
         ) {
             Ok(record) => record,
             Err(_) => {
@@ -1327,27 +1389,29 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stream_record);
 
-        let reconnect_stage = classify_shadow_validation_stage(
-            strict_was_tested,
-            strict_metrics.is_some(),
+        let reconnect_stage = classify_candidate_validation_stage(
+            strict_evidence,
             &strict_target_health,
+            true,
         );
-        let reconnect_target_health = matches!(
-            reconnect_stage.failure_category,
-            Some(
-                FailureCategory::TargetUnavailable
-                    | FailureCategory::TargetRateLimited
-                    | FailureCategory::MeasurementError
-                    | FailureCategory::Unknown
-            )
-        )
-        .then_some(&strict_target_health);
-        let reconnect_probe_profile = strict_metrics.is_some().then_some(ProbeProfile::Reconnect);
+        let reconnect_metrics =
+            strict_evidence.and_then(|evidence| evidence.reconnect_metrics.as_ref());
+        let reconnect_probe_profile = strict_evidence
+            .is_some_and(|evidence| evidence.reconnect_attempted)
+            .then_some(ProbeProfile::Reconnect);
+        let reconnect_measurement = strict_evidence
+            .filter(|evidence| evidence.reconnect_attempted)
+            .map(|evidence| ObservationMeasurementOverride {
+                attempts: Some(1),
+                successes: Some(reconnect_metrics.map_or(0, |metrics| metrics.successes)),
+                bytes_transferred: Some(evidence.reconnect_bytes_transferred),
+                duration_ms: Some(evidence.reconnect_duration_ms),
+            });
         let reconnect_vantage = reconnect_probe_profile
             .is_some()
             .then_some(probe_vantage.as_ref())
             .flatten();
-        let reconnect_record = match create_light_observation_record_with_source(
+        let reconnect_record = match create_light_observation_record_with_source_and_override(
             &store,
             config,
             source_identity,
@@ -1359,10 +1423,11 @@ async fn write_observation_v2_and_adapt_rows(
             reconnect_probe_profile,
             reconnect_stage.outcome,
             reconnect_stage.evidence_kind,
-            None,
-            reconnect_target_health,
+            reconnect_metrics,
+            Some(&strict_target_health),
             reconnect_stage.failure_category,
             reconnect_vantage,
+            reconnect_measurement,
         ) {
             Ok(record) => record,
             Err(_) => {
@@ -1495,8 +1560,7 @@ async fn persist_light_result(
     final_attempts: &HashMap<String, usize>,
     final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
-    strict_observation_tested: &HashSet<String>,
-    strict_observation_verified: &HashMap<String, ProxyMetrics>,
+    strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1514,8 +1578,7 @@ async fn persist_light_result(
         history,
         final_attempts,
         global_metadata,
-        strict_observation_tested,
-        strict_observation_verified,
+        strict_observation_evidence,
         precheck_tested,
         precheck_reused,
         stability_tested,
