@@ -1773,7 +1773,7 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 
 #### Rollout and branch state
 
-- All work remains on `test`. Live `main` HEAD at this audit remains `b1da253f4cf2b52916669c2ade17d5425d2945d8`; no main-branch files were changed by this continuation.
+- All work remains on `test`. At the initial audit, live `main` HEAD was `b1da253f4cf2b52916669c2ade17d5425d2945d8`. During this continuation, the existing production refresh advanced `main` to `de76869a97a1189fc70586fac0cbcd273ca313c7` with commit message `Update subscriptions and validation state`; its diff contains only generated `subscriptions/*` files. No `test` implementation or handoff changes were promoted to `main`.
 - No PR, merge, promotion, production Update Configs dispatch, or subscription publication was performed. Existing subscription contracts and generated production snapshots were left unchanged.
 - The all-phases deployment freeze remains ACTIVE. Phase 3 is not accepted; Phase 4 remains blocked.
 - No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
