@@ -1129,6 +1129,33 @@ fn create_light_probe_attempt_observation_record(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn append_light_probe_attempt_observations(
+    store: &ObservationStore,
+    records: &mut Vec<ObservationRecord>,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    evidence: &CandidateValidationEvidence,
+    probe_vantage: Option<&ProbeVantage>,
+) -> Result<(), String> {
+    for attempt in &evidence.probe_attempts {
+        records.push(create_light_probe_attempt_observation_record(
+            store,
+            config,
+            source_identity,
+            run_id,
+            observed_at,
+            backend,
+            attempt,
+            probe_vantage,
+        )?);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LightStageOutcome {
     outcome: ObservationOutcome,
@@ -1632,24 +1659,21 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(reconnect_record);
 
         if let Some(evidence) = strict_evidence {
-            for attempt in &evidence.probe_attempts {
-                let attempt_record = match create_light_probe_attempt_observation_record(
-                    &store,
-                    config,
-                    source_identity,
-                    &run_id,
-                    observed_at,
-                    backend,
-                    attempt,
-                    probe_vantage.as_ref(),
-                ) {
-                    Ok(record) => record,
-                    Err(_) => {
-                        println!("[WARN] [Observation V2] Could not normalize per-attempt strict evidence; retaining the existing Light training path.");
-                        return None;
-                    }
-                };
-                records.push(attempt_record);
+            if append_light_probe_attempt_observations(
+                &store,
+                &mut records,
+                config,
+                source_identity,
+                &run_id,
+                observed_at,
+                backend,
+                evidence,
+                probe_vantage.as_ref(),
+            )
+            .is_err()
+            {
+                println!("[WARN] [Observation V2] Could not normalize per-attempt strict evidence; retaining the existing Light training path.");
+                return None;
             }
         }
 
@@ -8060,6 +8084,7 @@ mod tests {
             EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
             ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
         };
+        use proxyrift::validator::ProbeAttemptEvidence;
         use std::path::PathBuf;
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8425,7 +8450,70 @@ mod tests {
         )
         .unwrap();
 
+        let attempt_config =
+            "vless://attempt-user:attempt-password@attempt-proxy-secret.invalid:443?token=attempt-token";
+        let attempt_evidence = CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::TlsFailure),
+            attempts: 3,
+            successes: 2,
+            bytes_transferred: 1_536,
+            duration_ms: 52.5,
+            reconnect_attempted: true,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 512,
+            reconnect_duration_ms: 24.0,
+            probe_attempts: vec![
+                ProbeAttemptEvidence {
+                    attempt_index: 1,
+                    target: "https://attempt-pass-secret.invalid/probe?key=raw-attempt-pass-token".to_string(),
+                    reconnect: false,
+                    passed: true,
+                    failure_category: None,
+                    latency_ms: Some(12.5),
+                    bytes_transferred: 1_024,
+                    duration_ms: 20.0,
+                },
+                ProbeAttemptEvidence {
+                    attempt_index: 2,
+                    target: "https://attempt-fail-secret.invalid/probe?key=raw-attempt-fail-token".to_string(),
+                    reconnect: false,
+                    passed: false,
+                    failure_category: Some(FailureCategory::TlsFailure),
+                    latency_ms: None,
+                    bytes_transferred: 0,
+                    duration_ms: 8.5,
+                },
+                ProbeAttemptEvidence {
+                    attempt_index: 3,
+                    target: "https://attempt-reconnect-secret.invalid/probe?key=raw-attempt-reconnect-token".to_string(),
+                    reconnect: true,
+                    passed: true,
+                    failure_category: None,
+                    latency_ms: Some(21.0),
+                    bytes_transferred: 512,
+                    duration_ms: 24.0,
+                },
+            ],
+        };
+        let mut attempt_records = Vec::new();
+        super::append_light_probe_attempt_observations(
+            &store,
+            &mut attempt_records,
+            attempt_config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            &attempt_evidence,
+            None,
+        )
+        .unwrap();
+
         let mut all_records = records.clone();
+        all_records.extend(attempt_records);
         all_records.extend([
             unknown,
             not_tested,
@@ -8434,10 +8522,10 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 12);
+        assert_eq!(store.append(all_records, now).unwrap(), 15);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 12);
+        assert_eq!(stored.len(), 15);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
@@ -8498,6 +8586,51 @@ mod tests {
         assert_eq!(reconnect_record.successes, 1);
         assert_eq!(reconnect_record.bytes_transferred, Some(1_024));
         assert_eq!(reconnect_record.duration_ms, Some(120.0));
+
+        let attempt_fingerprint = store.key().candidate_fingerprint(attempt_config);
+        let attempt_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint == attempt_fingerprint && record.attempt_index > 0
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(attempt_records.len(), 3);
+        let attempt_pass = attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 1)
+            .unwrap();
+        assert_eq!(attempt_pass.stage, ObservationStage::StrictValidation);
+        assert_eq!(attempt_pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(attempt_pass.bytes_transferred, Some(1_024));
+        let attempt_fail = attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 2)
+            .unwrap();
+        assert_eq!(attempt_fail.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            attempt_fail.failure_category,
+            Some(FailureCategory::TlsFailure)
+        );
+        let attempt_reconnect = attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 3)
+            .unwrap();
+        assert_eq!(attempt_reconnect.stage, ObservationStage::Reconnect);
+        assert_eq!(attempt_reconnect.probe_profile, Some(ProbeProfile::Reconnect));
+        assert_eq!(attempt_reconnect.outcome, ObservationOutcome::Pass);
+        assert_eq!(attempt_reconnect.bytes_transferred, Some(512));
+        assert_eq!(
+            attempt_pass.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(
+                        "https://attempt-pass-secret.invalid/probe?key=raw-attempt-pass-token"
+                    )
+                    .unwrap()
+            )
+        );
+
         let unknown_record = stored
             .iter()
             .find(|record| {
@@ -8666,6 +8799,16 @@ mod tests {
             "unavailable-password",
             "unavailable-secret.invalid",
             "unavailable-token",
+            "attempt-user",
+            "attempt-password",
+            "attempt-token",
+            "attempt-proxy-secret.invalid",
+            "attempt-pass-secret.invalid",
+            "raw-attempt-pass-token",
+            "attempt-fail-secret.invalid",
+            "raw-attempt-fail-token",
+            "attempt-reconnect-secret.invalid",
+            "raw-attempt-reconnect-token",
         ] {
             assert!(!serialized.contains(secret));
             assert!(!store_contents.contains(secret));
@@ -8685,6 +8828,13 @@ mod tests {
                 "proxy-secret.internal",
                 "failed-secret.invalid",
                 "unavailable-secret.invalid",
+                "attempt-proxy-secret.invalid",
+                "attempt-pass-secret.invalid",
+                "raw-attempt-pass-token",
+                "attempt-fail-secret.invalid",
+                "raw-attempt-fail-token",
+                "attempt-reconnect-secret.invalid",
+                "raw-attempt-reconnect-token",
             ] {
                 assert!(!artifact_contents.contains(secret));
             }
