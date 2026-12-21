@@ -2434,6 +2434,7 @@ pub async fn validate_candidates_with_targets_strict_detailed(
                     .as_ref()
                     .and_then(|value| value.reconnect_metrics.clone()),
                 reconnect_failure_category: previous
+                    .as_ref()
                     .and_then(|value| value.reconnect_failure_category),
                 reconnect_bytes_transferred: previous
                     .as_ref()
