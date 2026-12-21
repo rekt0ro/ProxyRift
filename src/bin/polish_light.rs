@@ -25,9 +25,9 @@ use proxyrift::validator::{
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
-    write_lines, CandidateValidationEvidence, ProbeAttemptEvidence, ProxyMetrics, TargetHealthEvidence,
-    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
-    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    write_lines, CandidateValidationEvidence, ProbeAttemptEvidence, ProxyMetrics,
+    TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -6176,7 +6176,7 @@ mod tests {
     #[test]
     fn strict_probe_attempts_are_persisted_with_hashed_targets_and_typed_outcomes() {
         use proxyrift::observation_v2::{
-            ObservationKey, ObservationStore, ProbeProfile, ObservationStage,
+            ObservationKey, ObservationStage, ObservationStore, ProbeProfile,
         };
         use proxyrift::validator::ProbeAttemptEvidence;
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -6269,12 +6269,7 @@ mod tests {
         assert_eq!(passed.duration_ms, Some(20.0));
         assert_eq!(
             passed.target_fingerprint,
-            Some(
-                store
-                    .key()
-                    .target_fingerprint(target_pass)
-                    .unwrap()
-            )
+            Some(store.key().target_fingerprint(target_pass).unwrap())
         );
 
         let failed = stored
@@ -6284,10 +6279,7 @@ mod tests {
         assert_eq!(failed.stage, ObservationStage::StrictValidation);
         assert_eq!(failed.outcome, ObservationOutcome::Unknown);
         assert_eq!(failed.target_health, TargetHealth::Unknown);
-        assert_eq!(
-            failed.failure_category,
-            Some(FailureCategory::TlsFailure)
-        );
+        assert_eq!(failed.failure_category, Some(FailureCategory::TlsFailure));
         assert_eq!(failed.attempts, 1);
         assert_eq!(failed.successes, 0);
         assert_eq!(failed.bytes_transferred, Some(0));
@@ -6302,12 +6294,7 @@ mod tests {
         assert_eq!(reconnect.bytes_transferred, Some(512));
         assert_eq!(
             reconnect.target_fingerprint,
-            Some(
-                store
-                    .key()
-                    .target_fingerprint(target_reconnect)
-                    .unwrap()
-            )
+            Some(store.key().target_fingerprint(target_reconnect).unwrap())
         );
 
         let serialized = serde_json::to_string(&stored).unwrap();
@@ -6324,7 +6311,9 @@ mod tests {
         ] {
             assert!(!serialized.contains(marker));
         }
-        assert!(stored.iter().all(|record| store.key().verify_record(record).is_ok()));
+        assert!(stored
+            .iter()
+            .all(|record| store.key().verify_record(record).is_ok()));
         let _ = std::fs::remove_file(store.path());
     }
 
