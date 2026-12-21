@@ -1801,3 +1801,43 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 - Keep Phase 3 IN PROGRESS until the aggregate report is available and several comparable end-to-end runs establish discovery-to-9-MiB yield, fractional source attribution, exclusive/shared pass behavior, and final selected yield.
 - Keep source freshness/content-change probes, reversible quarantine/recovery, pruning, and multi-run source/repository diversity validation outstanding. Do not tune quotas or ranking using a single run.
 - Phase 4 remains blocked. The rollout freeze and no-promotion rule remain unchanged.
+
+
+
+### 14.20 Quota-bounded five-round discovery benchmark — 2026-12-22
+
+#### Exact-SHA validation and run
+
+- Signed implementation SHA: `501532faf3d4067771147a0fb09edc3d38636792`.
+- Functional CI run [`50920180327`](https://github.com/rekt0ro/ProxyRift/actions/runs/50920180327) succeeded. `cargo fmt --all -- --check`, all 610 Rust tests, Clippy, whitespace, clean-worktree verification, Python/Ruby tests, and all eight consumer-contract golden fixtures passed.
+- The dependent read-only `phase3-source-discovery-benchmark` job in the same run succeeded and uploaded aggregate-only artifact `phase3-discovery-benchmark-50920180327-1`.
+- The benchmark covered aligned discovery rounds 2820–2824: five rounds and 80 repository-search requests (16 per round). Every lens received exactly 16 requests across the five-round cycle.
+
+#### Discovery yield and API budget
+
+| Search lens | Incremental repositories | Requests | Incremental repositories/request |
+|---|---:|---:|---:|
+| protocol | 929 | 16 | 58.062 |
+| sources | 1,106 | 16 | 69.125 |
+| fresh-low-star | 1,077 | 16 | 67.312 |
+| Chinese | 1,144 | 16 | 71.500 |
+| Persian | 1,052 | 16 | 65.750 |
+| **Total** | **5,308** | **80** | **66.350** |
+
+- The five rounds yielded 11,692 unique source candidates: 8,786 README candidates and 2,906 tree candidates. Candidate-producing repository counts by round were 277, 235, 271, 222, and 285; these are per-round counts and may include the same repository in multiple rounds.
+- README probes completed 500/500 in every round (2,500 total); recursive Tree probes completed 150/150 in every round (750 total). There were zero probe failures, no raw-content or Core API rate limits, and no search round stopped for rate limiting.
+- Core API preflight reported 4,995/5,000 remaining before each scan, reserved 1,200 requests, and allowed the 150 Tree probes. Search API remaining was 14 after each round.
+- Active-source selection totalled 1,375 URLs across the five independent rounds (375, 218, 324, 220, and 238). The per-round selections represented 85, 42, 63, 43, and 43 unique repositories, respectively. The registry stayed at its 10,000-record cap in every round.
+
+#### Quality-evidence gap and interpretation
+
+- All 1,375 selected source entries were in the `under_7d` registry-age cohort and had `unmeasured` transport evidence. Selection diagnostics reported zero scored sources, zero productive retained sources, and zero mean evidence samples. The path-family breakdown is heuristic metadata, not proof of protocol or connectivity.
+- This window measured 5,308 incremental repositories over 80 requests (66.350/request), compared with 5,441 over 80 (68.013/request) in §14.18. That is a modestly lower discovery rate in this sample; different GitHub search windows do not establish a causal ranking or schedule regression.
+- The discovery-only workflow does not collect proxy configs, run Light validation, or measure 9 MiB sustained usability. Do not treat repository, candidate, or active-source counts as usable proxy yield. Do not change quotas or ranking on this discovery-only evidence.
+
+#### Remaining acceptance and rollout state
+
+- Re-run the separate read-only source-to-Light benchmark on this implementation across comparable windows. Capture unique candidate configs, transport-tested configs, 9 MiB tested/passed configs, fractional source credit, exclusive/shared passes, and final selected yield with explicit denominators across multiple runs.
+- Validate source freshness/content-change probes, reversible quarantine and recovery, pruning, and source/repository diversity using the E2E multi-run evidence. Keep unmeasured transport evidence as a visible gap until the collection/Light funnel populates it.
+- **Phase 3 remains IN PROGRESS and is not accepted. Phase 4 remains blocked.** The all-phases deployment freeze remains ACTIVE.
+- All implementation and handoff changes remain on `test`. Live `main` HEAD at this update is `de76869a97a1189fc70586fac0cbcd273ca313c7`; no PR, merge, promotion, production Update Configs dispatch, subscription publication, or main-branch change was initiated.
