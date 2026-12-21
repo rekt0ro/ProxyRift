@@ -66,7 +66,7 @@ type PublicTcpHostCache = HashMap<(String, u16), (Instant, IpAddr)>;
 static PUBLIC_TCP_HOST_CACHE: OnceLock<Mutex<PublicTcpHostCache>> = OnceLock::new();
 pub const CORE_START_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
-const MIN_INDEPENDENT_TARGET_HOSTS: usize = 2;
+const MIN_INDEPENDENT_TARGETS: usize = 2;
 const MAX_CORE_FAILURES_PER_VALIDATION: usize = 12;
 const MAX_ADAPTIVE_BATCH_SIZE: usize = 800;
 const MIN_ADAPTIVE_BATCH_SIZE: usize = 128;
@@ -4699,7 +4699,7 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
     requested.max(1).min(worker_scaled).min(total).max(1)
 }
 
-fn target_pool_identity(targets: &HashSet<String>) -> Option<[u8; 32]> {
+fn target_origin_pool_identity(targets: &HashSet<String>) -> Option<[u8; 32]> {
     if targets.is_empty() {
         return None;
     }
@@ -4736,8 +4736,8 @@ impl TargetHealthEvidence {
         rate_limited_count: usize,
         target_identity: Option<[u8; 32]>,
     ) -> Self {
-        let health = if target_count >= MIN_INDEPENDENT_TARGET_HOSTS
-            && target_success_count >= MIN_INDEPENDENT_TARGET_HOSTS
+        let health = if target_count >= MIN_INDEPENDENT_TARGETS
+            && target_success_count >= MIN_INDEPENDENT_TARGETS
         {
             TargetHealth::Healthy
         } else if target_count > 0 && unavailable_count == target_count && unknown_count == 0 {
@@ -4759,7 +4759,7 @@ impl TargetHealthEvidence {
 
 pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
     let mut urls = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_origins = HashSet::new();
     let mut target_count = 0usize;
     let mut unknown_count = 0usize;
 
@@ -4771,18 +4771,31 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
         match Url::parse(target) {
             Ok(url) => {
                 let Some(host) = url.host_str() else {
+                    let invalid_key = format!("invalid:{target}");
+                    if seen_origins.insert(invalid_key) {
+                        target_count = target_count.saturating_add(1);
+                        unknown_count = unknown_count.saturating_add(1);
+                    }
                     continue;
                 };
-                let provider_key = format!("host:{}", host.to_ascii_lowercase());
-                if !seen.insert(provider_key) {
+                let port = url
+                    .port_or_known_default()
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                let origin_key = format!(
+                    "origin:{}://{}:{port}",
+                    url.scheme(),
+                    host.to_ascii_lowercase()
+                );
+                if !seen_origins.insert(origin_key) {
                     continue;
                 }
                 target_count = target_count.saturating_add(1);
                 urls.push(url);
             }
             Err(_) => {
-                let provider_key = format!("invalid:{target}");
-                if seen.insert(provider_key) {
+                let invalid_key = format!("invalid:{target}");
+                if seen_origins.insert(invalid_key) {
                     target_count = target_count.saturating_add(1);
                     unknown_count = unknown_count.saturating_add(1);
                 }
@@ -4790,7 +4803,7 @@ pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
         }
     }
 
-    let target_identity = target_pool_identity(&seen);
+    let target_identity = target_origin_pool_identity(&seen_origins);
     if target_count == 0 {
         return TargetHealthEvidence::from_counts(0, 0, 0, 0, 0, None);
     }
@@ -6252,7 +6265,7 @@ mod tests {
     }
 
     #[test]
-    fn target_health_requires_a_quorum_of_two_independent_hosts() {
+    fn target_health_requires_a_quorum_of_two_independent_targets() {
         let quorum = TargetHealthEvidence::from_counts(4, 2, 1, 1, 0, None);
         assert_eq!(quorum.health, crate::observation_v2::TargetHealth::Healthy);
 
@@ -6270,7 +6283,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn target_health_counts_each_host_only_once() {
+    async fn target_health_counts_each_origin_only_once() {
         let (target_url, target_task) = serve_target_status(204).await;
         let alternate_path = format!("{target_url}alternate");
 
@@ -6362,7 +6375,7 @@ mod tests {
     }
 
     #[test]
-    fn target_pool_identity_is_order_independent_and_membership_sensitive() {
+    fn target_origin_pool_identity_is_order_independent_and_membership_sensitive() {
         let first = HashSet::from([
             "https://first.invalid/".to_string(),
             "https://second.invalid/".to_string(),
@@ -6377,10 +6390,10 @@ mod tests {
         ]);
 
         assert_eq!(
-            target_pool_identity(&first),
-            target_pool_identity(&reordered)
+            target_origin_pool_identity(&first),
+            target_origin_pool_identity(&reordered)
         );
-        assert_ne!(target_pool_identity(&first), target_pool_identity(&changed));
+        assert_ne!(target_origin_pool_identity(&first), target_origin_pool_identity(&changed));
     }
 
     #[test]

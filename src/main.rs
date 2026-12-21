@@ -8,7 +8,7 @@ use proxyrift::light_gbm::LightGbmScores;
 use proxyrift::observation_v2::{
     Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
     ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
-    ProbeVantage, TargetHealth, TargetProfile,
+    ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
@@ -394,7 +394,7 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
                     source_identity: event.source_identity.as_deref(),
                     target_identity: event.target_identity.as_deref(),
                     pipeline_version: Some("2"),
-                    validator_version: Some("2"),
+                    validator_version: Some(VALIDATOR_VERSION),
                     model_version: None,
                     target_version: None,
                     probe_profile: event.probe_profile,
@@ -775,7 +775,7 @@ fn create_transport_observation_record(
             source_identity,
             target_identity: None,
             pipeline_version: Some("2"),
-            validator_version: Some("2"),
+            validator_version: Some(VALIDATOR_VERSION),
             model_version: None,
             target_version: None,
             probe_profile: transport_probe_profile(config),

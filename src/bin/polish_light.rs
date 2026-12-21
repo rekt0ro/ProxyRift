@@ -10,7 +10,7 @@ use proxyrift::light_training::{
 use proxyrift::observation_v2::{
     Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
     ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
-    ProbeProfile, ProbeVantage, TargetHealth, TargetProfile,
+    ProbeProfile, ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
@@ -889,7 +889,7 @@ fn create_light_observation_record_with_source(
             source_identity,
             target_identity,
             pipeline_version: Some("2"),
-            validator_version: Some("2"),
+            validator_version: Some(VALIDATOR_VERSION),
             model_version: None,
             target_version: None,
             probe_profile,
