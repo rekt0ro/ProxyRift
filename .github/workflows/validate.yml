@@ -348,6 +348,7 @@ jobs:
           path: target
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
 
+  # Opt-in, test-branch-only discovery run; no config collection or publication.
   phase3-source-discovery-benchmark:
     if: github.ref == 'refs/heads/test' && github.event_name == 'push' && contains(github.event.head_commit.message, '[phase3-discovery-benchmark]')
     runs-on: ubuntu-latest
