@@ -4760,9 +4760,7 @@ impl TargetHealthEvidence {
 pub fn target_unavailability_failure_category(
     evidence: &TargetHealthEvidence,
 ) -> crate::observation_v2::FailureCategory {
-    if evidence.unavailable_count > 0
-        && evidence.rate_limited_count == evidence.unavailable_count
-    {
+    if evidence.unavailable_count > 0 && evidence.rate_limited_count == evidence.unavailable_count {
         crate::observation_v2::FailureCategory::TargetRateLimited
     } else {
         crate::observation_v2::FailureCategory::TargetUnavailable
