@@ -3998,12 +3998,7 @@ mod tests {
             (1, "owner/b"),
             (1, "owner/c"),
         ] {
-            super::record_search_lens_result(
-                &mut counters,
-                &mut globally_seen,
-                lens,
-                repository,
-            );
+            super::record_search_lens_result(&mut counters, &mut globally_seen, lens, repository);
         }
 
         assert_eq!(counters[0].eligible_results, 3);

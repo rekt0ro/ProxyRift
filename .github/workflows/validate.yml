@@ -372,6 +372,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
+      - name: Install native LightGBM runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/install_lightgbm.py
+
       - name: Build source discovery binary
         run: cargo build --release --locked --bin discover_sources
 
@@ -431,27 +436,27 @@ jobs:
           current = None
           patterns = {
               "search": re.compile(
-                  r"Repository search complete \\| Lenses ([^|]+) \\| Requests (\\d+) \\| Repositories discovered (\\d+) \\| Multi-query repos (\\d+) \\| Search rate remaining ([^|]+) \\| Stopped for rate limit (true|false)"
+                  r"Repository search complete \| Lenses ([^|]+) \| Requests (\d+) \| Repositories discovered (\d+) \| Multi-query repos (\d+) \| Search rate remaining ([^|]+) \| Stopped for rate limit (true|false)"
               ),
               "lens": re.compile(
-                  r"Search lens yield \\| Lens ([^|]+) \\| Requests (\\d+) \\| Eligible results (\\d+) \\| Unique repositories (\\d+) \\| Incremental repositories (\\d+) \\| Same-lens repeats (\\d+) \\| Cross-lens overlap (\\d+) \\| Incremental repositories per request ([0-9.]+)"
+                  r"Search lens yield \| Lens ([^|]+) \| Requests (\d+) \| Eligible results (\d+) \| Unique repositories (\d+) \| Incremental repositories (\d+) \| Same-lens repeats (\d+) \| Cross-lens overlap (\d+) \| Incremental repositories per request ([0-9.]+)"
               ),
               "candidates": re.compile(
-                  r"Candidate yield \\| Unique: (\\d+) \\| README: (\\d+) \\| Tree: (\\d+) \\| Origin repositories: (\\d+) \\| Source repositories: (\\d+)"
+                  r"Candidate yield \| Unique: (\d+) \| README: (\d+) \| Tree: (\d+) \| Origin repositories: (\d+) \| Source repositories: (\d+)"
               ),
               "freshness": re.compile(
-                  r"Source freshness \\| Active: (\\d+) \\| Stale-content probes: (\\d+) \\| Stale cutoff: (\\d+) seconds"
+                  r"Source freshness \| Active: (\d+) \| Stale-content probes: (\d+) \| Stale cutoff: (\d+) seconds"
               ),
               "pool": re.compile(
-                  r"Source-pool decisions \\| Registry before: (\\d+) \\| Known refresh candidates: (\\d+) \\| Registry after pruning: (\\d+) \\| Active selection: (\\d+) of (\\d+) cap"
+                  r"Source-pool decisions \| Registry before: (\d+) \| Known refresh candidates: (\d+) \| Registry after pruning: (\d+) \| Active selection: (\d+) of (\d+) cap"
               ),
               "selection": re.compile(
-                  r"Source selection evidence \\| Scored: (\\d+) \\| Unknown: (\\d+) \\| Mean samples: ([0-9.]+) \\| Productive retained: (\\d+) \\| Manual overrides: (\\d+) \\| Families: ([^|]*) \\| Quarantine reasons: (.*)"
+                  r"Source selection evidence \| Scored: (\d+) \| Unknown: (\d+) \| Mean samples: ([0-9.]+) \| Productive retained: (\d+) \| Manual overrides: (\d+) \| Families: ([^|]*) \| Quarantine reasons: (.*)"
               ),
           }
 
           for line in log_text.splitlines():
-              begin = re.search(r"\\[BENCHMARK\\] ROUND_BEGIN run=(\\d+)", line)
+              begin = re.search(r"\[BENCHMARK\] ROUND_BEGIN run=(\d+)", line)
               if begin:
                   current = {
                       "run_number": int(begin.group(1)),
@@ -568,7 +573,7 @@ jobs:
                   "Candidate, README, and tree yields are run-level totals; live usable-config yield requires the separate Light validation pipeline.",
               ],
           }
-          Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+          Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
           print("PHASE3_DISCOVERY_SUMMARY " + json.dumps(report, separators=(",", ":")))
           PY
           cat "$summary_file"
