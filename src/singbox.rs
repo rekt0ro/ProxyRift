@@ -1227,6 +1227,32 @@ fn start_singbox(
         .map_err(|error| error.to_string())
 }
 
+fn record_singbox_core_unavailable(
+    entries: &[(String, Value)],
+    diagnostics: Option<&mut HashMap<String, CandidateValidationEvidence>>,
+) {
+    if let Some(evidence) = diagnostics {
+        for (config, _) in entries {
+            evidence
+                .entry(config.clone())
+                .or_insert(CandidateValidationEvidence {
+                    metrics: None,
+                    passed: false,
+                    failure_category: Some(FailureCategory::CoreUnavailable),
+                    attempts: 0,
+                    successes: 0,
+                    bytes_transferred: 0,
+                    duration_ms: 0.0,
+                    reconnect_attempted: false,
+                    reconnect_metrics: None,
+                    reconnect_failure_category: None,
+                    reconnect_bytes_transferred: 0,
+                    reconnect_duration_ms: 0.0,
+                });
+        }
+    }
+}
+
 async fn ports_ready(child: &mut Child, ports: &[u16]) -> CoreReadiness {
     let deadline = tokio::time::Instant::now() + START_TIMEOUT;
     let workers = ports.len().clamp(1, 64);
@@ -1514,6 +1540,7 @@ async fn check_batch_targets(
         let mut child = match start_singbox(binary, &config_path, &log_path) {
             Ok(child) => child,
             Err(error) => {
+                record_singbox_core_unavailable(&batch_entries, diagnostics.as_deref_mut());
                 let _ = fs::remove_dir_all(&work);
                 return Err(error);
             }
@@ -1533,6 +1560,7 @@ async fn check_batch_targets(
                 pending.push(batch_entries[..mid].to_vec());
                 pending.push(batch_entries[mid..].to_vec());
             } else {
+                record_singbox_core_unavailable(&batch_entries, diagnostics.as_deref_mut());
                 let tail = fs::read_to_string(&log_path)
                     .unwrap_or_default()
                     .chars()
@@ -1688,6 +1716,7 @@ async fn check_batch_targets(
                     pending.push(batch_entries[..mid].to_vec());
                     pending.push(batch_entries[mid..].to_vec());
                 } else {
+                    record_singbox_core_unavailable(&batch_entries, diagnostics.as_deref_mut());
                     crate::emit_log_if!(!crate::compact_logs_enabled();
                         "[WARN] [Sing-Box] Core exited | {}",
                         config_label(&batch_entries[0].0)
@@ -3495,6 +3524,26 @@ mod tests {
             singbox_outbound(config).expect_err("XHTTP is unsupported by standard sing-box");
         assert!(error.contains("XHTTP"));
     }
+    #[test]
+    fn singbox_core_startup_failure_is_recorded_as_core_unavailable() {
+        let entries = vec![("vless://fixture@example.invalid:443".to_string(), json!({}))];
+        let mut evidence = HashMap::new();
+
+        record_singbox_core_unavailable(&entries, Some(&mut evidence));
+
+        let recorded = evidence.get(&entries[0].0).unwrap();
+        assert!(!recorded.passed);
+        assert_eq!(
+            recorded.failure_category,
+            Some(FailureCategory::CoreUnavailable)
+        );
+        assert_eq!(recorded.attempts, 0);
+        assert_eq!(recorded.successes, 0);
+        assert!(!recorded.reconnect_attempted);
+        assert_eq!(recorded.reconnect_bytes_transferred, 0);
+        assert_eq!(recorded.reconnect_duration_ms, 0.0);
+    }
+
     #[test]
     fn json_escapes_preserve_emoji_as_surrogate_pairs() {
         let flag = format!(
