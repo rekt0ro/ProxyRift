@@ -6425,6 +6425,71 @@ mod tests {
         server.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn probe_measurements_capture_bytes_and_bounded_latency_over_repeated_http_requests() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut socket, _) = timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                loop {
+                    let bytes_read = timeout(Duration::from_secs(2), socket.read(&mut buffer))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(bytes_read > 0);
+                    request.extend_from_slice(&buffer[..bytes_read]);
+                    if request.windows(4).any(|window| window == b"\\r\\n\\r\\n") {
+                        break;
+                    }
+                }
+                let response =
+                    b"HTTP/1.1 200 OK\\r\\nContent-Length: 4\\r\\nConnection: close\\r\\n\\r\\npong";
+                socket.write_all(response).await.unwrap();
+            }
+        });
+
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let url = Url::parse(&format!("http://{address}/probe")).unwrap();
+        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1);
+        let mut samples = Vec::new();
+
+        for _ in 0..3 {
+            samples.push(
+                probe_request_with_validation_policy(&client, url.clone(), policy)
+                    .await
+                    .unwrap(),
+            );
+        }
+        server.await.unwrap();
+
+        assert_eq!(
+            samples.iter().map(|sample| sample.bytes).collect::<Vec<_>>(),
+            vec![4, 4, 4]
+        );
+        let latencies = samples
+            .iter()
+            .map(|sample| sample.latency_ms)
+            .collect::<Vec<_>>();
+        assert!(latencies
+            .iter()
+            .all(|latency| latency.is_finite() && *latency > 0.0 && *latency <= 2_000.0));
+        let minimum = latencies.iter().copied().fold(f64::INFINITY, f64::min);
+        let maximum = latencies.iter().copied().fold(0.0, f64::max);
+        assert!(maximum - minimum <= 1_500.0);
+        assert!(latency_jitter(&latencies).is_finite());
+    }
+
     #[test]
     fn sustained_stream_policy_is_bounded() {
         let policy = ValidationPolicy::new(15_000.0, 1, 1, 2).with_sustained_stream(
