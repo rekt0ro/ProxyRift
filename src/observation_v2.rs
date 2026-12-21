@@ -795,7 +795,10 @@ impl ObservationRecord {
             }
             ObservationOutcome::Unknown => {
                 if self.target_health == TargetHealth::Unavailable {
-                    return Err("Unknown observations cannot contradict known target unavailability".to_string());
+                    return Err(
+                        "Unknown observations cannot contradict known target unavailability"
+                            .to_string(),
+                    );
                 }
             }
             ObservationOutcome::TargetUnavailable => {

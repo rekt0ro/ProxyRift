@@ -26,8 +26,8 @@ use proxyrift::validator::{
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
     write_lines, CandidateValidationEvidence, ProxyMetrics, TargetHealthEvidence,
-    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
-    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -878,12 +878,20 @@ fn create_light_observation_record_with_source_and_override(
             )
         }
         (ObservationOutcome::Unknown, Some(metrics)) => {
-            if metrics.attempts == 0 || metrics.successes == 0 || metrics.successes > metrics.attempts {
-                return Err("partial Light observation requires consistent attempt and success evidence".to_string());
+            if metrics.attempts == 0
+                || metrics.successes == 0
+                || metrics.successes > metrics.attempts
+            {
+                return Err(
+                    "partial Light observation requires consistent attempt and success evidence"
+                        .to_string(),
+                );
             }
             let evidence = target_health_evidence
                 .filter(|value| value.health != TargetHealth::Unavailable)
-                .ok_or_else(|| "partial success cannot be recorded during known target outage".to_string())?;
+                .ok_or_else(|| {
+                    "partial success cannot be recorded during known target outage".to_string()
+                })?;
             (
                 evidence.health,
                 observation_metric_count(metrics.attempts),
@@ -903,8 +911,8 @@ fn create_light_observation_record_with_source_and_override(
             )
         }
         (ObservationOutcome::Unknown, None) => {
-            let evidence = target_health_evidence
-                .filter(|value| value.health != TargetHealth::Unavailable);
+            let evidence =
+                target_health_evidence.filter(|value| value.health != TargetHealth::Unavailable);
             (
                 evidence.map_or(TargetHealth::Unknown, |value| value.health),
                 0,
@@ -1083,12 +1091,18 @@ fn classify_candidate_validation_stage(
         };
     }
     let successes = if reconnect {
-        evidence.reconnect_metrics.as_ref().map_or(0, |metrics| metrics.successes)
+        evidence
+            .reconnect_metrics
+            .as_ref()
+            .map_or(0, |metrics| metrics.successes)
     } else {
         evidence.successes
     };
     let passed = if reconnect {
-        evidence.reconnect_metrics.as_ref().is_some_and(|metrics| metrics.successes > 0)
+        evidence
+            .reconnect_metrics
+            .as_ref()
+            .is_some_and(|metrics| metrics.successes > 0)
     } else {
         evidence.passed
     };
@@ -1346,11 +1360,8 @@ async fn write_observation_v2_and_adapt_rows(
 
         let strict_evidence = strict_observation_evidence.get(config);
         let strict_metrics = strict_evidence.and_then(|evidence| evidence.metrics.as_ref());
-        let strict_stage = classify_candidate_validation_stage(
-            strict_evidence,
-            &strict_target_health,
-            false,
-        );
+        let strict_stage =
+            classify_candidate_validation_stage(strict_evidence, &strict_target_health, false);
         let strict_measurement = strict_evidence.map(|evidence| ObservationMeasurementOverride {
             attempts: Some(evidence.attempts),
             successes: Some(evidence.successes),
@@ -1462,11 +1473,8 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stream_record);
 
-        let reconnect_stage = classify_candidate_validation_stage(
-            strict_evidence,
-            &strict_target_health,
-            true,
-        );
+        let reconnect_stage =
+            classify_candidate_validation_stage(strict_evidence, &strict_target_health, true);
         let reconnect_metrics =
             strict_evidence.and_then(|evidence| evidence.reconnect_metrics.as_ref());
         let reconnect_probe_profile = strict_evidence
@@ -4601,7 +4609,8 @@ async fn validate_light_strict_batch(
                 strict_workers,
                 request_timeout,
                 proxyrift::validator::MAX_LATENCY_MS,
-            ).await
+            )
+            .await
         }
     };
     let xray_future = async {
@@ -4615,7 +4624,8 @@ async fn validate_light_strict_batch(
                 strict_workers,
                 FINAL_TRANSFER_BATCH_SIZE,
                 STRICT_OBSERVATION_TIMEOUT_SECS,
-            ).await
+            )
+            .await
         }
     };
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
@@ -4627,13 +4637,22 @@ async fn validate_light_strict_batch(
                 "[WARN] [Light Validation V2] Sing-box strict shadow probe unavailable: {error}"
             );
             for config in &singbox_validation_candidates {
-                evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
-                    metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
-                    attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-                    reconnect_attempted: false, reconnect_metrics: None,
-                    reconnect_failure_category: None, reconnect_bytes_transferred: 0,
-                    reconnect_duration_ms: 0.0,
-                });
+                evidence
+                    .entry(config.clone())
+                    .or_insert_with(|| CandidateValidationEvidence {
+                        metrics: None,
+                        passed: false,
+                        failure_category: Some(FailureCategory::Unknown),
+                        attempts: 0,
+                        successes: 0,
+                        bytes_transferred: 0,
+                        duration_ms: 0.0,
+                        reconnect_attempted: false,
+                        reconnect_metrics: None,
+                        reconnect_failure_category: None,
+                        reconnect_bytes_transferred: 0,
+                        reconnect_duration_ms: 0.0,
+                    });
             }
         }
     }
@@ -4644,17 +4663,27 @@ async fn validate_light_strict_batch(
                 "[WARN] [Light Validation V2] Xray strict shadow probe unavailable: {error}"
             );
             for config in &xray_candidates {
-                evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
-                    metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
-                    attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-                    reconnect_attempted: false, reconnect_metrics: None,
-                    reconnect_failure_category: None, reconnect_bytes_transferred: 0,
-                    reconnect_duration_ms: 0.0,
-                });
+                evidence
+                    .entry(config.clone())
+                    .or_insert_with(|| CandidateValidationEvidence {
+                        metrics: None,
+                        passed: false,
+                        failure_category: Some(FailureCategory::Unknown),
+                        attempts: 0,
+                        successes: 0,
+                        bytes_transferred: 0,
+                        duration_ms: 0.0,
+                        reconnect_attempted: false,
+                        reconnect_metrics: None,
+                        reconnect_failure_category: None,
+                        reconnect_bytes_transferred: 0,
+                        reconnect_duration_ms: 0.0,
+                    });
             }
         }
     }
-    let fallback_retry = fallback_candidates.iter()
+    let fallback_retry = fallback_candidates
+        .iter()
         .filter(|config| !evidence.get(*config).is_some_and(|value| value.passed))
         .cloned()
         .collect::<Vec<_>>();
@@ -4666,7 +4695,9 @@ async fn validate_light_strict_batch(
             strict_workers,
             FINAL_TRANSFER_BATCH_SIZE,
             STRICT_OBSERVATION_TIMEOUT_SECS,
-        ).await {
+        )
+        .await
+        {
             Ok(values) => {
                 for (config, value) in values {
                     let replace = evidence.get(&config).map_or(true, |current| {
@@ -4686,13 +4717,22 @@ async fn validate_light_strict_batch(
         }
     }
     for config in candidates {
-        evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
-            metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
-            attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-            reconnect_attempted: false, reconnect_metrics: None,
-            reconnect_failure_category: None, reconnect_bytes_transferred: 0,
-            reconnect_duration_ms: 0.0,
-        });
+        evidence
+            .entry(config.clone())
+            .or_insert_with(|| CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: 0,
+                successes: 0,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
+            });
     }
     Ok(evidence)
 }
@@ -5964,30 +6004,29 @@ async fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
-        adjust_discovery_batch_for_yield, adjust_transfer_workers, classify_light_stage,
-        classify_candidate_validation_stage, discovery_downstream_progressed, final_publication_limit,
-        has_disabled_tls_verification, history_fingerprint, initial_transfer_target_states,
-        interleave_repeat_candidates, light_backend, light_training_features,
-        light_validation_report_configuration, mirror_sustained_stream_results,
-        normalize_light_config, observation_fingerprint, persist_candidate_ledger,
-        rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
-        select_recheck_candidates, select_stability_test_batch, select_transfer_target,
-        select_verified_configs, select_verified_configs_with_freshness_quota,
-        select_verified_configs_with_repeat_cap, selection_additional_potential_count,
-        selection_eligible_count, selection_potential_count, selection_rejection_counts,
-        should_quarantine_transfer_target, singbox_qualified_metadata,
+        adjust_discovery_batch_for_yield, adjust_transfer_workers,
+        classify_candidate_validation_stage, classify_light_stage, discovery_downstream_progressed,
+        final_publication_limit, has_disabled_tls_verification, history_fingerprint,
+        initial_target_pool_probe_chunk_size, interleave_repeat_candidates, light_backend,
+        light_training_features, light_validation_report_configuration,
+        mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
+        persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
+        select_current_publication, select_recheck_candidates, select_stability_test_batch,
+        select_transfer_target, select_verified_configs,
+        select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
+        selection_additional_potential_count, selection_eligible_count, selection_potential_count,
+        selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
-        CandidateValidationEvidence, FailureCategory, LightBackend, LightGbmScores, ObservationOutcome, ProxyMetrics,
-        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
-        FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_STRICT_VALIDATION_TARGETS,
-        LIGHT_TRANSFER_STABILITY_BYTES, STREAM_CONTINUITY_SEGMENTS,
-        STREAM_CONTINUITY_SEGMENT_BYTES, STRICT_OBSERVATION_BUDGET,
+        update_transfer_target_state, AdaptiveStrictValidationInputs, CandidateValidationEvidence,
+        EvidenceKind, FailureCategory, LightBackend, LightGbmScores, ObservationOutcome,
+        ProxyMetrics, TargetHealth, TargetHealthEvidence, TransferConcurrencyState,
+        TransferTargetState, FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS,
+        LIGHT_STRICT_VALIDATION_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES, STRICT_OBSERVATION_BUDGET,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
@@ -6092,7 +6131,10 @@ mod tests {
         };
         let partial_stage = classify_candidate_validation_stage(Some(&partial), &healthy, false);
         assert_eq!(partial_stage.outcome, ObservationOutcome::Unknown);
-        assert_eq!(partial_stage.failure_category, Some(FailureCategory::TlsFailure));
+        assert_eq!(
+            partial_stage.failure_category,
+            Some(FailureCategory::TlsFailure)
+        );
         let tls_failure = CandidateValidationEvidence {
             metrics: None,
             passed: false,
@@ -6109,7 +6151,10 @@ mod tests {
         };
         let failed_stage = classify_candidate_validation_stage(Some(&tls_failure), &healthy, false);
         assert_eq!(failed_stage.outcome, ObservationOutcome::Fail);
-        assert_eq!(failed_stage.failure_category, Some(FailureCategory::TlsFailure));
+        assert_eq!(
+            failed_stage.failure_category,
+            Some(FailureCategory::TlsFailure)
+        );
         let core_failure = CandidateValidationEvidence {
             failure_category: Some(FailureCategory::CoreUnavailable),
             ..tls_failure.clone()
@@ -6123,9 +6168,13 @@ mod tests {
             attempts: 0,
             ..tls_failure.clone()
         };
-        let malformed_stage = classify_candidate_validation_stage(Some(&malformed), &healthy, false);
+        let malformed_stage =
+            classify_candidate_validation_stage(Some(&malformed), &healthy, false);
         assert_eq!(malformed_stage.outcome, ObservationOutcome::Fail);
-        assert_eq!(malformed_stage.failure_category, Some(FailureCategory::MalformedConfig));
+        assert_eq!(
+            malformed_stage.failure_category,
+            Some(FailureCategory::MalformedConfig)
+        );
         assert_eq!(
             classify_candidate_validation_stage(Some(&partial), &healthy, true).outcome,
             ObservationOutcome::Fail

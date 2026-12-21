@@ -1474,7 +1474,7 @@ async fn check_batch_targets(
                             metrics: None,
                             passed: false,
                             failure_category: Some(FailureCategory::DnsFailure),
-                            attempts: 0,
+                            attempts: 1,
                             successes: 0,
                             bytes_transferred: 0,
                             duration_ms: 0.0,
@@ -1669,7 +1669,8 @@ async fn check_batch_targets(
                     let target = targets[0].clone();
                     async move {
                         let started = Instant::now();
-                        let result = request_url_with_validation_policy(client, &target, policy).await;
+                        let result =
+                            request_url_with_validation_policy(client, &target, policy).await;
                         (
                             entry_index,
                             result,
