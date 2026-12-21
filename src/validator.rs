@@ -5479,6 +5479,7 @@ async fn validate_candidates_targets_inner(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn validate_candidates_targets_inner_with_diagnostics(
     binary: &str,
     candidates: &[String],
