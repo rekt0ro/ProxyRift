@@ -16,14 +16,16 @@ use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once as validate_singbox_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
+    validate_candidates_with_targets_strict as validate_singbox_targets_strict,
 };
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
-    validate_candidates_with_target_pool_once_with_sustained_stream, write_lines, ProxyMetrics,
-    TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    validate_candidates_with_target_pool_once_with_sustained_stream,
+    validate_candidates_with_targets_strict as validate_xray_targets_strict, write_lines,
+    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
     LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
@@ -98,6 +100,8 @@ const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
 const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
+const STRICT_OBSERVATION_BUDGET: usize = 24;
+const LIGHT_STRICT_VALIDATION_TARGETS: &[&str] = &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
 
 fn final_publication_limit(selection_target: usize) -> usize {
     selection_target
@@ -814,6 +818,34 @@ fn create_light_observation_record_with_source(
             )
         }
         (ObservationOutcome::Unknown, None)
+            if failure_category == Some(FailureCategory::Unknown) =>
+        {
+            let evidence = target_health_evidence
+                .filter(|value| {
+                    matches!(
+                        value.health,
+                        TargetHealth::Healthy | TargetHealth::NotEvaluated
+                    )
+                })
+                .ok_or_else(|| {
+                    "unknown outcome requires non-outage target-health evidence".to_string()
+                })?;
+            (
+                evidence.health,
+                0,
+                0,
+                (evidence.target_count > 0)
+                    .then(|| observation_metric_count(evidence.target_count)),
+                (evidence.target_count > 0)
+                    .then(|| observation_metric_count(evidence.target_success_count)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        (ObservationOutcome::Unknown, None)
             if failure_category == Some(FailureCategory::MeasurementError) =>
         {
             let evidence = target_health_evidence
@@ -964,6 +996,44 @@ fn classify_light_stage(
     }
 }
 
+fn classify_shadow_validation_stage(
+    tested: bool,
+    passed: bool,
+    target_health: &TargetHealthEvidence,
+) -> LightStageOutcome {
+    if passed {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Pass,
+            failure_category: None,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    if !tested {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::NotTested,
+            failure_category: None,
+            evidence_kind: None,
+        };
+    }
+    match target_health.health {
+        TargetHealth::Unavailable => LightStageOutcome {
+            outcome: ObservationOutcome::TargetUnavailable,
+            failure_category: Some(target_unavailability_failure_category(target_health)),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+        TargetHealth::Unknown => LightStageOutcome {
+            outcome: ObservationOutcome::Unknown,
+            failure_category: Some(FailureCategory::MeasurementError),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+        TargetHealth::Healthy | TargetHealth::NotEvaluated => LightStageOutcome {
+            outcome: ObservationOutcome::Unknown,
+            failure_category: Some(FailureCategory::Unknown),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn write_observation_v2_and_adapt_rows(
     consumer_compatibility_results: &[(String, bool)],
@@ -972,6 +1042,8 @@ async fn write_observation_v2_and_adapt_rows(
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
     global_metadata: &HashMap<String, ProxyMetrics>,
+    strict_observation_tested: &HashSet<String>,
+    strict_observation_verified: &HashMap<String, ProxyMetrics>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1017,9 +1089,10 @@ async fn write_observation_v2_and_adapt_rows(
         .unwrap_or_else(|| format!("local_{}_{}", observed_at, std::process::id()));
 
     let precheck_targets = [PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
-    let (precheck_target_health, transfer_target_health) = tokio::join!(
+    let (precheck_target_health, transfer_target_health, strict_target_health) = tokio::join!(
         inspect_target_health(&precheck_targets),
         inspect_target_health(LIGHT_TRANSFER_STABILITY_TARGETS),
+        inspect_target_health(LIGHT_STRICT_VALIDATION_TARGETS),
     );
     let stability_target_health = transfer_target_health;
     let stream_target_health = transfer_target_health;
@@ -1033,6 +1106,7 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(final_attempts.keys())
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
+        .chain(strict_observation_tested.iter())
     {
         if seen_candidates.insert(config.clone()) {
             candidate_order.push(config.clone());
@@ -1142,7 +1216,16 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(precheck_record);
 
-        let strict_stage = classify_light_stage(false, false, &precheck_target_health);
+        let strict_metrics = strict_observation_verified.get(config);
+        let strict_was_tested = strict_observation_tested.contains(config);
+        let strict_stage = classify_shadow_validation_stage(
+            strict_was_tested,
+            strict_metrics.is_some(),
+            &strict_target_health,
+        );
+        let strict_vantage = (strict_stage.outcome != ObservationOutcome::NotTested)
+            .then_some(probe_vantage.as_ref())
+            .flatten();
         let strict_record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -1155,10 +1238,10 @@ async fn write_observation_v2_and_adapt_rows(
             None,
             strict_stage.outcome,
             strict_stage.evidence_kind,
-            None,
-            None,
+            strict_metrics,
+            Some(&strict_target_health),
             strict_stage.failure_category,
-            None,
+            strict_vantage,
         ) {
             Ok(record) => record,
             Err(_) => {
@@ -1244,6 +1327,28 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stream_record);
 
+        let reconnect_stage = classify_shadow_validation_stage(
+            strict_was_tested,
+            strict_metrics.is_some(),
+            &strict_target_health,
+        );
+        let reconnect_target_health = matches!(
+            reconnect_stage.failure_category,
+            Some(
+                FailureCategory::TargetUnavailable
+                    | FailureCategory::TargetRateLimited
+                    | FailureCategory::MeasurementError
+                    | FailureCategory::Unknown
+            )
+        )
+        .then_some(&strict_target_health);
+        let reconnect_probe_profile = strict_metrics
+            .is_some()
+            .then_some(ProbeProfile::Reconnect);
+        let reconnect_vantage = reconnect_probe_profile
+            .is_some()
+            .then_some(probe_vantage.as_ref())
+            .flatten();
         let reconnect_record = match create_light_observation_record_with_source(
             &store,
             config,
@@ -1253,13 +1358,13 @@ async fn write_observation_v2_and_adapt_rows(
             backend,
             ObservationStage::Reconnect,
             TargetProfile::None,
+            reconnect_probe_profile,
+            reconnect_stage.outcome,
+            reconnect_stage.evidence_kind,
             None,
-            ObservationOutcome::NotTested,
-            None,
-            None,
-            None,
-            None,
-            None,
+            reconnect_target_health,
+            reconnect_stage.failure_category,
+            reconnect_vantage,
         ) {
             Ok(record) => record,
             Err(_) => {
@@ -1392,6 +1497,8 @@ async fn persist_light_result(
     final_attempts: &HashMap<String, usize>,
     final_metadata: &HashMap<String, ProxyMetrics>,
     global_metadata: &HashMap<String, ProxyMetrics>,
+    strict_observation_tested: &HashSet<String>,
+    strict_observation_verified: &HashMap<String, ProxyMetrics>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1409,6 +1516,8 @@ async fn persist_light_result(
         history,
         final_attempts,
         global_metadata,
+        strict_observation_tested,
+        strict_observation_verified,
         precheck_tested,
         precheck_reused,
         stability_tested,
@@ -4324,6 +4433,91 @@ fn singbox_qualified_metadata(
     singbox_metadata
 }
 
+async fn validate_light_strict_batch(
+    xray: &str,
+    singbox: &str,
+    candidates: &[String],
+    workers: usize,
+) -> Result<HashMap<String, ProxyMetrics>, String> {
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut singbox_candidates = Vec::new();
+    let mut xray_candidates = Vec::new();
+    let mut fallback_candidates = Vec::new();
+
+    for config in candidates {
+        match light_backend(config) {
+            LightBackend::SingBox => singbox_candidates.push(config.clone()),
+            LightBackend::Xray => xray_candidates.push(config.clone()),
+            LightBackend::Fallback => fallback_candidates.push(config.clone()),
+        }
+    }
+
+    let mut singbox_validation_candidates = singbox_candidates;
+    singbox_validation_candidates.extend(fallback_candidates.iter().cloned());
+    let strict_workers = workers.clamp(1, 8);
+    let request_timeout = std::time::Duration::from_secs_f64(FINAL_TRANSFER_TIMEOUT_SECS);
+
+    let singbox_future = async {
+        if singbox_validation_candidates.is_empty() {
+            Ok(HashMap::new())
+        } else {
+            validate_singbox_targets_strict(
+                singbox,
+                &singbox_validation_candidates,
+                LIGHT_STRICT_VALIDATION_TARGETS,
+                strict_workers,
+                request_timeout,
+                proxyrift::validator::MAX_LATENCY_MS,
+            )
+            .await
+        }
+    };
+
+    let xray_future = async {
+        if xray_candidates.is_empty() {
+            Ok(HashMap::new())
+        } else {
+            validate_xray_targets_strict(
+                xray,
+                &xray_candidates,
+                LIGHT_STRICT_VALIDATION_TARGETS,
+                strict_workers,
+                FINAL_TRANSFER_BATCH_SIZE,
+                FINAL_TRANSFER_TIMEOUT_SECS,
+            )
+            .await
+        }
+    };
+
+    let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
+    let singbox_metadata = singbox_result?;
+    let mut xray_metadata = xray_result?;
+
+    let fallback_retry = fallback_candidates
+        .into_iter()
+        .filter(|config| !singbox_metadata.contains_key(config))
+        .collect::<Vec<_>>();
+
+    if !fallback_retry.is_empty() {
+        let fallback_xray = validate_xray_targets_strict(
+            xray,
+            &fallback_retry,
+            LIGHT_STRICT_VALIDATION_TARGETS,
+            strict_workers,
+            FINAL_TRANSFER_BATCH_SIZE,
+            FINAL_TRANSFER_TIMEOUT_SECS,
+        )
+        .await?;
+        xray_metadata.extend(fallback_xray);
+    }
+
+    xray_metadata.extend(singbox_metadata);
+    Ok(xray_metadata)
+}
+
 async fn validate_light_precheck(
     xray: &str,
     singbox: &str,
@@ -4730,6 +4924,9 @@ async fn main() -> Result<(), String> {
     let mut transfer_tested = HashSet::<String>::new();
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
+    let mut strict_observation_verified = HashMap::<String, ProxyMetrics>::new();
+    let mut strict_observation_tested = HashSet::<String>::new();
+    let mut strict_observation_remaining = STRICT_OBSERVATION_BUDGET;
 
     let discovery_seed = recheck_exploration_seed(0);
     let recent_families = light_cohorts
@@ -5022,6 +5219,41 @@ async fn main() -> Result<(), String> {
         if !final_candidates.is_empty() {
             if publication_target_reached.load(Ordering::Relaxed) {
                 break;
+            }
+
+            if strict_observation_remaining > 0 {
+                let strict_candidates = final_candidates
+                    .iter()
+                    .take(strict_observation_remaining)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                strict_observation_remaining =
+                    strict_observation_remaining.saturating_sub(strict_candidates.len());
+                if !strict_candidates.is_empty() {
+                    match validate_light_strict_batch(
+                        &xray,
+                        &singbox,
+                        &strict_candidates,
+                        workers,
+                    )
+                    .await
+                    {
+                        Ok(strict_metrics) => {
+                            strict_observation_tested.extend(strict_candidates.iter().cloned());
+                            let strict_passed = strict_metrics.len();
+                            strict_observation_verified.extend(strict_metrics);
+                            println!(
+                                "[INFO] [Light Validation V2] Shadow strict sample | Tested: {} | Passed: {} | Remaining budget: {}",
+                                strict_candidates.len(),
+                                strict_passed,
+                                strict_observation_remaining
+                            );
+                        }
+                        Err(error) => println!(
+                            "[WARN] [Light Validation V2] Shadow strict sample skipped; eligibility unchanged: {error}"
+                        ),
+                    }
+                }
             }
 
             for config in &final_candidates {
@@ -5512,6 +5744,8 @@ async fn main() -> Result<(), String> {
         &final_attempts,
         &final_metadata,
         &global_metadata,
+        &strict_observation_tested,
+        &strict_observation_verified,
         &precheck_tested,
         &precheck_reused,
         &stability_tested,
@@ -5558,6 +5792,7 @@ mod tests {
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, classify_light_stage,
+        classify_shadow_validation_stage,
         discovery_downstream_progressed, final_publication_limit, has_disabled_tls_verification,
         history_fingerprint, initial_transfer_target_states, interleave_repeat_candidates,
         light_backend, light_training_features, light_validation_report_configuration,
@@ -5575,6 +5810,7 @@ mod tests {
         TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
+        LIGHT_STRICT_VALIDATION_TARGETS, STRICT_OBSERVATION_BUDGET,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
@@ -5640,6 +5876,81 @@ mod tests {
             unresolved.failure_category,
             Some(FailureCategory::MeasurementError)
         );
+    }
+
+    #[test]
+    fn shadow_validation_classifier_keeps_unexplained_failures_unknown() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 1,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        assert_eq!(
+            classify_shadow_validation_stage(false, false, &healthy).outcome,
+            ObservationOutcome::NotTested
+        );
+        assert_eq!(
+            classify_shadow_validation_stage(true, true, &healthy).outcome,
+            ObservationOutcome::Pass
+        );
+        let unresolved_failure = classify_shadow_validation_stage(true, false, &healthy);
+        assert_eq!(unresolved_failure.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            unresolved_failure.failure_category,
+            Some(FailureCategory::Unknown)
+        );
+        let unavailable_stage = classify_shadow_validation_stage(true, false, &unavailable);
+        assert_eq!(
+            unavailable_stage.outcome,
+            ObservationOutcome::TargetUnavailable
+        );
+        assert_eq!(
+            unavailable_stage.failure_category,
+            Some(FailureCategory::TargetUnavailable)
+        );
+        let unknown_stage = classify_shadow_validation_stage(true, false, &unknown);
+        assert_eq!(unknown_stage.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            unknown_stage.failure_category,
+            Some(FailureCategory::MeasurementError)
+        );
+    }
+
+    #[test]
+    fn strict_observation_uses_two_small_independent_targets_and_bounded_budget() {
+        assert_eq!(LIGHT_STRICT_VALIDATION_TARGETS.len(), 2);
+        assert_eq!(
+            LIGHT_STRICT_VALIDATION_TARGETS[0],
+            proxyrift::validator::PRIMARY_TARGET
+        );
+        assert_eq!(
+            LIGHT_STRICT_VALIDATION_TARGETS[1],
+            proxyrift::validator::GOOGLE_GENERATE_204_TARGET
+        );
+        assert_eq!(STRICT_OBSERVATION_BUDGET, 24);
     }
 
     #[test]
