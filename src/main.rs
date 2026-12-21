@@ -206,6 +206,53 @@ fn classify_http_handshake_observation(
     }
 }
 
+fn http_candidate_is_eligible(config: &str, http_candidate_keys: &HashSet<String>) -> bool {
+    http_candidate_keys.contains(&dedup_key(config))
+}
+
+fn not_tested_runtime_events(
+    configs: &[String],
+    source_map: &HashMap<String, HashSet<String>>,
+    stage: ObservationStage,
+) -> Vec<RuntimeObservationEvent> {
+    configs
+        .iter()
+        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+        .map(|config| {
+            RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                stage,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            )
+        })
+        .collect()
+}
+
+fn append_http_handshake_not_tested_events(
+    events: &mut Vec<RuntimeObservationEvent>,
+    configs: &[String],
+    http_candidate_keys: &HashSet<String>,
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        if !http_candidate_is_eligible(config, http_candidate_keys) {
+            events.push(RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                ObservationStage::HttpHandshake,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            ));
+        }
+    }
+}
+
 fn observation_target_pool_identity(evidence: &TargetHealthEvidence) -> Option<String> {
     evidence.target_identity.map(|identity| {
         identity
@@ -1221,7 +1268,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         configs
             .len()
             .min(MAX_MAIN_OBSERVATION_CANDIDATES)
-            .saturating_mul(3),
+            .saturating_mul(6),
     );
     for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
         let source_set = config_sources
@@ -1274,6 +1321,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
         event.backend = Some(observation_backend_for_config(config));
         pipeline_events.push(event);
+        if reason.is_some() {
+            for stage in [
+                ObservationStage::TransportReachability,
+                ObservationStage::CandidateEligibility,
+                ObservationStage::HttpHandshake,
+            ] {
+                pipeline_events.push(RuntimeObservationEvent::new(
+                    config,
+                    Some(&source_set),
+                    stage,
+                    ObservationOutcome::NotTested,
+                    TargetHealth::NotEvaluated,
+                    None,
+                    None,
+                ));
+            }
+        }
     }
     write_runtime_observations(pipeline_events);
 
@@ -1454,6 +1518,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     .await?;
 
     if transport_reachable_configs.is_empty() && deferred_transport_candidates.is_empty() {
+        write_runtime_observations(not_tested_runtime_events(
+            &configs,
+            &named_config_sources,
+            ObservationStage::CandidateEligibility,
+        ));
+        write_runtime_observations(not_tested_runtime_events(
+            &configs,
+            &named_config_sources,
+            ObservationStage::HttpHandshake,
+        ));
         println!(
             "[WARN] No usable configs remained after transport-aware reachability and compatibility screening."
         );
@@ -1469,15 +1543,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .collect::<Vec<_>>();
     let mut seen_http_candidates = HashSet::with_capacity(http_handshake_candidates.len());
     http_handshake_candidates.retain(|config| seen_http_candidates.insert(dedup_key(config)));
+    let http_candidate_keys = http_handshake_candidates
+        .iter()
+        .map(|config| dedup_key(config))
+        .collect::<HashSet<_>>();
 
     let mut eligibility_events =
         Vec::with_capacity(configs.len().min(MAX_MAIN_OBSERVATION_CANDIDATES));
-    for (config, transport_result) in configs
-        .iter()
-        .zip(transport_results.iter())
-        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
-    {
-        let eligible = matches!(transport_result, TransportProbeResult::Pass(_));
+    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        let eligible = http_candidate_is_eligible(config, &http_candidate_keys);
         let event = RuntimeObservationEvent::new(
             config,
             named_config_sources.get(config),
@@ -1523,7 +1597,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             );
             for config in http_handshake_candidates
                 .iter()
-                .take(MAX_MAIN_OBSERVATION_RECORDS)
+                .take(MAX_MAIN_OBSERVATION_CANDIDATES)
             {
                 let metrics = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
@@ -1570,13 +1644,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
                 events.push(event);
             }
+            append_http_handshake_not_tested_events(
+                &mut events,
+                &configs,
+                &http_candidate_keys,
+                &named_config_sources,
+            );
             write_runtime_observations(events);
             (results, passed)
         }
         Err(_) => {
-            let events = http_handshake_candidates
+            let mut events = http_handshake_candidates
                 .iter()
-                .take(MAX_MAIN_OBSERVATION_RECORDS)
+                .take(MAX_MAIN_OBSERVATION_CANDIDATES)
                 .map(|config| {
                     let classification =
                         classify_http_handshake_observation(true, false, &http_target_health);
@@ -1594,7 +1674,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     attach_target_health_metadata(&mut event, &http_target_health);
                     event
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            append_http_handshake_not_tested_events(
+                &mut events,
+                &configs,
+                &http_candidate_keys,
+                &named_config_sources,
+            );
             write_runtime_observations(events);
             return Err("HTTP-handshake validation could not complete".into());
         }
@@ -5565,17 +5651,58 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_transport_observations, classify_http_handshake_observation, tcp_latency_addresses,
-        FailureCategory, HttpHandshakeObservation, TargetHealthEvidence, TransportProbeResult,
+        append_http_handshake_not_tested_events, append_transport_observations,
+        classify_http_handshake_observation, dedup_key, http_candidate_is_eligible,
+        tcp_latency_addresses, FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent,
+        TargetHealthEvidence, TransportProbeResult,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
         TargetHealth,
     };
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::net::SocketAddr;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn deferred_transport_candidates_remain_eligible_for_http_handshake() {
+        let deferred =
+            "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=quic";
+        let rejected =
+            "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=quic";
+        let http_candidate_keys = HashSet::from([dedup_key(deferred)]);
+        assert!(http_candidate_is_eligible(deferred, &http_candidate_keys));
+        assert!(!http_candidate_is_eligible(rejected, &http_candidate_keys));
+    }
+
+    #[test]
+    fn candidates_not_sent_to_http_handshake_get_not_tested_records() {
+        let attempted =
+            "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=tcp";
+        let skipped =
+            "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=tcp";
+        let configs = vec![attempted.to_string(), skipped.to_string()];
+        let http_candidate_keys = HashSet::from([dedup_key(attempted)]);
+        let mut events = Vec::<RuntimeObservationEvent>::new();
+
+        append_http_handshake_not_tested_events(
+            &mut events,
+            &configs,
+            &http_candidate_keys,
+            &HashMap::new(),
+        );
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].config, skipped);
+        assert_eq!(events[0].stage, ObservationStage::HttpHandshake);
+        assert_eq!(events[0].outcome, ObservationOutcome::NotTested);
+        assert_eq!(events[0].target_health, TargetHealth::NotEvaluated);
+        assert_eq!(events[0].attempts, 0);
+        assert_eq!(events[0].successes, 0);
+        assert_eq!(events[0].failure_category, None);
+        assert_eq!(events[0].evidence_kind, None);
+    }
 
     #[test]
     fn http_handshake_outcomes_keep_candidate_and_target_failures_distinct() {
