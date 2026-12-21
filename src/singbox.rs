@@ -2305,8 +2305,7 @@ pub async fn validate_candidates_with_target_once_detailed(
         candidates,
         &[target],
         workers,
-        batch_size,
-        timeout_seconds,
+        request_timeout,
         ValidationPolicy::new(max_latency_ms, 1, 1, 1),
         Some(&mut evidence),
     )
