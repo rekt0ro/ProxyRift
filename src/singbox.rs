@@ -1,9 +1,9 @@
 use crate::observation_v2::FailureCategory;
 use crate::validator::{
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
-    read_response_body_at_least, read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
-    target_is_rate_limited, uses_udp_transport, CandidateValidationEvidence,
-    ProbeError, ProxyMetrics, ValidationPolicy,
+    read_response_body_at_least, read_response_body_limited_to, record_target_rate_limit,
+    response_limit_for_target, target_is_rate_limited, uses_udp_transport,
+    CandidateValidationEvidence, ProbeError, ProxyMetrics, ValidationPolicy,
     GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
     MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY,
     STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS,
@@ -1383,8 +1383,7 @@ async fn request_url_with_validation_policy(
     url: &str,
     policy: ValidationPolicy,
 ) -> Result<crate::validator::ProbeSample, ProbeError> {
-    let url = Url::parse(url)
-        .map_err(|_| ProbeError::Failed(FailureCategory::MeasurementError))?;
+    let url = Url::parse(url).map_err(|_| ProbeError::Failed(FailureCategory::MeasurementError))?;
     crate::validator::probe_request_with_validation_policy(client, url, policy).await
 }
 
@@ -1463,16 +1462,26 @@ async fn check_batch_targets(
     while let Some(batch_entries) = pending.pop() {
         let pinned_entries = pin_singbox_entries(&batch_entries, endpoint_cache).await;
         if let Some(evidence) = diagnostics.as_deref_mut() {
-            let pinned = pinned_entries.iter().map(|(config, _)| config.as_str()).collect::<HashSet<_>>();
+            let pinned = pinned_entries
+                .iter()
+                .map(|(config, _)| config.as_str())
+                .collect::<HashSet<_>>();
             for (config, _) in &batch_entries {
                 if !pinned.contains(config.as_str()) {
-                    evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
-                        metrics: None, passed: false,
-                        failure_category: Some(FailureCategory::DnsFailure),
-                        attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-                        reconnect_attempted: false, reconnect_metrics: None,
-                        reconnect_failure_category: None,
-                    });
+                    evidence
+                        .entry(config.clone())
+                        .or_insert(CandidateValidationEvidence {
+                            metrics: None,
+                            passed: false,
+                            failure_category: Some(FailureCategory::DnsFailure),
+                            attempts: 0,
+                            successes: 0,
+                            bytes_transferred: 0,
+                            duration_ms: 0.0,
+                            reconnect_attempted: false,
+                            reconnect_metrics: None,
+                            reconnect_failure_category: None,
+                        });
                 }
             }
         }
@@ -1709,9 +1718,11 @@ async fn check_batch_targets(
                         late_streak[entry_index] = 0;
                     }
                     Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {
-                        failure_categories[entry_index].get_or_insert(FailureCategory::TargetRateLimited);
+                        failure_categories[entry_index]
+                            .get_or_insert(FailureCategory::TargetRateLimited);
                         if reconnect_attempt {
-                            reconnect_failure_categories[entry_index].get_or_insert(FailureCategory::TargetRateLimited);
+                            reconnect_failure_categories[entry_index]
+                                .get_or_insert(FailureCategory::TargetRateLimited);
                         }
                         late_streak[entry_index] = 0;
                     }
@@ -1787,8 +1798,8 @@ async fn check_batch_targets(
                             secondary_attempt_totals[entry_index].saturating_add(1);
                         match result {
                             Ok(sample) => {
-                                bytes_transferred[entry_index] =
-                                    bytes_transferred[entry_index].saturating_add(sample.bytes as u64);
+                                bytes_transferred[entry_index] = bytes_transferred[entry_index]
+                                    .saturating_add(sample.bytes as u64);
                                 if sample.latency_ms <= policy.max_latency_ms {
                                     secondary_successes[entry_index] += 1;
                                     secondary_success_totals[entry_index] =
@@ -1799,9 +1810,12 @@ async fn check_batch_targets(
                                         .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                                 }
                             }
-                            Err(ProbeError::Failed(category)) => { failure_categories[entry_index].get_or_insert(category); }
+                            Err(ProbeError::Failed(category)) => {
+                                failure_categories[entry_index].get_or_insert(category);
+                            }
                             Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {
-                                failure_categories[entry_index].get_or_insert(FailureCategory::TargetRateLimited);
+                                failure_categories[entry_index]
+                                    .get_or_insert(FailureCategory::TargetRateLimited);
                             }
                         }
                     }
@@ -1862,7 +1876,9 @@ async fn check_batch_targets(
                 && latencies[index].iter().copied().fold(0.0, f64::max) <= policy.max_latency_ms;
             let mut values = latencies[index].clone();
             values.sort_by(f64::total_cmp);
-            let median = if values.is_empty() { 0.0 } else if values.len() % 2 == 1 {
+            let median = if values.is_empty() {
+                0.0
+            } else if values.len() % 2 == 1 {
                 values[values.len() / 2]
             } else {
                 let right = values.len() / 2;
@@ -1871,8 +1887,12 @@ async fn check_batch_targets(
             let total_attempts = attempts[index].saturating_add(secondary_attempt_totals[index]);
             let total_successes = successes[index].saturating_add(secondary_success_totals[index]);
             let mut successful_targets = Vec::new();
-            if successes[index] > 0 { successful_targets.push(targets[0].to_string()); }
-            if secondary_success[index] && targets.len() > 1 { successful_targets.push(targets[1].to_string()); }
+            if successes[index] > 0 {
+                successful_targets.push(targets[0].to_string());
+            }
+            if secondary_success[index] && targets.len() > 1 {
+                successful_targets.push(targets[1].to_string());
+            }
             let measurement_metrics = (total_successes > 0).then(|| ProxyMetrics {
                 successes: total_successes,
                 attempts: total_attempts,
@@ -1890,26 +1910,38 @@ async fn check_batch_targets(
             }
             if let Some(evidence) = diagnostics.as_deref_mut() {
                 let reconnect_metrics = reconnect_samples[index].map(|sample| ProxyMetrics {
-                    successes: 1, attempts: 1, median_ms: sample.latency_ms,
-                    min_ms: sample.latency_ms, jitter_ms: 0.0,
-                    throughput_kbps: if sample.latency_ms > 0.0 { sample.bytes as f64 * 8.0 / sample.latency_ms } else { 0.0 },
+                    successes: 1,
+                    attempts: 1,
+                    median_ms: sample.latency_ms,
+                    min_ms: sample.latency_ms,
+                    jitter_ms: 0.0,
+                    throughput_kbps: if sample.latency_ms > 0.0 {
+                        sample.bytes as f64 * 8.0 / sample.latency_ms
+                    } else {
+                        0.0
+                    },
                     successful_targets: vec![targets[0].clone()],
                 });
-                let failure_category = if passed { None } else {
+                let failure_category = if passed {
+                    None
+                } else {
                     Some(failure_categories[index].unwrap_or(FailureCategory::Unknown))
                 };
-                evidence.insert(batch_entries[index].0.clone(), CandidateValidationEvidence {
-                    metrics: measurement_metrics,
-                    passed,
-                    failure_category,
-                    attempts: total_attempts,
-                    successes: total_successes,
-                    bytes_transferred: bytes_transferred[index],
-                    duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
-                    reconnect_attempted: reconnect_attempted[index],
-                    reconnect_metrics,
-                    reconnect_failure_category: reconnect_failure_categories[index],
-                });
+                evidence.insert(
+                    batch_entries[index].0.clone(),
+                    CandidateValidationEvidence {
+                        metrics: measurement_metrics,
+                        passed,
+                        failure_category,
+                        attempts: total_attempts,
+                        successes: total_successes,
+                        bytes_transferred: bytes_transferred[index],
+                        duration_ms: candidate_started[index].elapsed().as_secs_f64() * 1000.0,
+                        reconnect_attempted: reconnect_attempted[index],
+                        reconnect_metrics,
+                        reconnect_failure_category: reconnect_failure_categories[index],
+                    },
+                );
             }
         }
 
@@ -2350,28 +2382,64 @@ pub async fn validate_candidates_with_targets_strict_detailed(
 ) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
     let mut evidence = HashMap::with_capacity(candidates.len());
     let metrics = validate_candidates_with_targets_policy_and_diagnostics(
-        binary, candidates, targets, workers, request_timeout,
-        ValidationPolicy::new(max_latency_ms, STRICT_STABILITY_ATTEMPTS, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS),
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        ValidationPolicy::new(
+            max_latency_ms,
+            STRICT_STABILITY_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_TARGETS,
+        ),
         Some(&mut evidence),
-    ).await?;
+    )
+    .await?;
     for (candidate, metrics) in metrics {
         let previous = evidence.remove(&candidate);
-        evidence.insert(candidate, CandidateValidationEvidence {
-            metrics: Some(metrics.clone()), passed: true, failure_category: None,
-            attempts: metrics.attempts, successes: metrics.successes,
-            bytes_transferred: previous.as_ref().map(|value| value.bytes_transferred).unwrap_or_default(),
-            duration_ms: previous.as_ref().map(|value| value.duration_ms).unwrap_or_default(),
-            reconnect_attempted: previous.as_ref().is_some_and(|value| value.reconnect_attempted),
-            reconnect_metrics: previous.as_ref().and_then(|value| value.reconnect_metrics.clone()),
-            reconnect_failure_category: previous.and_then(|value| value.reconnect_failure_category),
-        });
+        evidence.insert(
+            candidate,
+            CandidateValidationEvidence {
+                metrics: Some(metrics.clone()),
+                passed: true,
+                failure_category: None,
+                attempts: metrics.attempts,
+                successes: metrics.successes,
+                bytes_transferred: previous
+                    .as_ref()
+                    .map(|value| value.bytes_transferred)
+                    .unwrap_or_default(),
+                duration_ms: previous
+                    .as_ref()
+                    .map(|value| value.duration_ms)
+                    .unwrap_or_default(),
+                reconnect_attempted: previous
+                    .as_ref()
+                    .is_some_and(|value| value.reconnect_attempted),
+                reconnect_metrics: previous
+                    .as_ref()
+                    .and_then(|value| value.reconnect_metrics.clone()),
+                reconnect_failure_category: previous
+                    .and_then(|value| value.reconnect_failure_category),
+            },
+        );
     }
     for candidate in candidates {
-        evidence.entry(candidate.clone()).or_insert(CandidateValidationEvidence {
-            metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
-            attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-            reconnect_attempted: false, reconnect_metrics: None, reconnect_failure_category: None,
-        });
+        evidence
+            .entry(candidate.clone())
+            .or_insert(CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: 0,
+                successes: 0,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+            });
     }
     Ok(evidence)
 }
@@ -2403,7 +2471,16 @@ async fn validate_candidates_with_targets_policy(
     request_timeout: Duration,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
-    validate_candidates_with_targets_policy_and_diagnostics(binary, candidates, targets, workers, request_timeout, policy, None).await
+    validate_candidates_with_targets_policy_and_diagnostics(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        policy,
+        None,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2464,12 +2541,24 @@ async fn validate_candidates_with_targets_policy_and_diagnostics(
         for (config, reason) in &rejected {
             let category = if reason.to_ascii_lowercase().contains("unsupported") {
                 FailureCategory::UnsupportedProtocol
-            } else { FailureCategory::MalformedConfig };
-            evidence.insert(config.clone(), CandidateValidationEvidence {
-                metrics: None, passed: false, failure_category: Some(category),
-                attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-                reconnect_attempted: false, reconnect_metrics: None, reconnect_failure_category: None,
-            });
+            } else {
+                FailureCategory::MalformedConfig
+            };
+            evidence.insert(
+                config.clone(),
+                CandidateValidationEvidence {
+                    metrics: None,
+                    passed: false,
+                    failure_category: Some(category),
+                    attempts: 0,
+                    successes: 0,
+                    bytes_transferred: 0,
+                    duration_ms: 0.0,
+                    reconnect_attempted: false,
+                    reconnect_metrics: None,
+                    reconnect_failure_category: None,
+                },
+            );
         }
     }
 
@@ -2492,11 +2581,20 @@ async fn validate_candidates_with_targets_policy_and_diagnostics(
     if parsed_targets.len() < policy.min_successful_targets {
         if let Some(evidence) = diagnostics.as_deref_mut() {
             for (config, _) in &parsed {
-                evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
-                    metrics: None, passed: false, failure_category: Some(FailureCategory::TargetRateLimited),
-                    attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
-                    reconnect_attempted: false, reconnect_metrics: None, reconnect_failure_category: None,
-                });
+                evidence
+                    .entry(config.clone())
+                    .or_insert(CandidateValidationEvidence {
+                        metrics: None,
+                        passed: false,
+                        failure_category: Some(FailureCategory::TargetRateLimited),
+                        attempts: 0,
+                        successes: 0,
+                        bytes_transferred: 0,
+                        duration_ms: 0.0,
+                        reconnect_attempted: false,
+                        reconnect_metrics: None,
+                        reconnect_failure_category: None,
+                    });
             }
         }
         crate::emit_log_if!(
