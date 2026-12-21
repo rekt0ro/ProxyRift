@@ -7207,9 +7207,8 @@ mod tests {
                     positive_pass_count += 1;
                     stream_total_bytes = stream_total_bytes.saturating_add(sample.bytes as u64);
                     stream_latencies.push(sample.latency_ms);
-                    stream_throughputs.push(
-                        sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE),
-                    );
+                    stream_throughputs
+                        .push(sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE));
                 }
                 Ok(_) | Err(_) => {}
             }
