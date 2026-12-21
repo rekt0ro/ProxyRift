@@ -516,25 +516,45 @@ pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
         || message.contains("name or service not known")
         || message.contains("name resolution")
         || message.contains("failed to lookup")
+        || message.contains("no such host")
+        || message.contains("could not resolve")
+        || message.contains("failed to resolve")
     {
         FailureCategory::DnsFailure
-    } else if message.contains("connection refused") || message.contains("actively refused") {
+    } else if message.contains("connection refused")
+        || message.contains("actively refused")
+        || message.contains("refused connection")
+    {
         FailureCategory::ConnectionRefused
     } else if message.contains("certificate")
         || message.contains("tls")
         || message.contains("ssl")
         || message.contains("unknown issuer")
+        || message.contains("sni")
+        || message.contains("server name")
     {
         FailureCategory::TlsFailure
+    } else if message.contains("connect timed out")
+        || message.contains("connect timeout")
+        || message.contains("connection timed out")
+        || message.contains("connection timeout")
+    {
+        FailureCategory::ConnectionTimeout
     } else if message.contains("timed out") || message.contains("timeout") {
         FailureCategory::ProxyTimeout
     } else if message.contains("connection reset")
+        || message.contains("reset by peer")
         || message.contains("broken pipe")
         || message.contains("unexpected eof")
         || message.contains("connection aborted")
+        || message.contains("remote closed")
     {
         FailureCategory::ProxyReset
-    } else if message.contains("407") || message.contains("proxy authentication") {
+    } else if message.contains("407")
+        || message.contains("proxy authentication")
+        || message.contains("proxy auth")
+        || message.contains("socks authentication")
+    {
         FailureCategory::AuthenticationFailure
     } else if message.contains("401")
         || message.contains("403")
@@ -546,6 +566,9 @@ pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
         || message.contains("405")
         || message.contains("426")
         || message.contains("protocol mismatch")
+        || message.contains("unsupported protocol")
+        || message.contains("protocol handshake")
+        || message.contains("unexpected protocol")
     {
         FailureCategory::ProtocolMismatch
     } else if message.contains("shorter than")
@@ -564,6 +587,9 @@ pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
 }
 
 pub(crate) fn classify_probe_reqwest_error(error: &reqwest::Error) -> FailureCategory {
+    if error.is_connect() && error.is_timeout() {
+        return FailureCategory::ConnectionTimeout;
+    }
     if error.is_timeout() {
         return FailureCategory::ProxyTimeout;
     }
@@ -6826,39 +6852,106 @@ mod tests {
     }
 
     #[test]
-    fn probe_failure_classifier_maps_network_and_protocol_errors_without_retaining_messages() {
+    fn probe_failure_classifier_preserves_specific_network_and_protocol_categories() {
+        use crate::observation_v2::FailureCategory;
+
+        let cases = [
+            ("dns lookup failed", FailureCategory::DnsFailure),
+            ("no such host", FailureCategory::DnsFailure),
+            ("connection refused", FailureCategory::ConnectionRefused),
+            ("connect timed out", FailureCategory::ConnectionTimeout),
+            ("connection timeout", FailureCategory::ConnectionTimeout),
+            ("operation timed out", FailureCategory::ProxyTimeout),
+            ("TLS certificate verification failed", FailureCategory::TlsFailure),
+            ("SNI server name does not match certificate", FailureCategory::TlsFailure),
+            ("connection reset by peer", FailureCategory::ProxyReset),
+            ("reset by peer", FailureCategory::ProxyReset),
+            (
+                "proxy authentication required: 407",
+                FailureCategory::AuthenticationFailure,
+            ),
+            (
+                "SOCKS5 authentication failed",
+                FailureCategory::AuthenticationFailure,
+            ),
+            ("upstream returned HTTP 403", FailureCategory::UpstreamBlocked),
+            ("protocol handshake mismatch", FailureCategory::ProtocolMismatch),
+            ("unsupported protocol", FailureCategory::ProtocolMismatch),
+            ("response body was malformed", FailureCategory::MalformedResponse),
+            (
+                "response shorter than required minimum",
+                FailureCategory::MeasurementIncomplete,
+            ),
+        ];
+
+        for (message, expected) in cases {
+            assert_eq!(super::classify_probe_failure_message(message), expected, "{message}");
+        }
+    }
+
+    #[test]
+    fn http_probe_status_classifier_keeps_proxy_auth_and_upstream_failures_distinct() {
+        use crate::observation_v2::FailureCategory;
+
+        for (status, expected) in [
+            (407, FailureCategory::AuthenticationFailure),
+            (401, FailureCategory::UpstreamBlocked),
+            (403, FailureCategory::UpstreamBlocked),
+            (400, FailureCategory::ProtocolMismatch),
+            (405, FailureCategory::ProtocolMismatch),
+            (426, FailureCategory::ProtocolMismatch),
+            (408, FailureCategory::ProxyTimeout),
+            (504, FailureCategory::ProxyTimeout),
+            (429, FailureCategory::MalformedResponse),
+            (502, FailureCategory::UpstreamBlocked),
+        ] {
+            assert_eq!(super::classify_http_probe_status(status), expected, "HTTP {status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reqwest_probe_classifier_distinguishes_connect_refusal_from_response_timeout() {
+        use crate::observation_v2::FailureCategory;
+
+        let refused_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused_address = refused_listener.local_addr().unwrap();
+        drop(refused_listener);
+
+        let refused_error = reqwest::Client::new()
+            .get(format!("http://{refused_address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(refused_error.is_connect());
         assert_eq!(
-            super::classify_probe_failure_message("dns lookup failed"),
-            crate::observation_v2::FailureCategory::DnsFailure
+            super::classify_probe_reqwest_error(&refused_error),
+            FailureCategory::ConnectionRefused
         );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        });
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(20))
+            .build()
+            .unwrap();
+        let timeout_error = client
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(timeout_error.is_timeout());
+        assert!(!timeout_error.is_connect());
         assert_eq!(
-            super::classify_probe_failure_message("connection refused"),
-            crate::observation_v2::FailureCategory::ConnectionRefused
+            super::classify_probe_reqwest_error(&timeout_error),
+            FailureCategory::ProxyTimeout
         );
-        assert_eq!(
-            super::classify_probe_failure_message("TLS certificate verification failed"),
-            crate::observation_v2::FailureCategory::TlsFailure
-        );
-        assert_eq!(
-            super::classify_probe_failure_message("operation timed out"),
-            crate::observation_v2::FailureCategory::ProxyTimeout
-        );
-        assert_eq!(
-            super::classify_probe_failure_message("connection reset by peer"),
-            crate::observation_v2::FailureCategory::ProxyReset
-        );
-        assert_eq!(
-            super::classify_probe_failure_message("proxy authentication required: 407"),
-            crate::observation_v2::FailureCategory::AuthenticationFailure
-        );
-        assert_eq!(
-            super::classify_probe_failure_message("upstream returned HTTP 403"),
-            crate::observation_v2::FailureCategory::UpstreamBlocked
-        );
-        assert_eq!(
-            super::classify_probe_failure_message("unexpected response body"),
-            crate::observation_v2::FailureCategory::MalformedResponse
-        );
+        server.abort();
     }
 
     #[test]
