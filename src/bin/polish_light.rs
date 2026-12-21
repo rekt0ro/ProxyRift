@@ -5586,6 +5586,7 @@ async fn main() -> Result<(), String> {
                     &mut stability_verified,
                     &mut stability_tested,
                     &mut stability_observation_evidence,
+                    &mut stream_observation_evidence,
                     &mut transfer_verified,
                     &mut transfer_tested,
                 );
