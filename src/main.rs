@@ -166,6 +166,7 @@ struct HttpHandshakeObservation {
 fn classify_http_handshake_observation(
     attempted: bool,
     passed: bool,
+    hard_latency_failure: bool,
     target_health: &TargetHealthEvidence,
 ) -> HttpHandshakeObservation {
     if passed {
@@ -192,6 +193,11 @@ fn classify_http_handshake_observation(
             } else {
                 FailureCategory::TargetUnavailable
             }),
+        },
+        TargetHealth::Healthy if hard_latency_failure => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Fail,
+            target_health: TargetHealth::Healthy,
+            failure_category: Some(FailureCategory::HardValidationFailed),
         },
         TargetHealth::Healthy => HttpHandshakeObservation {
             outcome: ObservationOutcome::Unknown,
@@ -249,6 +255,52 @@ fn append_http_handshake_not_tested_events(
                 None,
                 None,
             ));
+        }
+    }
+}
+
+fn append_light_downstream_not_tested_events(
+    events: &mut Vec<RuntimeObservationEvent>,
+    configs: &[String],
+    compatibility_rejections: &HashMap<String, &'static str>,
+    http_eligible_keys: &HashSet<String>,
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    let mut rejected_configs = compatibility_rejections
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    rejected_configs.sort_unstable();
+    let mut seen = HashSet::new();
+    for config in rejected_configs
+        .into_iter()
+        .chain(configs.iter().map(String::as_str))
+    {
+        let candidate_key = dedup_key(config);
+        if !seen.insert(candidate_key.clone()) || http_eligible_keys.contains(&candidate_key) {
+            continue;
+        }
+        for stage in [
+            ObservationStage::LightConsumerCompatibility,
+            ObservationStage::LightPrecheck,
+            ObservationStage::StrictValidation,
+            ObservationStage::Stability1MiB,
+            ObservationStage::SustainedStream9MiB,
+            ObservationStage::Reconnect,
+            ObservationStage::PublicationEligibility,
+        ] {
+            events.push(RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                stage,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            ));
+        }
+        if events.len() >= MAX_MAIN_OBSERVATION_RECORDS {
+            break;
         }
     }
 }
