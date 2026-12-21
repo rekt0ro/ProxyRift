@@ -5898,6 +5898,155 @@ mod tests {
     }
 
     #[test]
+    fn labeled_source_path_fixtures_measure_precision_and_recall() {
+        let positive_paths = [
+            "subscriptions/all.txt",
+            "subs/vless.txt",
+            "configs/vmess.yaml",
+            "nodes/feed.json",
+            "proxies/all.conf",
+            "servers/active.ini",
+            "v2ray/config.json",
+            "xray/subscription.yaml",
+            "hysteria2/nodes.txt",
+            "clash/sub.yaml",
+            "feeds/public.list",
+            "feeds/today.sub",
+            "tuic/nodes.txt",
+            "reality/config.yaml",
+            "singbox/config.json",
+            "proxy-list.txt",
+            "shadowsocks/subscription.txt",
+        ];
+        let negative_paths = [
+            "README.md",
+            ".github/workflows/sub.txt",
+            "archive/all.txt",
+            "backup/subscriptions.txt",
+            "deprecated/vless.txt",
+            "examples/configs.txt",
+            "tests/fixtures/sub.txt",
+            "subscriptions/package.json",
+            "nodes/schema.json",
+            "subscriptions/config.schema.json",
+            "v2ray/docker-compose.yml",
+            "src/config.rs",
+            "docs/subscription-guide.md",
+            "assets/proxy-logo.png",
+            "changelog.yaml",
+            "package.json",
+            "artifacts/subscription.jsonl",
+            "scripts/generate-subscriptions.py",
+            "samples/proxy.txt",
+            "licenses/vless.txt",
+            "issues/subscription.txt",
+            "test/vless.yaml",
+        ];
+
+        let true_positives = positive_paths
+            .iter()
+            .filter(|path| super::source_path_score(path) > 0)
+            .count();
+        let false_negatives = positive_paths.len().saturating_sub(true_positives);
+        let false_positives = negative_paths
+            .iter()
+            .filter(|path| super::source_path_score(path) > 0)
+            .count();
+        let true_negatives = negative_paths.len().saturating_sub(false_positives);
+        let precision = true_positives as f64
+            / true_positives.saturating_add(false_positives).max(1) as f64;
+        let recall = true_positives as f64 / positive_paths.len() as f64;
+        let false_positive_rate = false_positives as f64 / negative_paths.len() as f64;
+
+        assert!(
+            precision >= 0.95,
+            "path precision below fixture threshold: {true_positives} TP, {false_positives} FP"
+        );
+        assert!(
+            recall >= 0.90,
+            "path recall below fixture threshold: {true_positives} TP, {false_negatives} FN"
+        );
+        assert!(
+            false_positive_rate <= 0.05,
+            "path false-positive rate above fixture threshold: {false_positives} FP, {true_negatives} TN"
+        );
+    }
+
+    #[test]
+    fn readme_fixture_extracts_labeled_sources_and_rejects_labeled_noise() {
+        let body = concat!(
+            "https://github.com/example/project/blob/main/subscriptions/all.txt\n",
+            "https://github.com/example/project/blob/main/nodes/feed.yaml\n",
+            "https://github.com/example/project/blob/main/.github/workflows/sub.txt\n",
+            "https://github.com/example/project/blob/main/archive/all.txt\n",
+            "https://github.com/example/project/blob/main/backup/subscriptions.txt\n",
+            "https://github.com/example/project/blob/main/README.md\n",
+        );
+        let candidates =
+            super::readme_candidates_from_raw_body(body.as_bytes(), "example/reader", 0);
+
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            candidates[0].url,
+            "https://raw.githubusercontent.com/example/project/main/subscriptions/all.txt"
+        );
+        assert_eq!(
+            candidates[1].url,
+            "https://raw.githubusercontent.com/example/project/main/nodes/feed.yaml"
+        );
+    }
+
+    #[test]
+    fn source_path_family_fixture_covers_protocol_diversity() {
+        let fixtures = [
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/vless.txt",
+                "vless",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/vmess.txt",
+                "vmess",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/trojan.txt",
+                "trojan",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/shadowsocks.txt",
+                "shadowsocks",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/hysteria2.txt",
+                "hysteria",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/tuic.txt",
+                "tuic",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/reality.txt",
+                "reality",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/singbox.json",
+                "singbox",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/mihomo.yaml",
+                "clash",
+            ),
+            (
+                "https://raw.githubusercontent.com/example/repo/main/subscriptions/all.txt",
+                "generic",
+            ),
+        ];
+
+        for (url, expected_family) in fixtures {
+            assert_eq!(super::source_path_family(url), expected_family, "{url}");
+        }
+    }
+
+    #[test]
     fn readme_candidates_prioritize_strong_source_paths() {
         let text = concat!(
             "https://github.com/example/project/blob/main/config.json\n",
