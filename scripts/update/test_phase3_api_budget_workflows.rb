@@ -5,15 +5,19 @@ validate = YAML.load_file(".github/workflows/validate.yml")
 e2e = YAML.load_file(".github/workflows/phase3-usable-yield-benchmark.yml")
 update = YAML.load_file(".github/workflows/update.yml")
 
+validation = validate.dig("jobs", "validate")
 discovery = validate.dig("jobs", "phase3-source-discovery-benchmark")
 usable_yield = e2e.dig("jobs", "benchmark")
 collect = update.dig("jobs", "collect")
 
-[discovery, usable_yield, collect].each do |job|
+[validation, discovery, usable_yield, collect].each do |job|
   abort "Every live discovery workflow must share the same Core API concurrency group" unless
     job.dig("concurrency", "group") == api_group &&
       job.dig("concurrency", "cancel-in-progress") == false
 end
+
+abort "The discovery benchmark must wait for successful CI validation" unless
+  discovery["needs"] == "validate"
 
 validate_steps = discovery.fetch("steps")
 e2e_steps = usable_yield.fetch("steps")
@@ -31,7 +35,6 @@ abort "End-to-end benchmark must reserve a complete discovery-run Core API budge
     e2e_preflight.dig("run") == "python3 scripts/update/check_github_core_api_budget.py"
 
 [
-  "Install native LightGBM runtime",
   "Build source discovery binary",
   "Run five discovery rounds without publishing",
 ].each do |name|

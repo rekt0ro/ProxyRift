@@ -48,6 +48,9 @@ permissions:
 
 jobs:
   validate:
+    concurrency:
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
     runs-on: ubuntu-latest
 
     steps:
@@ -356,6 +359,7 @@ jobs:
 
   # Opt-in, test-branch-only discovery run; no config collection or publication.
   phase3-source-discovery-benchmark:
+    needs: validate
     if: github.ref == 'refs/heads/test' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase3-discovery-benchmark]')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -399,12 +403,6 @@ jobs:
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
-
-      - name: Install native LightGBM runtime
-        if: steps.core-api-budget.outputs.allowed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/install_lightgbm.py
 
       - name: Build source discovery binary
         if: steps.core-api-budget.outputs.allowed == 'true'
