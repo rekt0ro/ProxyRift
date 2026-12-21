@@ -1226,7 +1226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
         let source_set = config_sources
             .get(config)
-            .map(|(_, source_indices)| {
+            .map(|source_indices| {
                 source_indices
                     .iter()
                     .filter_map(|index| sources.get(*index).cloned())
@@ -1285,7 +1285,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         };
         let source_count = config_sources
             .get(config)
-            .map(|sources| sources.1.len())
+            .map(HashSet::len)
             .unwrap_or(0);
         cheap_rejection_records.push(compatibility_rejection_artifact_record(
             config,
@@ -4359,7 +4359,7 @@ async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResu
     }
 
     let started = Instant::now();
-    let mut probes = stream::iter(addresses)
+    let probes = stream::iter(addresses)
         .map(|address| async move {
             match TcpStream::connect(address).await {
                 Ok(stream) => {
@@ -5572,11 +5572,11 @@ async fn diagnose_configs(configs: &[String]) {
 mod transport_observation_tests {
     use super::{
         append_transport_observations, classify_http_handshake_observation, tcp_latency_addresses,
-        FailureCategory, HttpHandshakeObservation, TransportProbeResult,
+        FailureCategory, HttpHandshakeObservation, TargetHealthEvidence, TransportProbeResult,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
-        TargetHealth, TargetHealthEvidence,
+        TargetHealth,
     };
     use std::collections::HashMap;
     use std::net::SocketAddr;
