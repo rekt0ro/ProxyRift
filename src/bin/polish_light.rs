@@ -6004,6 +6004,7 @@ async fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
