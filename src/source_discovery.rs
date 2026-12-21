@@ -199,7 +199,11 @@ fn search_schedule_for_run(run_number: Option<u64>, now: u64) -> Vec<SearchReque
             schedule.push(SearchRequest {
                 query_set,
                 query_index,
-                sort: if query_set == 2 { "updated" } else { rotating_sort },
+                sort: if query_set == 2 {
+                    "updated"
+                } else {
+                    rotating_sort
+                },
             });
         }
     }
@@ -211,7 +215,11 @@ fn search_schedule_for_run(run_number: Option<u64>, now: u64) -> Vec<SearchReque
     schedule.push(SearchRequest {
         query_set: start_lens,
         query_index,
-        sort: if start_lens == 2 { "updated" } else { rotating_sort },
+        sort: if start_lens == 2 {
+            "updated"
+        } else {
+            rotating_sort
+        },
     });
 
     schedule
@@ -555,9 +563,7 @@ impl Registry {
 
         checked.sort_by(|a, b| {
             match (a.1, b.1) {
-                (Some(left), Some(right)) => right
-                    .rank_score()
-                    .total_cmp(&left.rank_score()),
+                (Some(left), Some(right)) => right.rank_score().total_cmp(&left.rank_score()),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
@@ -1181,18 +1187,13 @@ fn wilson_lower_bound(successes: f64, samples: f64) -> Option<f64> {
     let denominator = 1.0 + z_squared / samples;
     let center = proportion + z_squared / (2.0 * samples);
     let margin = 1.96
-        * ((proportion * (1.0 - proportion) / samples)
-            + (z_squared / (4.0 * samples.powi(2))))
+        * ((proportion * (1.0 - proportion) / samples) + (z_squared / (4.0 * samples.powi(2))))
             .sqrt();
 
     Some(((center - margin) / denominator).clamp(0.0, 1.0))
 }
 
-fn source_metric(
-    weight: f64,
-    successes: f64,
-    samples: f64,
-) -> Option<(f64, f64, f64)> {
+fn source_metric(weight: f64, successes: f64, samples: f64) -> Option<(f64, f64, f64)> {
     let lower_bound = wilson_lower_bound(successes, samples)?;
     Some((weight, lower_bound, samples))
 }
@@ -1203,12 +1204,20 @@ fn source_selection_score(record: &Value) -> Option<SourceSelectionScore> {
     let usable_tested = record
         .get("usable_attributed_tested_total")
         .and_then(Value::as_f64)
-        .or_else(|| record.get("usable_attributed_tested_last_run").and_then(Value::as_f64))
+        .or_else(|| {
+            record
+                .get("usable_attributed_tested_last_run")
+                .and_then(Value::as_f64)
+        })
         .unwrap_or_default();
     let usable_passed = record
         .get("usable_attributed_pass_total")
         .and_then(Value::as_f64)
-        .or_else(|| record.get("usable_attributed_pass_last_run").and_then(Value::as_f64))
+        .or_else(|| {
+            record
+                .get("usable_attributed_pass_last_run")
+                .and_then(Value::as_f64)
+        })
         .unwrap_or_default();
     if let Some(metric) = source_metric(0.25, usable_passed, usable_tested) {
         metrics.push(metric);
@@ -1297,9 +1306,7 @@ fn source_retention_tier(record: &Value) -> u8 {
         .and_then(Value::as_u64)
         .unwrap_or_default();
 
-    if successes >= MIN_PROVEN_SUCCESSFUL_RUNS
-        && source_has_meaningful_transport_history(record)
-    {
+    if successes >= MIN_PROVEN_SUCCESSFUL_RUNS && source_has_meaningful_transport_history(record) {
         2
     } else if successes >= MIN_PROVEN_SUCCESSFUL_RUNS
         && configs_total >= MIN_PROVEN_CONFIGS_LAST_RUN
@@ -1349,9 +1356,9 @@ fn source_quarantine_reason(record: &Value, now: u64) -> Option<&'static str> {
 
     if source_quality_quarantined(record) {
         let last_checked = record.get("last_checked").and_then(Value::as_u64);
-        if last_checked.is_none_or(|checked| {
-            now.saturating_sub(checked) < QUALITY_RETRY_COOLDOWN_SECS
-        }) {
+        if last_checked
+            .is_none_or(|checked| now.saturating_sub(checked) < QUALITY_RETRY_COOLDOWN_SECS)
+        {
             return Some("low_quality");
         }
     }
@@ -1546,11 +1553,7 @@ fn increment_u64_field(object: &mut Map<String, Value>, key: &str, amount: u64) 
 }
 
 fn increment_f64_field(object: &mut Map<String, Value>, key: &str, amount: f64) {
-    let total = object
-        .get(key)
-        .and_then(Value::as_f64)
-        .unwrap_or_default()
-        + amount;
+    let total = object.get(key).and_then(Value::as_f64).unwrap_or_default() + amount;
     object.insert(key.to_string(), Value::from(total));
 }
 
@@ -1572,7 +1575,10 @@ pub fn record_light_results(
     let source_map = serde_json::from_str::<Map<String, Value>>(&map_text).map_err(|error| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("invalid Light source/config map {}: {error}", map_path.display()),
+            format!(
+                "invalid Light source/config map {}: {error}",
+                map_path.display()
+            ),
         )
     })?;
     let usable_yield = source_yield_stats(&source_map, transfer_tested, transfer_passed, selected);
@@ -1688,8 +1694,14 @@ pub fn record_light_results(
         );
 
         let yield_stats = usable_yield.get(&source).copied().unwrap_or_default();
-        object.insert("usable_tested_last_run".into(), Value::from(yield_stats.tested));
-        object.insert("usable_pass_last_run".into(), Value::from(yield_stats.passed));
+        object.insert(
+            "usable_tested_last_run".into(),
+            Value::from(yield_stats.tested),
+        );
+        object.insert(
+            "usable_pass_last_run".into(),
+            Value::from(yield_stats.passed),
+        );
         object.insert(
             "usable_attributed_tested_last_run".into(),
             Value::from(yield_stats.attributed_tested),
@@ -1744,11 +1756,7 @@ pub fn record_light_results(
             "published_shared_selected_last_run".into(),
             Value::from(yield_stats.shared_selected),
         );
-        increment_u64_field(
-            object,
-            "published_selected_total",
-            yield_stats.selected,
-        );
+        increment_u64_field(object, "published_selected_total", yield_stats.selected);
         increment_f64_field(
             object,
             "published_attributed_selected_total",
@@ -3996,19 +4004,18 @@ mod tests {
     }
 
     use super::{
-        build_search_query, deduplicate_candidates, extract_source_urls, 
-         is_self_repository, is_self_source, is_source_path,
-        likely_source_url, normalize_github_source,
+        build_search_query, deduplicate_candidates, extract_source_urls, is_self_repository,
+        is_self_source, is_source_path, likely_source_url, normalize_github_source,
         percent_encode_path, readme_candidates_from_raw_body, search_query_set_for_run,
         search_schedule_for_run, search_sort_for_run, select_new_active_urls,
         select_new_active_urls_ranked, source_manual_override, source_path_family,
         source_quarantine_reason, source_retention_tier, source_selection_score,
         source_yield_stats, unix_days_to_ymd, unix_now, validate_no_self_sources,
         wilson_lower_bound, Candidate, CollectionOutcome, Registry, Repository, Value,
-        MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND, MAX_DISCOVERED_CANDIDATES,
-        MAX_EMPTY_STREAK, MAX_FAILURE_STREAK, MAX_GITHUB_SEARCH_REQUESTS_PER_RUN,
-        MAX_KNOWN_REFRESH_SOURCES, MAX_LOW_QUALITY_STREAK, MAX_SOURCE_URL_LENGTH,
-        RETIRED_SOURCE_COOLDOWN_SECS, SEARCH_QUERIES_PER_SET, SEARCH_QUERY_SET_NAMES,
+        MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND, MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK,
+        MAX_FAILURE_STREAK, MAX_GITHUB_SEARCH_REQUESTS_PER_RUN, MAX_KNOWN_REFRESH_SOURCES,
+        MAX_LOW_QUALITY_STREAK, MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS,
+        SEARCH_QUERIES_PER_SET, SEARCH_QUERY_SET_NAMES,
     };
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::collections::{HashMap, HashSet};
@@ -4562,10 +4569,7 @@ mod tests {
             "config-shared".to_string(),
             "config-failed".to_string(),
         ]);
-        let passed = HashSet::from([
-            "config-exclusive".to_string(),
-            "config-shared".to_string(),
-        ]);
+        let passed = HashSet::from(["config-exclusive".to_string(), "config-shared".to_string()]);
         let selected = vec![
             "config-exclusive".to_string(),
             "config-shared".to_string(),
