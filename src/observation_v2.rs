@@ -1201,19 +1201,18 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
                     "observation stage order regressed within a candidate attempt".to_string(),
                 );
             }
-            if previous_stage.is_some_and(|previous| stage > previous) {
-                if previous_stage_blocked && record.outcome != ObservationOutcome::NotTested {
-                    return Err(
-                        "candidate advanced after a non-pass validation outcome".to_string()
-                    );
-                }
-                previous_stage_blocked |= matches!(
-                    record.outcome,
-                    ObservationOutcome::Fail
-                        | ObservationOutcome::Unknown
-                        | ObservationOutcome::TargetUnavailable
-                );
-            } else {
+            let diagnostic_sidecar = matches!(
+                record.stage,
+                ObservationStage::StrictValidation | ObservationStage::Reconnect
+            );
+            if previous_stage.is_some_and(|previous| stage > previous)
+                && previous_stage_blocked
+                && !diagnostic_sidecar
+                && record.outcome != ObservationOutcome::NotTested
+            {
+                return Err("candidate advanced after a non-pass validation outcome".to_string());
+            }
+            if !diagnostic_sidecar {
                 previous_stage_blocked |= matches!(
                     record.outcome,
                     ObservationOutcome::Fail
@@ -2141,7 +2140,74 @@ mod tests {
         let invalid_advance = key.create_record(invalid_advance_input).unwrap();
         assert!(super::validate_stage_transitions(&[unknown_transport, invalid_advance]).is_err());
 
-        let mut regressed_input = test_input(config, 1_800_000_005);
+        let mut strict_unknown_input = test_input(config, 1_800_000_006);
+        strict_unknown_input.stage = ObservationStage::StrictValidation;
+        strict_unknown_input.target_profile = TargetProfile::None;
+        strict_unknown_input.outcome = ObservationOutcome::Unknown;
+        strict_unknown_input.failure_category = Some(FailureCategory::TlsFailure);
+        strict_unknown_input.successes = 0;
+        strict_unknown_input.median_latency_ms = None;
+        strict_unknown_input.jitter_ms = None;
+        let strict_unknown = key.create_record(strict_unknown_input).unwrap();
+
+        let mut stability_pass_input = test_input(config, 1_800_000_007);
+        stability_pass_input.stage = ObservationStage::Stability1MiB;
+        stability_pass_input.target_profile = TargetProfile::TransferStabilityPool;
+        stability_pass_input.probe_profile = Some(ProbeProfile::Stability1MiB);
+        let stability_pass = key.create_record(stability_pass_input).unwrap();
+
+        let mut stream_pass_input = test_input(config, 1_800_000_008);
+        stream_pass_input.stage = ObservationStage::SustainedStream9MiB;
+        stream_pass_input.target_profile = TargetProfile::SustainedStreamTargetPool;
+        stream_pass_input.probe_profile = Some(ProbeProfile::SustainedStream9MiB);
+        stream_pass_input.throughput_kbps = Some(42_000.0);
+        stream_pass_input.bytes_transferred = Some(9 * 1_048_576);
+        stream_pass_input.duration_ms = Some(1_800.0);
+        let stream_pass = key.create_record(stream_pass_input).unwrap();
+
+        let mut reconnect_failure_input = test_input(config, 1_800_000_009);
+        reconnect_failure_input.stage = ObservationStage::Reconnect;
+        reconnect_failure_input.target_profile = TargetProfile::None;
+        reconnect_failure_input.probe_profile = Some(ProbeProfile::Reconnect);
+        reconnect_failure_input.outcome = ObservationOutcome::Fail;
+        reconnect_failure_input.failure_category = Some(FailureCategory::TlsFailure);
+        reconnect_failure_input.successes = 0;
+        reconnect_failure_input.median_latency_ms = None;
+        reconnect_failure_input.jitter_ms = None;
+        let reconnect_failure = key.create_record(reconnect_failure_input).unwrap();
+
+        let mut publication_pass_input = test_input(config, 1_800_000_010);
+        publication_pass_input.stage = ObservationStage::PublicationEligibility;
+        publication_pass_input.target_profile = TargetProfile::None;
+        publication_pass_input.target_health = TargetHealth::NotEvaluated;
+        publication_pass_input.median_latency_ms = None;
+        publication_pass_input.jitter_ms = None;
+        let publication_pass = key.create_record(publication_pass_input).unwrap();
+
+        assert!(super::validate_stage_transitions(&[
+            strict_unknown.clone(),
+            stability_pass.clone(),
+            stream_pass.clone(),
+            reconnect_failure.clone(),
+            publication_pass.clone(),
+        ])
+        .is_ok());
+
+        let mut blocking_precheck_input = test_input(config, 1_800_000_005);
+        blocking_precheck_input.stage = ObservationStage::LightPrecheck;
+        blocking_precheck_input.target_profile = TargetProfile::LightPrecheckPrimary;
+        blocking_precheck_input.outcome = ObservationOutcome::Fail;
+        blocking_precheck_input.failure_category = Some(FailureCategory::HardValidationFailed);
+        blocking_precheck_input.successes = 0;
+        let blocking_precheck = key.create_record(blocking_precheck_input).unwrap();
+        assert!(super::validate_stage_transitions(&[
+            blocking_precheck,
+            strict_unknown,
+            stability_pass,
+        ])
+        .is_err());
+
+        let mut regressed_input = test_input(config, 1_800_000_011);
         regressed_input.stage = ObservationStage::TransportReachability;
         regressed_input.target_profile = TargetProfile::None;
         let regressed = key.create_record(regressed_input).unwrap();

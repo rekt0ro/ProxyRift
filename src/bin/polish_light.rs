@@ -7886,7 +7886,7 @@ mod tests {
             successful_targets: vec!["https://stream-secret.invalid/".to_string()],
         };
 
-        let records = vec![
+        let mut records = vec![
             super::create_light_observation_record_with_source(
                 &store,
                 config,
@@ -8017,6 +8017,75 @@ mod tests {
             rate_limited_count: 0,
             target_identity: Some([5; 32]),
         };
+
+        let strict_partial_metrics = ProxyMetrics {
+            successes: 1,
+            attempts: 3,
+            median_ms: 95.0,
+            min_ms: 90.0,
+            jitter_ms: 4.0,
+            throughput_kbps: 0.0,
+            successful_targets: vec!["https://strict-target.invalid/".to_string()],
+        };
+        let strict_partial = super::create_light_observation_record_with_source_and_override(
+            &store,
+            config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::StrictValidation,
+            TargetProfile::None,
+            None,
+            ObservationOutcome::Unknown,
+            Some(EvidenceKind::DirectProbe),
+            Some(&strict_partial_metrics),
+            Some(&healthy_target_health),
+            Some(FailureCategory::TlsFailure),
+            None,
+            Some(super::ObservationMeasurementOverride {
+                attempts: Some(3),
+                successes: Some(1),
+                bytes_transferred: Some(2_048),
+                duration_ms: Some(250.0),
+            }),
+        )
+        .unwrap();
+
+        let reconnect_metrics = ProxyMetrics {
+            successes: 1,
+            attempts: 1,
+            median_ms: 110.0,
+            min_ms: 110.0,
+            jitter_ms: 0.0,
+            throughput_kbps: 0.0,
+            successful_targets: vec!["https://reconnect-target.invalid/".to_string()],
+        };
+        let reconnect_pass = super::create_light_observation_record_with_source_and_override(
+            &store,
+            config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            ObservationStage::Reconnect,
+            TargetProfile::None,
+            Some(ProbeProfile::Reconnect),
+            ObservationOutcome::Pass,
+            Some(EvidenceKind::DirectProbe),
+            Some(&reconnect_metrics),
+            Some(&healthy_target_health),
+            None,
+            None,
+            Some(super::ObservationMeasurementOverride {
+                attempts: Some(1),
+                successes: Some(1),
+                bytes_transferred: Some(1_024),
+                duration_ms: Some(120.0),
+            }),
+        )
+        .unwrap();
+        records.extend([strict_partial, reconnect_pass]);
         let failed = super::create_light_observation_record(
             &store,
             failed_config,
@@ -8107,10 +8176,10 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 10);
+        assert_eq!(store.append(all_records, now).unwrap(), 12);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 10);
+        assert_eq!(stored.len(), 12);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
@@ -8144,6 +8213,30 @@ mod tests {
             .unwrap();
         assert_eq!(stream_record.target_count, Some(1));
         assert_eq!(stream_record.target_success_count, Some(1));
+        let strict_record = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::StrictValidation)
+            .unwrap();
+        assert_eq!(strict_record.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            strict_record.failure_category,
+            Some(FailureCategory::TlsFailure)
+        );
+        assert_eq!(strict_record.attempts, 3);
+        assert_eq!(strict_record.successes, 1);
+        assert_eq!(strict_record.bytes_transferred, Some(2_048));
+        assert_eq!(strict_record.duration_ms, Some(250.0));
+
+        let reconnect_record = stored
+            .iter()
+            .find(|record| record.stage == ObservationStage::Reconnect)
+            .unwrap();
+        assert_eq!(reconnect_record.outcome, ObservationOutcome::Pass);
+        assert_eq!(reconnect_record.probe_profile, Some(ProbeProfile::Reconnect));
+        assert_eq!(reconnect_record.attempts, 1);
+        assert_eq!(reconnect_record.successes, 1);
+        assert_eq!(reconnect_record.bytes_transferred, Some(1_024));
+        assert_eq!(reconnect_record.duration_ms, Some(120.0));
         let unknown_record = stored
             .iter()
             .find(|record| {
@@ -8300,6 +8393,8 @@ mod tests {
             "precheck-secret.invalid",
             "stability-secret-a.invalid",
             "stream-secret.invalid",
+            "strict-target.invalid",
+            "reconnect-target.invalid",
             "https://source-a.invalid/subscriptions.txt",
             "https://source-b.invalid/subscriptions.txt",
             "failed-user",
