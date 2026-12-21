@@ -6011,7 +6011,7 @@ mod tests {
         adjust_discovery_batch_for_yield, adjust_transfer_workers,
         classify_candidate_validation_stage, classify_light_stage, discovery_downstream_progressed,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
-        initial_target_pool_probe_chunk_size, interleave_repeat_candidates, light_backend,
+        initial_transfer_target_states, interleave_repeat_candidates, light_backend,
         light_training_features, light_validation_report_configuration,
         mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
         persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
@@ -6026,8 +6026,9 @@ mod tests {
         EvidenceKind, FailureCategory, LightBackend, LightGbmScores, ObservationOutcome,
         ProxyMetrics, TargetHealth, TargetHealthEvidence, TransferConcurrencyState,
         TransferTargetState, FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS,
-        LIGHT_STRICT_VALIDATION_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+        LIGHT_STRICT_VALIDATION_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES, PRIMARY_TARGET,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES, STRICT_OBSERVATION_BUDGET,
+        STRICT_OBSERVATION_TIMEOUT_SECS, STRICT_OBSERVATION_WORKERS_MAX,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;

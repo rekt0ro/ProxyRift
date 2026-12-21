@@ -5727,6 +5727,24 @@ async fn check_batch_targets(
             } else {
                 let tail = xray_log_tail(&log_path);
 
+                if let Some(evidence) = diagnostics.as_deref_mut() {
+                    for (config, _) in &batch_entries {
+                        evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
+                            metrics: None,
+                            passed: false,
+                            failure_category: Some(FailureCategory::CoreUnavailable),
+                            attempts: 0,
+                            successes: 0,
+                            bytes_transferred: 0,
+                            duration_ms: 0.0,
+                            reconnect_attempted: false,
+                            reconnect_metrics: None,
+                            reconnect_failure_category: None,
+                            reconnect_bytes_transferred: 0,
+                            reconnect_duration_ms: 0.0,
+                        });
+                    }
+                }
                 crate::emit_log_if!(!crate::compact_logs_enabled();
                     "[INFO] [Xray] Rejected | {} | Core could not start for this candidate",
                     config_label(&batch_entries[0].0)
@@ -5912,6 +5930,8 @@ async fn check_batch_targets(
                         late_streak[entry_index] = 0;
                     }
                     Err(ProbeError::RateLimited) => {
+                        failure_categories[entry_index]
+                            .get_or_insert(FailureCategory::TargetRateLimited);
                         if reconnect_attempt {
                             reconnect_failure_categories[entry_index]
                                 .get_or_insert(FailureCategory::TargetRateLimited);
@@ -5919,6 +5939,8 @@ async fn check_batch_targets(
                         late_streak[entry_index] = 0;
                     }
                     Err(ProbeError::TargetCoolingDown) => {
+                        failure_categories[entry_index]
+                            .get_or_insert(FailureCategory::TargetRateLimited);
                         if reconnect_attempt {
                             reconnect_failure_categories[entry_index]
                                 .get_or_insert(FailureCategory::TargetRateLimited);
@@ -6013,7 +6035,10 @@ async fn check_batch_targets(
                             Err(ProbeError::Failed(category)) => {
                                 failure_categories[entry_index].get_or_insert(category);
                             }
-                            Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {}
+                            Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown) => {
+                                failure_categories[entry_index]
+                                    .get_or_insert(FailureCategory::TargetRateLimited);
+                            }
                         }
                     }
 
@@ -6157,10 +6182,8 @@ async fn check_batch_targets(
                     successes[index].saturating_add(secondary_success_totals[index]);
                 let failure_category = if passed {
                     None
-                } else if total_successes > 0 {
-                    Some(FailureCategory::Unknown)
                 } else {
-                    Some(failure_categories[index].unwrap_or(FailureCategory::HardValidationFailed))
+                    Some(failure_categories[index].unwrap_or(FailureCategory::Unknown))
                 };
                 evidence.insert(
                     batch_entries[index].0.clone(),
