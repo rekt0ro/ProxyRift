@@ -8616,7 +8616,10 @@ mod tests {
             .find(|record| record.attempt_index == 3)
             .unwrap();
         assert_eq!(attempt_reconnect.stage, ObservationStage::Reconnect);
-        assert_eq!(attempt_reconnect.probe_profile, Some(ProbeProfile::Reconnect));
+        assert_eq!(
+            attempt_reconnect.probe_profile,
+            Some(ProbeProfile::Reconnect)
+        );
         assert_eq!(attempt_reconnect.outcome, ObservationOutcome::Pass);
         assert_eq!(attempt_reconnect.bytes_transferred, Some(512));
         assert_eq!(
