@@ -8933,7 +8933,9 @@ mod tests {
         let precheck_fingerprint = store.key().candidate_fingerprint(precheck_attempt_config);
         let precheck_attempt_records = stored
             .iter()
-            .filter(|record| record.candidate_fingerprint == precheck_fingerprint && record.attempt_index > 0)
+            .filter(|record| {
+                record.candidate_fingerprint == precheck_fingerprint && record.attempt_index > 0
+            })
             .collect::<Vec<_>>();
         assert_eq!(precheck_attempt_records.len(), 2);
         let precheck_pass = precheck_attempt_records
