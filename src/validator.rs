@@ -4487,7 +4487,7 @@ async fn validate_clients_with_target_pool_inner(
     workers: usize,
     policy: ValidationPolicy,
     candidate_configs: Option<&[String]>,
-    mut diagnostics: Option<&mut HashMap<String, CandidateValidationEvidence>>,
+    diagnostics: Option<&mut HashMap<String, CandidateValidationEvidence>>,
 ) -> Vec<Option<ProxyMetrics>> {
     let count = clients.len();
     let minimum_targets = policy.min_successful_targets.max(1);
@@ -7042,7 +7042,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incomplete_probe_preserves_partial_body_byte_count() {
+    async fn incomplete_probe_preserves_partial_body_byte_count_in_attempt_evidence() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
 
@@ -7073,18 +7073,43 @@ mod tests {
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
-        let url = Url::parse(&format!("http://{address}/partial")).unwrap();
-        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1).with_minimum_body_bytes(100_000);
+        let target = Url::parse(&format!("http://{address}/partial")).unwrap();
+        let candidates = vec!["socks5://partial-body-fixture.invalid:1080".to_string()];
+        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1)
+            .with_minimum_body_bytes(100_000)
+            .with_target_pool();
+        let mut evidence = HashMap::new();
 
-        let result = probe_request_with_validation_policy(&client, url, policy).await;
+        let metrics = validate_clients_with_target_pool_detailed(
+            &[client],
+            std::slice::from_ref(&target),
+            1,
+            policy,
+            &candidates,
+            &mut evidence,
+        )
+        .await;
         server.await.unwrap();
 
+        assert!(metrics[0].is_none());
+        let candidate_evidence = evidence.get(&candidates[0]).unwrap();
+        assert!(!candidate_evidence.passed);
+        assert_eq!(candidate_evidence.attempts, 1);
+        assert_eq!(candidate_evidence.successes, 0);
+        assert_eq!(candidate_evidence.bytes_transferred, 64_000);
         assert_eq!(
-            result,
-            Err(ProbeError::FailedWithBytes {
-                category: FailureCategory::MeasurementIncomplete,
-                bytes_transferred: 64_000,
-            })
+            candidate_evidence.failure_category,
+            Some(FailureCategory::MeasurementIncomplete)
+        );
+        assert_eq!(candidate_evidence.probe_attempts.len(), 1);
+        assert!(!candidate_evidence.probe_attempts[0].passed);
+        assert_eq!(
+            candidate_evidence.probe_attempts[0].failure_category,
+            Some(FailureCategory::MeasurementIncomplete)
+        );
+        assert_eq!(
+            candidate_evidence.probe_attempts[0].bytes_transferred,
+            64_000
         );
     }
 
