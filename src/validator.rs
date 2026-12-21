@@ -1,4 +1,4 @@
-use crate::observation_v2::TargetHealth;
+use crate::observation_v2::{FailureCategory, TargetHealth};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use blake2::{digest::consts::U32, Blake2b, Digest};
@@ -346,6 +346,20 @@ pub struct ProxyMetrics {
     pub successful_targets: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct CandidateValidationEvidence {
+    pub metrics: Option<ProxyMetrics>,
+    pub passed: bool,
+    pub failure_category: Option<FailureCategory>,
+    pub attempts: usize,
+    pub successes: usize,
+    pub bytes_transferred: u64,
+    pub duration_ms: f64,
+    pub reconnect_attempted: bool,
+    pub reconnect_metrics: Option<ProxyMetrics>,
+    pub reconnect_failure_category: Option<FailureCategory>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ValidationPolicy {
     pub(crate) max_latency_ms: f64,
@@ -474,11 +488,97 @@ pub(crate) fn throughput_kbps(values: &[f64]) -> f64 {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProbeError {
-    Failed,
+    Failed(FailureCategory),
     RateLimited,
     TargetCoolingDown,
+}
+
+pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
+    let message = message.to_ascii_lowercase();
+    if message.contains("dns")
+        || message.contains("name or service not known")
+        || message.contains("name resolution")
+        || message.contains("failed to lookup")
+    {
+        FailureCategory::DnsFailure
+    } else if message.contains("connection refused")
+        || message.contains("actively refused")
+    {
+        FailureCategory::ConnectionRefused
+    } else if message.contains("certificate")
+        || message.contains("tls")
+        || message.contains("ssl")
+        || message.contains("unknown issuer")
+    {
+        FailureCategory::TlsFailure
+    } else if message.contains("timed out") || message.contains("timeout") {
+        FailureCategory::ProxyTimeout
+    } else if message.contains("connection reset")
+        || message.contains("broken pipe")
+        || message.contains("unexpected eof")
+        || message.contains("connection aborted")
+    {
+        FailureCategory::ProxyReset
+    } else if message.contains("407") || message.contains("proxy authentication") {
+        FailureCategory::AuthenticationFailure
+    } else if message.contains("401")
+        || message.contains("403")
+        || message.contains("forbidden")
+        || message.contains("blocked")
+    {
+        FailureCategory::UpstreamBlocked
+    } else if message.contains("400")
+        || message.contains("405")
+        || message.contains("426")
+        || message.contains("protocol mismatch")
+    {
+        FailureCategory::ProtocolMismatch
+    } else if message.contains("shorter than")
+        || message.contains("stalled")
+        || message.contains("incomplete")
+    {
+        FailureCategory::MeasurementIncomplete
+    } else if message.contains("response body")
+        || message.contains("malformed")
+        || message.contains("invalid payload")
+    {
+        FailureCategory::MalformedResponse
+    } else {
+        FailureCategory::ProxyConnection
+    }
+}
+
+pub(crate) fn classify_probe_reqwest_error(error: &reqwest::Error) -> FailureCategory {
+    if error.is_timeout() {
+        return FailureCategory::ProxyTimeout;
+    }
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        message.push(' ');
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    if error.is_connect() || error.is_body() {
+        classify_probe_failure_message(&message)
+    } else if error.is_decode() {
+        FailureCategory::MalformedResponse
+    } else {
+        FailureCategory::MeasurementError
+    }
+}
+
+fn classify_http_probe_status(status: u16) -> FailureCategory {
+    match status {
+        407 => FailureCategory::AuthenticationFailure,
+        401 | 403 => FailureCategory::UpstreamBlocked,
+        400 | 405 | 426 => FailureCategory::ProtocolMismatch,
+        408 | 504 => FailureCategory::ProxyTimeout,
+        500..=599 => FailureCategory::UpstreamBlocked,
+        _ => FailureCategory::MalformedResponse,
+    }
 }
 
 fn clean(url: &str) -> &str {
@@ -4108,7 +4208,10 @@ async fn probe_request_with_minimum_mode(
     if is_throughput_target(url.as_str()) || minimum_body_bytes.is_some() {
         request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
     }
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| ProbeError::Failed(classify_probe_reqwest_error(&error)))?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4125,7 +4228,9 @@ async fn probe_request_with_minimum_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::Failed(classify_http_probe_status(
+            response.status().as_u16(),
+        )));
     }
 
     let throughput_target = is_throughput_target(url.as_str());
@@ -4135,18 +4240,18 @@ async fn probe_request_with_minimum_mode(
             .content_length()
             .is_some_and(|length| length as usize > response_limit)
     {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::Failed(FailureCategory::MalformedResponse));
     }
 
     let status_is_empty_success = response.status().as_u16() == 204;
     let body = if throughput_target || minimum_body_bytes.is_some() {
         read_response_body_at_least(response, response_limit)
             .await
-            .map_err(|_| ProbeError::Failed)?
+            .map_err(|_| ProbeError::Failed(FailureCategory::MeasurementIncomplete))?
     } else {
         read_response_body_limited_to(response, response_limit)
             .await
-            .map_err(|_| ProbeError::Failed)?
+            .map_err(|_| ProbeError::Failed(FailureCategory::MalformedResponse))?
     };
     let body_valid = minimum_body_bytes
         .map(|minimum| body.len() >= minimum)
@@ -4157,7 +4262,7 @@ async fn probe_request_with_minimum_mode(
         });
 
     if !body_valid {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::Failed(FailureCategory::MalformedResponse));
     }
 
     Ok(ProbeSample {
@@ -4204,7 +4309,10 @@ async fn probe_request_sustained_mode(
 
     let mut request = client.get(url.as_str());
     request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| ProbeError::Failed(classify_probe_reqwest_error(&error)))?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4221,12 +4329,14 @@ async fn probe_request_sustained_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::Failed(classify_http_probe_status(
+            response.status().as_u16(),
+        )));
     }
 
     let body = read_response_body_at_least_with_max_idle(response, required_bytes, max_idle_gap)
         .await
-        .map_err(|_| ProbeError::Failed)?;
+        .map_err(|_| ProbeError::Failed(FailureCategory::MeasurementIncomplete))?;
 
     Ok(ProbeSample {
         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -4359,7 +4469,7 @@ pub(crate) async fn validate_clients_with_target_pool(
                     Err(ProbeError::RateLimited) => {
                         chunk_rate_limits = chunk_rate_limits.saturating_add(1);
                     }
-                    Ok(_) | Err(ProbeError::Failed | ProbeError::TargetCoolingDown) => {}
+                    Ok(_) | Err(ProbeError::Failed(_) | ProbeError::TargetCoolingDown) => {}
                 }
             }
 
@@ -4636,7 +4746,7 @@ async fn check_batch(
                         }
                     }
                     Err(
-                        ProbeError::Failed
+                        ProbeError::Failed(_)
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown,
                     ) => {}
@@ -5648,7 +5758,7 @@ async fn check_batch_targets(
                         }
                     }
                     Err(
-                        ProbeError::Failed
+                        ProbeError::Failed(_)
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown,
                     ) => late_streak[entry_index] = 0,
@@ -6272,6 +6382,42 @@ mod tests {
 
         assert_eq!(supported.len(), 1);
         assert!(rejected.is_empty());
+    }
+
+    #[test]
+    fn probe_failure_classifier_maps_network_and_protocol_errors_without_retaining_messages() {
+        assert_eq!(
+            super::classify_probe_failure_message("dns lookup failed"),
+            crate::observation_v2::FailureCategory::DnsFailure
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("connection refused"),
+            crate::observation_v2::FailureCategory::ConnectionRefused
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("TLS certificate verification failed"),
+            crate::observation_v2::FailureCategory::TlsFailure
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("operation timed out"),
+            crate::observation_v2::FailureCategory::ProxyTimeout
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("connection reset by peer"),
+            crate::observation_v2::FailureCategory::ProxyReset
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("proxy authentication required: 407"),
+            crate::observation_v2::FailureCategory::AuthenticationFailure
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("upstream returned HTTP 403"),
+            crate::observation_v2::FailureCategory::UpstreamBlocked
+        );
+        assert_eq!(
+            super::classify_probe_failure_message("unexpected response body"),
+            crate::observation_v2::FailureCategory::MalformedResponse
+        );
     }
 
     #[test]
