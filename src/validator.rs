@@ -5632,6 +5632,7 @@ async fn validate_candidates_targets_inner_with_diagnostics(
     Ok(metadata)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn check_batch_targets(
     binary: &str,
     entries: &[(String, Value)],
