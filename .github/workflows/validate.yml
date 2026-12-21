@@ -184,6 +184,9 @@ jobs:
 
       - name: Validate Update Configs status workflow
         run: ruby scripts/update/test_update_configs_status_workflow.rb
+
+      - name: Test Phase 3 API budget workflow gates
+        run: ruby scripts/update/test_phase3_api_budget_workflows.rb
       - name: Test Light validation timeout settings
         run: bash scripts/update/test_light_timeout_settings.sh
 

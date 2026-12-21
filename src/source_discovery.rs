@@ -17,7 +17,14 @@ const CORE_API_RESERVED_REQUESTS: u64 = 1_200;
 const MIN_CORE_API_TREE_PROBES: u64 = 20;
 const CORE_API_RATE_LIMIT_MARKER: &str = "GitHub core API rate limit exhausted";
 const RAW_CONTENT_RATE_LIMIT_MARKER: &str = "GitHub raw content rate limit exhausted";
-const README_PATHS: [&str; 6] = ["README.md", "README", "README.rst", "README.txt", "readme.md", "Readme.md"];
+const README_PATHS: [&str; 6] = [
+    "README.md",
+    "README",
+    "README.rst",
+    "README.txt",
+    "readme.md",
+    "Readme.md",
+];
 const MAX_TREE_FILES_PER_REPO: usize = 40;
 const MAX_ACTIVE_SOURCES: usize = 600;
 const SOURCE_CONTENT_STALE_SECS: u64 = 2 * 60 * 60;
@@ -2106,7 +2113,9 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         )
         .await;
     } else if readme_rate_limited {
-        println!("[INFO] [Discovery] Cutoff README audit skipped because raw content was rate limited");
+        println!(
+            "[INFO] [Discovery] Cutoff README audit skipped because raw content was rate limited"
+        );
     }
     log_github_core_rate_limit_headroom(&client, token.as_deref()).await;
 
@@ -2602,9 +2611,7 @@ async fn discover_from_repos(
     if tree_404_skipped > 0 || tree_conflict_skipped > 0 || tree_expected_skips > 0 {
         println!(
             "[INFO] [Discovery] Tree probes skipped | HTTP 404: {} | HTTP 409: {} | Size limit: {}",
-            tree_404_skipped,
-            tree_conflict_skipped,
-            tree_expected_skips
+            tree_404_skipped, tree_conflict_skipped, tree_expected_skips
         );
     }
     if tree_probe_failures > 0 {
@@ -2709,11 +2716,9 @@ async fn discover_repo(
             .into());
         }
         if !response.status().is_success() {
-            return Err(format!(
-                "GitHub README endpoint returned HTTP {}",
-                response.status()
-            )
-            .into());
+            return Err(
+                format!("GitHub README endpoint returned HTTP {}", response.status()).into(),
+            );
         }
 
         if response
@@ -2757,11 +2762,7 @@ async fn scan_repo_tree(
     let response = github_get(client, &url, token).await?;
     if !response.status().is_success() {
         if is_github_core_rate_limited_response(&response) {
-            return Err(format!(
-                "{CORE_API_RATE_LIMIT_MARKER}: HTTP {}",
-                response.status()
-            )
-            .into());
+            return Err(format!("{CORE_API_RATE_LIMIT_MARKER}: HTTP {}", response.status()).into());
         }
         return Err(format!("GitHub tree API returned HTTP {}", response.status()).into());
     }
