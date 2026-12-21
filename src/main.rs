@@ -5678,10 +5678,8 @@ mod transport_observation_tests {
 
     #[test]
     fn candidates_not_sent_to_http_handshake_get_not_tested_records() {
-        let attempted =
-            "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=tcp";
-        let skipped =
-            "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=tcp";
+        let attempted = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=tcp";
+        let skipped = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=tcp";
         let configs = vec![attempted.to_string(), skipped.to_string()];
         let http_candidate_keys = HashSet::from([dedup_key(attempted)]);
         let mut events = Vec::<RuntimeObservationEvent>::new();
