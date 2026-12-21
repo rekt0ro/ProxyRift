@@ -1654,9 +1654,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let metrics = results.get(config).filter(|metrics| {
                     metrics.successes > 0 && !metrics.successful_targets.is_empty()
                 });
+                let valid_latency_metrics = metrics.filter(|metrics| {
+                    metrics.median_ms.is_finite() && metrics.median_ms >= 0.0
+                });
+                let passed = valid_latency_metrics.is_some_and(|metrics| {
+                    metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS
+                });
+                let hard_latency_failure = valid_latency_metrics.is_some_and(|metrics| {
+                    metrics.median_ms > HTTP_HANDSHAKE_MAX_LATENCY_MS
+                });
                 let classification = classify_http_handshake_observation(
                     true,
-                    metrics.is_some(),
+                    passed,
+                    hard_latency_failure,
                     &http_target_health,
                 );
                 let mut event = RuntimeObservationEvent::new(
@@ -1687,7 +1697,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         ProbeProfile::HttpHandshake204
                     });
                     event.attempts = u32::try_from(metrics.attempts).unwrap_or(u32::MAX);
-                    event.successes = u32::try_from(metrics.successes).unwrap_or(u32::MAX);
+                    event.successes = if classification.outcome == ObservationOutcome::Pass {
+                        u32::try_from(metrics.successes).unwrap_or(u32::MAX)
+                    } else {
+                        0
+                    };
                     event.median_latency_ms = (metrics.median_ms.is_finite()
                         && metrics.median_ms >= 0.0)
                         .then_some(metrics.median_ms);
@@ -1710,8 +1724,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .iter()
                 .take(MAX_MAIN_OBSERVATION_CANDIDATES)
                 .map(|config| {
-                    let classification =
-                        classify_http_handshake_observation(true, false, &http_target_health);
+                    let classification = classify_http_handshake_observation(
+                        true,
+                        false,
+                        false,
+                        &http_target_health,
+                    );
                     let mut event = RuntimeObservationEvent::new(
                         config,
                         named_config_sources.get(config),
@@ -1733,6 +1751,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 &http_candidate_keys,
                 &named_config_sources,
             );
+            let mut observation_candidate_configs =
+                compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+            observation_candidate_configs.extend(configs.iter().cloned());
+            append_light_downstream_not_tested_events(
+                &mut events,
+                &observation_candidate_configs,
+                &HashMap::new(),
+                &HashSet::new(),
+                &named_config_sources,
+            );
             write_runtime_observations(events);
             return Err("HTTP-handshake validation could not complete".into());
         }
@@ -1740,11 +1768,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (http_probe_results, singbox_http_passed_keys) = http_probe_results;
     let mut http_latency_by_key = HashMap::<String, u64>::with_capacity(http_probe_results.len());
     for (config, metrics) in &http_probe_results {
-        if metrics.median_ms.is_finite() && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS {
+        if metrics.successes > 0
+            && !metrics.successful_targets.is_empty()
+            && metrics.median_ms.is_finite()
+            && metrics.median_ms >= 0.0
+            && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS
+        {
             http_latency_by_key
-                .insert(dedup_key(config), metrics.median_ms.max(0.0).round() as u64);
+                .insert(dedup_key(config), metrics.median_ms.round() as u64);
         }
     }
+
+    let mut light_eligible_http_keys = http_latency_by_key.keys().cloned().collect::<HashSet<_>>();
+    let mut downstream_not_tested_events = Vec::new();
+    let mut observation_candidate_configs = compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+    observation_candidate_configs.extend(configs.iter().cloned());
+    append_light_downstream_not_tested_events(
+        &mut downstream_not_tested_events,
+        &observation_candidate_configs,
+        &HashMap::new(),
+        &light_eligible_http_keys,
+        &named_config_sources,
+    );
+    write_runtime_observations(downstream_not_tested_events);
 
     let mut ranked_working_configs = http_handshake_candidates
         .iter()
