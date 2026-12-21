@@ -5953,8 +5953,8 @@ mod tests {
             .filter(|path| super::source_path_score(path) > 0)
             .count();
         let true_negatives = negative_paths.len().saturating_sub(false_positives);
-        let precision = true_positives as f64
-            / true_positives.saturating_add(false_positives).max(1) as f64;
+        let precision =
+            true_positives as f64 / true_positives.saturating_add(false_positives).max(1) as f64;
         let recall = true_positives as f64 / positive_paths.len() as f64;
         let false_positive_rate = false_positives as f64 / negative_paths.len() as f64;
 
