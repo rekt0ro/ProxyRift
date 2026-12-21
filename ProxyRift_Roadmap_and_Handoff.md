@@ -1452,3 +1452,62 @@ No local `.git` checkout was available in this environment, so no local working-
 - Phase 1 is now accepted as complete with the evidence above.
 - Phases 2–8 remain not started.
 - The all-phases deployment freeze remains ACTIVE. Keep all roadmap work on `test`; do not promote anything to `main`, do not dispatch the production Update Configs workflow as a test, and preserve the existing production subscription snapshots.
+
+
+### 14.13 Phase 2 kickoff and first verified increments — 2026-12-21
+
+#### Scope and implementation snapshot
+
+Phase 2 — Validation Engine V2 — is **IN PROGRESS**. Phase 1 remains complete and accepted under §14.12. This section is authoritative over the earlier statements that Phase 2 had not started.
+
+The first implementation increment is on `test` at signed, verified source HEAD `6d280a3d95ae180c12324d144aef64ada4c2765c`. Functional CI run `50780492669` completed successfully on that exact SHA; signing run `50780493872` also completed successfully. The signed implementation commits in this increment are `6f31f17269604e6304968e550899770eb1c1de35`, `7d609b63d73cd279679d54246bb5caeec5003081`, `a1c23d48f3f3fa9993218c3e422a5db578113562`, `aba932487e19a64e173d4d34ed47406c9339df88`, `9e8088b4610bda353d852809183e7fbcf5ffc597`, `dbbf277b9404f7c0b11bdf0c515a724ccced17f8`, `0e6829a562877b6da31bd3ad19ec05be992adef0`, and `6d280a3d95ae180c12324d144aef64ada4c2765c`.
+
+The Phase 2 source diff from the pre-Phase-2 `test` HEAD `cd8c0f20980ad036ee4c1bdc9f68848ad7210129` is limited to:
+- `src/validator.rs`: independent-origin quorum, origin-pool identity, and target-outage category logic with regression tests.
+- `src/observation_v2.rs`: central validator version constant.
+- `src/main.rs`: shared target-outage category classification for HTTP handshake observation and aligned regression expectation.
+- `src/bin/polish_light.rs`: shared target-outage category classification and aligned regression expectations.
+
+#### Verified behavior
+
+- Target health is now evaluated against a minimum quorum of two independent target origins. Two successful origins can establish `Healthy` even when other origins in the pool are unavailable or unknown. A single target, or a pool without a successful quorum and without conclusive all-target unavailability, remains `Unknown`.
+- Origin identity is normalized by scheme, host, and effective port. Different paths on the same origin do not inflate the target count; different ports remain independently testable. The keyed target-pool identity is derived from these normalized origin keys rather than persisting raw target URLs.
+- The target health result remains distinct from candidate/proxy failure. An unavailable target pool is not reported as a hard proxy failure.
+- `TargetRateLimited` is emitted only when every unavailable target origin in the evidence is rate-limited (HTTP 429). A mixed outage, such as a pool containing both 429 and non-rate-limit failures, is classified as `TargetUnavailable`.
+- Observation V2 writers now use validator version `2.1.0`. The Observation V2 schema version and pipeline version are unchanged.
+- Existing consumer eligibility, hard validation requirements, LightGBM training semantics, output formats, subscription paths, schedules, and publication gates were not changed.
+
+#### Exact-SHA verification
+
+Functional CI run `50780492669` on exact source SHA `6d280a3d95ae180c12324d144aef64ada4c2765c` completed successfully:
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --release --all-targets`: passed — 574 tests passed, zero failed, zero ignored; one target contained zero tests.
+- `cargo clippy --release --all-targets -- -D warnings`: passed.
+- `git diff --check` and the CI clean-worktree check: passed.
+- Python suites: 65 tests passed across the six suites (7, 5, 14, 8, 29, and 2 tests).
+- Ruby source syntax, Ruby workflow/validator checks, and pinned-core validation checks passed.
+- Observation V2 runtime-wiring validation passed.
+- All eight consumer-contract golden fixtures passed; Sing-box and Mihomo export validation passed.
+- CI artifact `observation-v2-controlled-50780492669-1`, artifact ID `17428711993`, compressed size 2,931 bytes, retained through `2026-12-28T10:30:15Z`. The artifact is controlled CI evidence, not production telemetry or a measurement of public proxy candidates.
+
+Earlier CI attempts in this increment exposed formatting-only issues and stale test expectations. The final exact-SHA run above includes the formatting corrections and the updated mixed-outage expectations; all required checks then passed. In particular, the mixed-outage fixtures now represent their evidence accurately, while a dedicated validator test continues to verify the all-429 `TargetRateLimited` case.
+
+#### Remaining Phase 2 work
+
+This increment does not complete Phase 2. Remaining work includes:
+1. Preserve typed per-candidate failure diagnostics for DNS, TCP connect, TLS/SNI, authentication, timeout, reset, and protocol-handshake failures instead of collapsing validator errors into generic failures or success-only maps.
+2. Wire actual strict-validation and reconnect stages into the Light path where required, and continue recording stages that are not executed as `NotTested`, never as successful evidence.
+3. Record and validate per-candidate latency, jitter, throughput, sustained-stream, reconnect, timeout, and stability measurements with explicit units, sample counts, and stage provenance.
+4. Add controlled target benchmarks and repeatability/baseline checks; assess threshold behavior and false-positive changes without relaxing consumer or publication gates.
+5. Complete bounded retry/backoff/concurrency/resource-budget tests and protocol/transport coverage, without inferring UDP/QUIC capability from TCP reachability.
+
+#### Rollout decision and protected-branch state
+
+- Phase 0 remains recorded as accepted, subject to final release-time re-verification.
+- Phase 1 remains complete/accepted.
+- Phase 2 is in progress; it is not accepted or complete.
+- Phases 3–8 remain not started.
+- Live `main` HEAD at this audit is `5a34af979d2a49118110c8f3542cde3714654032`, protected. Its latest independent commit is a generated subscription/state snapshot update; no Phase 2 source or workflow changes from this work were applied to `main`.
+- All Phase 2 implementation remains on `test`. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. No subscription names, paths, output formats, or consumer contracts were changed.
+- The all-phases deployment freeze remains ACTIVE. Do not promote any roadmap changes to `main` until Phase 0–8 have each independently passed their acceptance criteria and the final release checklist is explicitly recorded.
+- No local `.git` checkout was available in this environment, so no local branch or working-tree status is claimed. The exact-SHA CI runner clean-worktree check passed.
