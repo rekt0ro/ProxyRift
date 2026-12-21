@@ -5729,20 +5729,22 @@ async fn check_batch_targets(
 
                 if let Some(evidence) = diagnostics.as_deref_mut() {
                     for (config, _) in &batch_entries {
-                        evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
-                            metrics: None,
-                            passed: false,
-                            failure_category: Some(FailureCategory::CoreUnavailable),
-                            attempts: 0,
-                            successes: 0,
-                            bytes_transferred: 0,
-                            duration_ms: 0.0,
-                            reconnect_attempted: false,
-                            reconnect_metrics: None,
-                            reconnect_failure_category: None,
-                            reconnect_bytes_transferred: 0,
-                            reconnect_duration_ms: 0.0,
-                        });
+                        evidence
+                            .entry(config.clone())
+                            .or_insert(CandidateValidationEvidence {
+                                metrics: None,
+                                passed: false,
+                                failure_category: Some(FailureCategory::CoreUnavailable),
+                                attempts: 0,
+                                successes: 0,
+                                bytes_transferred: 0,
+                                duration_ms: 0.0,
+                                reconnect_attempted: false,
+                                reconnect_metrics: None,
+                                reconnect_failure_category: None,
+                                reconnect_bytes_transferred: 0,
+                                reconnect_duration_ms: 0.0,
+                            });
                     }
                 }
                 crate::emit_log_if!(!crate::compact_logs_enabled();
