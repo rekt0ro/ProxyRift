@@ -1617,10 +1617,26 @@ async fn check_batch_targets(
                 .iter()
                 .map(|target| Url::parse(target).map_err(|error| error.to_string()))
                 .collect::<Result<Vec<_>, _>>()?;
-            let pooled = crate::validator::validate_clients_with_target_pool(
-                &clients, &pool_urls, workers, policy,
-            )
-            .await;
+            let candidate_configs = batch_entries
+                .iter()
+                .map(|(config, _)| config.clone())
+                .collect::<Vec<_>>();
+            let pooled = if let Some(evidence) = diagnostics.as_deref_mut() {
+                crate::validator::validate_clients_with_target_pool_detailed(
+                    &clients,
+                    &pool_urls,
+                    workers,
+                    policy,
+                    &candidate_configs,
+                    evidence,
+                )
+                .await
+            } else {
+                crate::validator::validate_clients_with_target_pool(
+                    &clients, &pool_urls, workers, policy,
+                )
+                .await
+            };
 
             if child.try_wait().ok().flatten().is_some() {
                 if batch_entries.len() > 1 {
@@ -2605,6 +2621,83 @@ pub async fn validate_candidates_with_target_pool_once_with_sustained_stream(
             .with_target_pool(),
     )
     .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_target_pool_once_with_sustained_stream_detailed(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    max_latency_ms: f64,
+    segments: usize,
+    minimum_body_bytes: usize,
+    max_idle_gap: Duration,
+    minimum_successful_targets: usize,
+) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    let mut evidence = HashMap::with_capacity(candidates.len());
+    let metrics = validate_candidates_with_targets_policy_and_diagnostics(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_sustained_stream(segments, minimum_body_bytes, max_idle_gap)
+            .with_target_pool(),
+        Some(&mut evidence),
+    )
+    .await?;
+
+    for (config, metrics) in metrics {
+        let entry = evidence
+            .entry(config)
+            .or_insert(CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: metrics.attempts,
+                successes: metrics.successes,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
+            });
+        entry.metrics.get_or_insert_with(|| metrics.clone());
+        entry.passed = true;
+        entry.failure_category = None;
+    }
+
+    for config in candidates {
+        evidence
+            .entry(config.clone())
+            .or_insert(CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: 0,
+                successes: 0,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
+            });
+    }
+
+    Ok(evidence)
 }
 
 pub async fn validate_candidates_with_targets_strict(

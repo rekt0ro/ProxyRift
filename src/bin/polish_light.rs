@@ -15,7 +15,7 @@ use proxyrift::observation_v2::{
 use proxyrift::singbox::{
     validate_candidates_with_target_once_detailed as validate_singbox_target_once_detailed,
     validate_candidates_with_target_pool_once_with_minimum_body_detailed as validate_singbox_target_pool_once_with_minimum_body_detailed,
-    validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
+    validate_candidates_with_target_pool_once_with_sustained_stream_detailed as validate_singbox_target_pool_once_with_sustained_stream_detailed,
     validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,
 };
 use proxyrift::validator::{
@@ -23,7 +23,7 @@ use proxyrift::validator::{
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body_detailed as validate_xray_target_pool_once_with_minimum_body_detailed,
     validate_candidates_with_target_once_detailed as validate_xray_target_once_detailed,
-    validate_candidates_with_target_pool_once_with_sustained_stream,
+    validate_candidates_with_target_pool_once_with_sustained_stream_detailed as validate_xray_target_pool_once_with_sustained_stream_detailed,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
     write_lines, CandidateValidationEvidence, ProbeAttemptEvidence, ProxyMetrics,
     TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
@@ -1338,6 +1338,7 @@ async fn write_observation_v2_and_adapt_rows(
     global_metadata: &HashMap<String, ProxyMetrics>,
     precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1668,6 +1669,27 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stream_record);
 
+        if let Some(evidence) = stream_observation_evidence.get(config) {
+            if append_light_probe_attempt_observations(
+                &store,
+                &mut records,
+                config,
+                source_identity,
+                &run_id,
+                observed_at,
+                backend,
+                evidence,
+                ObservationStage::SustainedStream9MiB,
+                Some(ProbeProfile::SustainedStream9MiB),
+                probe_vantage.as_ref(),
+            )
+            .is_err()
+            {
+                println!("[WARN] [Observation V2] Could not normalize per-attempt Light sustained-stream evidence; retaining the existing training path.");
+                return None;
+            }
+        }
+
         let reconnect_stage =
             classify_candidate_validation_stage(strict_evidence, &strict_target_health, true);
         let reconnect_metrics =
@@ -1859,6 +1881,7 @@ async fn persist_light_result(
     global_metadata: &HashMap<String, ProxyMetrics>,
     precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1879,6 +1902,7 @@ async fn persist_light_result(
         global_metadata,
         precheck_observation_evidence,
         stability_observation_evidence,
+        stream_observation_evidence,
         strict_observation_evidence,
         precheck_tested,
         precheck_reused,
@@ -2719,7 +2743,13 @@ async fn validate_light_transfer_batch(
     candidates: &[String],
     workers: usize,
     target: &str,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<
+    (
+        HashMap<String, ProxyMetrics>,
+        HashMap<String, CandidateValidationEvidence>,
+    ),
+    String,
+> {
     let mut singbox_candidates = Vec::new();
     let mut xray_candidates = Vec::new();
     let mut fallback_candidates = Vec::new();
@@ -2744,7 +2774,7 @@ async fn validate_light_transfer_batch(
         if singbox_validation_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_singbox_target_pool_once_with_sustained_stream(
+            validate_singbox_target_pool_once_with_sustained_stream_detailed(
                 singbox,
                 &singbox_validation_candidates,
                 &targets,
@@ -2764,7 +2794,7 @@ async fn validate_light_transfer_batch(
         if xray_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_candidates_with_target_pool_once_with_sustained_stream(
+            validate_xray_target_pool_once_with_sustained_stream_detailed(
                 xray,
                 &xray_candidates,
                 &targets,
@@ -2783,21 +2813,27 @@ async fn validate_light_transfer_batch(
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
 
-    let singbox_metadata = match singbox_result {
-        Ok(metadata) => metadata,
+    let singbox_evidence = match singbox_result {
+        Ok(evidence) => evidence,
         Err(error) => {
             println!("[WARN] Sing-box sustained transfer failed for this batch; preserving Xray results: {error}");
             HashMap::new()
         }
     };
 
-    let mut xray_metadata = match xray_result {
-        Ok(metadata) => metadata,
+    let xray_evidence = match xray_result {
+        Ok(evidence) => evidence,
         Err(error) => {
             println!("[WARN] Xray sustained transfer failed for this batch; preserving sing-box results: {error}");
             HashMap::new()
         }
     };
+
+    let singbox_metadata = light_metadata_from_validation_evidence(&singbox_evidence);
+    let mut xray_metadata = light_metadata_from_validation_evidence(&xray_evidence);
+    let mut observation_evidence = HashMap::new();
+    merge_light_validation_evidence(&mut observation_evidence, singbox_evidence)?;
+    merge_light_validation_evidence(&mut observation_evidence, xray_evidence)?;
 
     let fallback_retry = fallback_candidates
         .into_iter()
@@ -2805,7 +2841,7 @@ async fn validate_light_transfer_batch(
         .collect::<Vec<_>>();
 
     if !fallback_retry.is_empty() {
-        match validate_candidates_with_target_pool_once_with_sustained_stream(
+        match validate_xray_target_pool_once_with_sustained_stream_detailed(
             xray,
             &fallback_retry,
             &targets,
@@ -2820,7 +2856,10 @@ async fn validate_light_transfer_batch(
         )
         .await
         {
-            Ok(fallback_xray) => xray_metadata.extend(fallback_xray),
+            Ok(fallback_xray) => {
+                xray_metadata.extend(light_metadata_from_validation_evidence(&fallback_xray));
+                merge_light_validation_evidence(&mut observation_evidence, fallback_xray)?;
+            }
             Err(error) => println!(
                 "[WARN] Xray sustained fallback failed for {} candidates: {error}",
                 fallback_retry.len()
@@ -2828,7 +2867,10 @@ async fn validate_light_transfer_batch(
         }
     }
 
-    Ok(singbox_qualified_metadata(xray_metadata, singbox_metadata))
+    Ok((
+        singbox_qualified_metadata(xray_metadata, singbox_metadata),
+        observation_evidence,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3361,6 +3403,7 @@ async fn run_transfer_gate_consumer(
     mut stability_receiver: tokio::sync::mpsc::UnboundedReceiver<Vec<String>>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
+    stream_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     repeat_candidate_fingerprints: &HashSet<String>,
     recent_families: &HashSet<String>,
     publication_target_reached: Arc<AtomicBool>,
@@ -3653,8 +3696,8 @@ async fn run_transfer_gate_consumer(
             result,
         ) in results
         {
-            let metadata = match result {
-                Ok(metadata) => metadata,
+            let (metadata, batch_evidence) = match result {
+                Ok(result) => result,
                 Err(error) => {
                     if fatal_error.is_none() {
                         fatal_error = Some(error);
@@ -3663,6 +3706,7 @@ async fn run_transfer_gate_consumer(
                 }
             };
 
+            merge_light_validation_evidence(stream_observation_evidence, batch_evidence)?;
             let batch_passed = metadata.len();
             transfer_verified.extend(metadata);
             transfer_tested_count.store(transfer_tested.len(), Ordering::Relaxed);
@@ -3824,6 +3868,7 @@ struct TransferGateSnapshot {
     stability_verified: HashMap<String, ProxyMetrics>,
     stability_tested: HashSet<String>,
     stability_observation_evidence: HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: HashMap<String, CandidateValidationEvidence>,
     transfer_verified: HashMap<String, ProxyMetrics>,
     transfer_tested: HashSet<String>,
 }
@@ -3836,6 +3881,7 @@ struct TransferGateRequest {
     stability_verified: HashMap<String, ProxyMetrics>,
     stability_tested: HashSet<String>,
     stability_observation_evidence: HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: HashMap<String, CandidateValidationEvidence>,
     transfer_verified: HashMap<String, ProxyMetrics>,
     transfer_tested: HashSet<String>,
     global_positions: HashMap<String, usize>,
@@ -3856,6 +3902,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
         let mut stability_verified = request.stability_verified;
         let mut stability_tested = request.stability_tested;
         let mut stability_observation_evidence = request.stability_observation_evidence;
+        let mut stream_observation_evidence = request.stream_observation_evidence;
         let mut transfer_verified = request.transfer_verified;
         let mut transfer_tested = request.transfer_tested;
 
@@ -3867,6 +3914,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
             &mut stability_verified,
             &mut stability_tested,
             &mut stability_observation_evidence,
+            &mut stream_observation_evidence,
             &mut transfer_verified,
             &mut transfer_tested,
             &request.global_positions,
@@ -3885,6 +3933,7 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
             stability_verified,
             stability_tested,
             stability_observation_evidence,
+            stream_observation_evidence,
             transfer_verified,
             transfer_tested,
         })
@@ -3896,12 +3945,14 @@ fn apply_transfer_gate_snapshot(
     stability_verified: &mut HashMap<String, ProxyMetrics>,
     stability_tested: &mut HashSet<String>,
     stability_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
 ) {
     *stability_verified = snapshot.stability_verified;
     *stability_tested = snapshot.stability_tested;
     *stability_observation_evidence = snapshot.stability_observation_evidence;
+    *stream_observation_evidence = snapshot.stream_observation_evidence;
     *transfer_verified = snapshot.transfer_verified;
     *transfer_tested = snapshot.transfer_tested;
 }
@@ -3915,6 +3966,7 @@ async fn fill_transfer_gate(
     stability_verified: &mut HashMap<String, ProxyMetrics>,
     stability_tested: &mut HashSet<String>,
     stability_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
+    stream_observation_evidence: &mut HashMap<String, CandidateValidationEvidence>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
     global_positions: &HashMap<String, usize>,
@@ -3972,6 +4024,7 @@ async fn fill_transfer_gate(
         stability_receiver,
         &mut transfer_verified_state,
         &mut transfer_tested_state,
+        stream_observation_evidence,
         repeat_candidate_fingerprints,
         recent_families,
         publication_target_reached.clone(),
@@ -5481,6 +5534,8 @@ async fn main() -> Result<(), String> {
     let mut transfer_tested = HashSet::<String>::new();
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
+    let mut stream_observation_evidence =
+        HashMap::<String, CandidateValidationEvidence>::new();
     let mut strict_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut strict_observation_remaining = STRICT_OBSERVATION_BUDGET;
 
@@ -5885,6 +5940,7 @@ async fn main() -> Result<(), String> {
                     stability_verified: stability_verified.clone(),
                     stability_tested: stability_tested.clone(),
                     stability_observation_evidence: stability_observation_evidence.clone(),
+                    stream_observation_evidence: stream_observation_evidence.clone(),
                     transfer_verified: transfer_verified.clone(),
                     transfer_tested: transfer_tested.clone(),
                     global_positions: global_positions.clone(),
@@ -6076,6 +6132,7 @@ async fn main() -> Result<(), String> {
             &mut stability_verified,
             &mut stability_tested,
             &mut stability_observation_evidence,
+            &mut stream_observation_evidence,
             &mut transfer_verified,
             &mut transfer_tested,
         );
@@ -6095,6 +6152,7 @@ async fn main() -> Result<(), String> {
         &mut stability_verified,
         &mut stability_tested,
         &mut stability_observation_evidence,
+        &mut stream_observation_evidence,
         &mut transfer_verified,
         &mut transfer_tested,
         &global_positions,
@@ -6310,6 +6368,7 @@ async fn main() -> Result<(), String> {
         &global_metadata,
         &precheck_observation_evidence,
         &stability_observation_evidence,
+        &stream_observation_evidence,
         &strict_observation_evidence,
         &precheck_tested,
         &precheck_reused,
@@ -8917,10 +8976,69 @@ mod tests {
         )
         .unwrap();
 
+        let stream_attempt_config =
+            "socks5://stream-user:stream-password@stream-proxy-secret.invalid:1080?token=stream-token";
+        let stream_attempt_evidence = CandidateValidationEvidence {
+            metrics: None,
+            passed: true,
+            failure_category: None,
+            attempts: 2,
+            successes: 1,
+            bytes_transferred: 9_437_184,
+            duration_ms: 6_500.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+            probe_attempts: vec![
+                ProbeAttemptEvidence {
+                    attempt_index: 1,
+                    target:
+                        "https://stream-pass-secret.invalid/9MiB?key=raw-stream-pass-token"
+                            .to_string(),
+                    reconnect: false,
+                    passed: true,
+                    failure_category: None,
+                    latency_ms: Some(6_000.0),
+                    bytes_transferred: 9_437_184,
+                    duration_ms: 6_000.0,
+                },
+                ProbeAttemptEvidence {
+                    attempt_index: 2,
+                    target:
+                        "https://stream-fail-secret.invalid/9MiB?key=raw-stream-fail-token"
+                            .to_string(),
+                    reconnect: false,
+                    passed: false,
+                    failure_category: Some(FailureCategory::MeasurementIncomplete),
+                    latency_ms: None,
+                    bytes_transferred: 0,
+                    duration_ms: 500.0,
+                },
+            ],
+        };
+        let mut stream_attempt_records = Vec::new();
+        super::append_light_probe_attempt_observations(
+            &store,
+            &mut stream_attempt_records,
+            stream_attempt_config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            &stream_attempt_evidence,
+            ObservationStage::SustainedStream9MiB,
+            Some(ProbeProfile::SustainedStream9MiB),
+            None,
+        )
+        .unwrap();
+
         let mut all_records = records.clone();
         all_records.extend(attempt_records);
         all_records.extend(precheck_attempt_records);
         all_records.extend(stability_attempt_records);
+        all_records.extend(stream_attempt_records);
         all_records.extend([
             unknown,
             not_tested,
@@ -8929,10 +9047,10 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 19);
+        assert_eq!(store.append(all_records, now).unwrap(), 21);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 19);
+        assert_eq!(stored.len(), 21);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
@@ -8964,6 +9082,7 @@ mod tests {
             .find(|record| {
                 record.stage == ObservationStage::SustainedStream9MiB
                     && record.outcome == ObservationOutcome::Pass
+                    && record.attempt_index == 0
             })
             .unwrap();
         assert_eq!(stream_record.target_count, Some(1));
@@ -9131,6 +9250,52 @@ mod tests {
                     .key()
                     .target_fingerprint(
                         "https://stability-pass-secret.invalid/1MiB?key=raw-stability-pass-token"
+                    )
+                    .unwrap()
+            )
+        );
+
+        let stream_fingerprint = store.key().candidate_fingerprint(stream_attempt_config);
+        let stream_attempt_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint == stream_fingerprint && record.attempt_index > 0
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(stream_attempt_records.len(), 2);
+        let stream_pass = stream_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 1)
+            .unwrap();
+        assert_eq!(stream_pass.stage, ObservationStage::SustainedStream9MiB);
+        assert_eq!(
+            stream_pass.probe_profile,
+            Some(ProbeProfile::SustainedStream9MiB)
+        );
+        assert_eq!(stream_pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(stream_pass.bytes_transferred, Some(9_437_184));
+        let stream_fail = stream_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 2)
+            .unwrap();
+        assert_eq!(stream_fail.stage, ObservationStage::SustainedStream9MiB);
+        assert_eq!(
+            stream_fail.probe_profile,
+            Some(ProbeProfile::SustainedStream9MiB)
+        );
+        assert_eq!(stream_fail.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            stream_fail.failure_category,
+            Some(FailureCategory::MeasurementIncomplete)
+        );
+        assert_eq!(stream_fail.bytes_transferred, Some(0));
+        assert_eq!(
+            stream_pass.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(
+                        "https://stream-pass-secret.invalid/9MiB?key=raw-stream-pass-token"
                     )
                     .unwrap()
             )
@@ -9330,6 +9495,14 @@ mod tests {
             "raw-stability-pass-token",
             "stability-fail-secret.invalid",
             "raw-stability-fail-token",
+            "stream-user",
+            "stream-password",
+            "stream-token",
+            "stream-proxy-secret.invalid",
+            "stream-pass-secret.invalid",
+            "raw-stream-pass-token",
+            "stream-fail-secret.invalid",
+            "raw-stream-fail-token",
         ] {
             assert!(!serialized.contains(secret));
             assert!(!store_contents.contains(secret));
@@ -9366,6 +9539,11 @@ mod tests {
                 "raw-stability-pass-token",
                 "stability-fail-secret.invalid",
                 "raw-stability-fail-token",
+                "stream-proxy-secret.invalid",
+                "stream-pass-secret.invalid",
+                "raw-stream-pass-token",
+                "stream-fail-secret.invalid",
+                "raw-stream-fail-token",
             ] {
                 assert!(!artifact_contents.contains(secret));
             }
