@@ -1,8 +1,7 @@
 use crate::observation_v2::FailureCategory;
 use crate::validator::{
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
-    read_response_body_at_least, read_response_body_at_least_with_max_idle,
-    read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
+    read_response_body_at_least, read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
     target_is_rate_limited, uses_udp_transport, CandidateValidationEvidence,
     ProbeError, ProxyMetrics, ValidationPolicy,
     GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
@@ -20,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::net::IpAddr;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use url::Url;
@@ -1372,44 +1371,6 @@ async fn request_url(
                 .to_string(),
         );
     }
-
-    Ok(crate::validator::ProbeSample {
-        latency_ms: started.elapsed().as_secs_f64() * 1000.0,
-        bytes: body.len(),
-    })
-}
-
-async fn request_url_sustained(
-    client: &Client,
-    url: &str,
-    segments: usize,
-    minimum_body_bytes: usize,
-    max_idle_gap: Duration,
-) -> Result<crate::validator::ProbeSample, String> {
-    let started = std::time::Instant::now();
-    let required_bytes = crate::validator::minimum_probe_body_bytes_for_target(
-        url,
-        segments.max(1).saturating_mul(minimum_body_bytes),
-    );
-
-    let mut request = client.get(url);
-    request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|error| error.to_string())?;
-
-    if response.status().as_u16() == 429 {
-        record_target_rate_limit(url);
-        return Err("target returned HTTP 429".to_string());
-    }
-
-    if !response.status().is_success() || !valid_probe_status(url, response.status().as_u16()) {
-        return Err(format!("target returned HTTP {}", response.status()));
-    }
-
-    let body = read_response_body_at_least_with_max_idle(response, required_bytes, max_idle_gap)
-        .await
-        .map_err(|_| {
-            "response body stalled or was shorter than the required continuous stream".to_string()
-        })?;
 
     Ok(crate::validator::ProbeSample {
         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
