@@ -4726,7 +4726,7 @@ async fn validate_light_strict_batch(
         {
             Ok(values) => {
                 for (config, value) in values {
-                    let replace = evidence.get(&config).map_or(true, |current| {
+                    let replace = evidence.get(&config).is_none_or(|current| {
                         (value.passed, value.successes, value.attempts)
                             > (current.passed, current.successes, current.attempts)
                     });
