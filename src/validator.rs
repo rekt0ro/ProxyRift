@@ -503,9 +503,7 @@ pub(crate) fn classify_probe_failure_message(message: &str) -> FailureCategory {
         || message.contains("failed to lookup")
     {
         FailureCategory::DnsFailure
-    } else if message.contains("connection refused")
-        || message.contains("actively refused")
-    {
+    } else if message.contains("connection refused") || message.contains("actively refused") {
         FailureCategory::ConnectionRefused
     } else if message.contains("certificate")
         || message.contains("tls")
