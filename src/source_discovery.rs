@@ -4677,7 +4677,10 @@ mod tests {
                     .and_then(Value::as_object_mut)
                     .expect("source record");
                 record.insert("transport_tested_last_run".into(), Value::from(tested));
-                record.insert("transport_reachable_last_run".into(), Value::from(reachable));
+                record.insert(
+                    "transport_reachable_last_run".into(),
+                    Value::from(reachable),
+                );
             }
             if index == 3 {
                 registry
