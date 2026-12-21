@@ -5379,17 +5379,17 @@ pub async fn validate_candidates_with_targets_strict_detailed(
         let entry = evidence
             .entry(config)
             .or_insert(CandidateValidationEvidence {
-            metrics: None,
-            passed: false,
-            failure_category: Some(FailureCategory::Unknown),
-            attempts: metrics.attempts,
-            successes: metrics.successes,
-            bytes_transferred: 0,
-            duration_ms: 0.0,
-            reconnect_attempted: false,
-            reconnect_metrics: None,
-            reconnect_failure_category: None,
-        });
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: metrics.attempts,
+                successes: metrics.successes,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+            });
         entry.metrics = Some(metrics.clone());
         entry.passed = true;
         entry.failure_category = None;
@@ -5401,17 +5401,17 @@ pub async fn validate_candidates_with_targets_strict_detailed(
         evidence
             .entry(config.clone())
             .or_insert(CandidateValidationEvidence {
-            metrics: None,
-            passed: false,
-            failure_category: Some(FailureCategory::MalformedConfig),
-            attempts: 0,
-            successes: 0,
-            bytes_transferred: 0,
-            duration_ms: 0.0,
-            reconnect_attempted: false,
-            reconnect_metrics: None,
-            reconnect_failure_category: None,
-        });
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::MalformedConfig),
+                attempts: 0,
+                successes: 0,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+            });
     }
 
     Ok(evidence)
