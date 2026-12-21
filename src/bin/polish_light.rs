@@ -1932,6 +1932,7 @@ async fn persist_light_result(
         &strict_passed,
         stream_tested,
         &stream_passed,
+        selected,
     ) {
         println!("[WARN] [Source quality] Failed to persist Light feedback: {error}");
     }

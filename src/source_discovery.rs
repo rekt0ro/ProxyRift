@@ -52,6 +52,7 @@ const MAX_NEW_ACTIVE_SOURCES_PER_REPO: usize = 8;
 const README_CANDIDATE_PRIORITY: u8 = 100;
 const TREE_CANDIDATE_PRIORITY: u8 = 50;
 const TREE_EXPLORATION_DIVISOR: usize = 5;
+const MAX_NEW_ACTIVE_FAMILY_PERCENT: usize = 40;
 const MAX_GITHUB_SEARCH_REQUESTS_PER_RUN: usize = 16;
 const GITHUB_SEARCH_MIN_INTERVAL_MS: u64 = 1_200;
 const GITHUB_SEARCH_MAX_INTERVAL_MS: u64 = 8_000;
@@ -60,6 +61,7 @@ const GITHUB_SEARCH_FRESH_DAYS: u64 = 120;
 const SELF_REPOSITORY: &str = "rekt0ro/proxyrift";
 
 const SEARCH_SORTS: [&str; 2] = ["updated", "stars"];
+const SEARCH_QUERIES_PER_SET: usize = 16;
 const SEARCH_QUERY_SET_NAMES: [&str; 5] = [
     "protocol",
     "sources",
@@ -174,14 +176,45 @@ fn search_query_set_for_run(run_number: Option<u64>, now: u64) -> usize {
         .unwrap_or((now / 3_600) % SEARCH_QUERY_SETS.len() as u64) as usize
 }
 
-fn search_strategy_for_run(run_number: Option<u64>, now: u64) -> (&'static str, usize) {
-    let query_set = search_query_set_for_run(run_number, now);
-    let sort = if query_set == 2 {
-        "updated"
-    } else {
-        search_sort_for_run(run_number, now)
-    };
-    (sort, query_set)
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SearchRequest {
+    query_set: usize,
+    query_index: usize,
+    sort: &'static str,
+}
+
+fn search_schedule_for_run(run_number: Option<u64>, now: u64) -> Vec<SearchRequest> {
+    let run = run_number.unwrap_or(now / 3_600);
+    let start_lens = search_query_set_for_run(Some(run), now);
+    let rotating_sort = search_sort_for_run(Some(run), now);
+    let mut schedule = Vec::with_capacity(MAX_GITHUB_SEARCH_REQUESTS_PER_RUN);
+
+    for round in 0..3usize {
+        for offset in 0..SEARCH_QUERY_SET_NAMES.len() {
+            let query_set = (start_lens + offset) % SEARCH_QUERY_SET_NAMES.len();
+            let query_index = ((run.wrapping_mul(3) as usize)
+                .wrapping_add(round)
+                .wrapping_add(query_set * 7))
+                % SEARCH_QUERIES_PER_SET;
+            schedule.push(SearchRequest {
+                query_set,
+                query_index,
+                sort: if query_set == 2 { "updated" } else { rotating_sort },
+            });
+        }
+    }
+
+    let query_index = ((run.wrapping_mul(3) as usize)
+        .wrapping_add(3)
+        .wrapping_add(start_lens * 7))
+        % SEARCH_QUERIES_PER_SET;
+    schedule.push(SearchRequest {
+        query_set: start_lens,
+        query_index,
+        sort: if start_lens == 2 { "updated" } else { rotating_sort },
+    });
+
+    schedule
 }
 
 fn unix_days_to_ymd(days_since_epoch: i64) -> (i64, u32, u32) {
@@ -482,13 +515,24 @@ impl Registry {
                 .and_then(Value::as_u64)
                 .unwrap_or_default();
 
+            if record.get("permanently_failed").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+
+            let manual_override = source_manual_override(record);
             if (failures >= MAX_FAILURE_STREAK || empty_streak >= MAX_EMPTY_STREAK)
                 && !recoverable.contains(url)
+                && !manual_override
             {
                 continue;
             }
 
+            if !manual_override && source_quality_quarantined(record) {
+                continue;
+            }
+
             if !recoverable.contains(url)
+                && !manual_override
                 && record
                     .get("transport_reachable_last_run")
                     .and_then(Value::as_u64)
@@ -510,9 +554,16 @@ impl Registry {
         }
 
         checked.sort_by(|a, b| {
-            b.1.total_cmp(&a.1)
-                .then_with(|| a.2.cmp(&b.2))
-                .then_with(|| a.0.cmp(&b.0))
+            match (a.1, b.1) {
+                (Some(left), Some(right)) => right
+                    .rank_score()
+                    .total_cmp(&left.rank_score()),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.0.cmp(&b.0))
         });
         unchecked.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -608,6 +659,8 @@ impl Registry {
                     .map(|(tested, _)| tested)
                     .unwrap_or(configs_last_run);
                 let effective_yield = source_selection_score(record)
+                    .map(SourceSelectionScore::rank_score)
+                    .unwrap_or_default()
                     .mul_add(transport_tested as f64, 0.0)
                     .round()
                     .clamp(0.0, u64::MAX as f64) as u64;
@@ -647,7 +700,10 @@ impl Registry {
         url: &str,
         recoverable: &HashSet<String>,
     ) -> bool {
-        if recoverable.contains(url) {
+        if record.get("permanently_failed").and_then(Value::as_bool) == Some(true) {
+            return false;
+        }
+        if recoverable.contains(url) || source_manual_override(record) {
             return true;
         }
 
@@ -951,24 +1007,18 @@ impl Registry {
         }
     }
 
-    fn quarantined_sources(&self) -> usize {
-        self.sources()
-            .values()
-            .filter(|record| {
-                let failure_streak = record
-                    .get("failure_streak")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
-                let empty_streak = record
-                    .get("empty_streak")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
+    fn quarantine_reason_counts(&self, now: u64) -> HashMap<&'static str, usize> {
+        let mut counts = HashMap::new();
+        for record in self.sources().values() {
+            if let Some(reason) = source_quarantine_reason(record, now) {
+                *counts.entry(reason).or_default() += 1;
+            }
+        }
+        counts
+    }
 
-                failure_streak >= MAX_FAILURE_STREAK
-                    || empty_streak >= MAX_EMPTY_STREAK
-                    || source_quality_quarantined(record)
-            })
-            .count()
+    fn quarantined_sources(&self) -> usize {
+        self.quarantine_reason_counts(unix_now()).values().sum()
     }
 
     fn prune(&mut self, limit: usize, protected: &HashSet<String>) -> usize {
@@ -991,26 +1041,62 @@ impl Registry {
                     .get("last_success")
                     .and_then(Value::as_u64)
                     .unwrap_or_default();
-                let last_checked = record
-                    .get("last_checked")
+                let first_seen = record
+                    .get("first_seen")
                     .and_then(Value::as_u64)
                     .unwrap_or_default();
+                let configs_total = record
+                    .get("configs_total")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+                let successes = record
+                    .get("successes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+                let attributed_usable = record
+                    .get("usable_attributed_pass_total")
+                    .and_then(Value::as_f64)
+                    .unwrap_or_default();
+                let attributed_selected = record
+                    .get("published_attributed_selected_total")
+                    .and_then(Value::as_f64)
+                    .unwrap_or_default();
+                let score = source_selection_score(record)
+                    .map(SourceSelectionScore::rank_score)
+                    .unwrap_or_default();
 
-                (url.clone(), last_discovered, last_success, last_checked)
+                (
+                    url.clone(),
+                    source_retention_tier(record),
+                    score,
+                    attributed_usable,
+                    attributed_selected,
+                    configs_total,
+                    successes,
+                    last_success,
+                    last_discovered,
+                    first_seen,
+                )
             })
             .collect::<Vec<_>>();
 
         candidates.sort_by(|a, b| {
             b.1.cmp(&a.1)
-                .then_with(|| b.2.cmp(&a.2))
-                .then_with(|| b.3.cmp(&a.3))
+                .then_with(|| b.2.total_cmp(&a.2))
+                .then_with(|| b.3.total_cmp(&a.3))
+                .then_with(|| b.4.total_cmp(&a.4))
+                .then_with(|| b.5.cmp(&a.5))
+                .then_with(|| b.6.cmp(&a.6))
+                .then_with(|| b.7.cmp(&a.7))
+                .then_with(|| b.8.cmp(&a.8))
+                .then_with(|| a.9.cmp(&b.9))
                 .then_with(|| a.0.cmp(&b.0))
         });
 
         let keep = candidates
             .into_iter()
             .take(removable.saturating_sub(source_count.saturating_sub(limit)))
-            .map(|(url, _, _, _)| url)
+            .map(|(url, _, _, _, _, _, _, _, _, _)| url)
             .collect::<HashSet<_>>();
 
         let before = self.sources().len();
@@ -1071,12 +1157,82 @@ fn source_has_meaningful_transport_history(record: &Value) -> bool {
     })
 }
 
-fn source_selection_score(record: &Value) -> f64 {
-    let transport_tested = record
-        .get("transport_tested_last_run")
-        .and_then(Value::as_u64)
-        .or_else(|| record.get("configs_last_run").and_then(Value::as_u64))
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SourceSelectionScore {
+    lower_bound: f64,
+    confidence: f64,
+    evidence_samples: f64,
+}
+
+impl SourceSelectionScore {
+    fn rank_score(self) -> f64 {
+        (self.lower_bound * self.confidence).clamp(0.0, 1.0)
+    }
+}
+
+fn wilson_lower_bound(successes: f64, samples: f64) -> Option<f64> {
+    if !samples.is_finite() || samples <= 0.0 || !successes.is_finite() {
+        return None;
+    }
+
+    let samples = samples.max(0.0);
+    let proportion = successes.clamp(0.0, samples) / samples;
+    let z_squared = 1.96_f64.powi(2);
+    let denominator = 1.0 + z_squared / samples;
+    let center = proportion + z_squared / (2.0 * samples);
+    let margin = 1.96
+        * ((proportion * (1.0 - proportion) / samples)
+            + (z_squared / (4.0 * samples.powi(2))))
+            .sqrt();
+
+    Some(((center - margin) / denominator).clamp(0.0, 1.0))
+}
+
+fn source_metric(
+    weight: f64,
+    successes: f64,
+    samples: f64,
+) -> Option<(f64, f64, f64)> {
+    let lower_bound = wilson_lower_bound(successes, samples)?;
+    Some((weight, lower_bound, samples))
+}
+
+fn source_selection_score(record: &Value) -> Option<SourceSelectionScore> {
+    let mut metrics = Vec::with_capacity(5);
+
+    let usable_tested = record
+        .get("usable_attributed_tested_total")
+        .and_then(Value::as_f64)
+        .or_else(|| record.get("usable_attributed_tested_last_run").and_then(Value::as_f64))
         .unwrap_or_default();
+    let usable_passed = record
+        .get("usable_attributed_pass_total")
+        .and_then(Value::as_f64)
+        .or_else(|| record.get("usable_attributed_pass_last_run").and_then(Value::as_f64))
+        .unwrap_or_default();
+    if let Some(metric) = source_metric(0.25, usable_passed, usable_tested) {
+        metrics.push(metric);
+    }
+
+    let published_selected = record
+        .get("published_attributed_selected_total")
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            record
+                .get("published_attributed_selected_last_run")
+                .and_then(Value::as_f64)
+        })
+        .unwrap_or_default();
+    if let Some(metric) = source_metric(0.35, published_selected, usable_tested) {
+        metrics.push(metric);
+    }
+
+    if let Some((tested, reachable)) = source_transport_stats(record) {
+        if let Some(metric) = source_metric(0.20, reachable as f64, tested as f64) {
+            metrics.push(metric);
+        }
+    }
+
     let successes = record
         .get("successes")
         .and_then(Value::as_u64)
@@ -1089,50 +1245,118 @@ fn source_selection_score(record: &Value) -> f64 {
         .get("empty_runs")
         .and_then(Value::as_u64)
         .unwrap_or_default();
-    let total_runs = successes
+    let fetch_samples = successes
         .saturating_add(failures)
         .saturating_add(empty_runs);
-    let reliability = if total_runs == 0 {
-        0.5
-    } else {
-        successes as f64 / total_runs as f64
-    };
-
-    let Some(reachable) = record
-        .get("transport_reachable_last_run")
-        .and_then(Value::as_u64)
-    else {
-        return 0.05 * reliability;
-    };
-
-    if transport_tested == 0 {
-        return 0.0;
+    if let Some(metric) = source_metric(0.10, successes as f64, fetch_samples as f64) {
+        metrics.push(metric);
     }
 
-    let transport_rate = (reachable as f64 / transport_tested as f64).clamp(0.0, 1.0);
+    let strict_tested = record
+        .get("strict_tested_last_run")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let strict_passed = record
+        .get("strict_pass_last_run")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    if let Some(metric) = source_metric(0.10, strict_passed as f64, strict_tested as f64) {
+        metrics.push(metric);
+    }
 
-    let strict_rate = match (
-        record.get("strict_tested_last_run").and_then(Value::as_u64),
-        record.get("strict_pass_last_run").and_then(Value::as_u64),
-    ) {
-        (Some(tested), Some(passed)) if tested > 0 => (passed as f64 + 1.0) / (tested as f64 + 2.0),
-        _ => 0.5,
-    };
+    if metrics.is_empty() {
+        return None;
+    }
 
-    let transfer_rate = match (
-        record
-            .get("transfer_tested_last_run")
-            .and_then(Value::as_u64),
-        record.get("transfer_pass_last_run").and_then(Value::as_u64),
-    ) {
-        (Some(tested), Some(passed)) if tested > 0 => (passed as f64 + 1.0) / (tested as f64 + 2.0),
-        _ => 0.5,
-    };
+    let weight_total = metrics.iter().map(|metric| metric.0).sum::<f64>();
+    let lower_bound = metrics
+        .iter()
+        .map(|(weight, rate, _)| weight * rate)
+        .sum::<f64>()
+        / weight_total;
+    let confidence = metrics
+        .iter()
+        .map(|(weight, _, samples)| weight * (samples / (samples + 20.0)))
+        .sum::<f64>()
+        / weight_total;
+    let evidence_samples = metrics.iter().map(|metric| metric.2).sum();
+    Some(SourceSelectionScore {
+        lower_bound,
+        confidence,
+        evidence_samples,
+    })
+}
 
-    let downstream_quality =
-        (transport_rate * 0.65) + (strict_rate * 0.25) + (transfer_rate * 0.10);
+fn source_retention_tier(record: &Value) -> u8 {
+    let successes = record
+        .get("successes")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let configs_total = record
+        .get("configs_total")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
 
-    (downstream_quality * reliability).clamp(0.0, 1.0)
+    if successes >= MIN_PROVEN_SUCCESSFUL_RUNS
+        && source_has_meaningful_transport_history(record)
+    {
+        2
+    } else if successes >= MIN_PROVEN_SUCCESSFUL_RUNS
+        && configs_total >= MIN_PROVEN_CONFIGS_LAST_RUN
+    {
+        1
+    } else {
+        0
+    }
+}
+
+fn source_manual_override(record: &Value) -> bool {
+    record.get("manual_override").and_then(Value::as_bool) == Some(true)
+}
+
+fn source_quarantine_reason(record: &Value, now: u64) -> Option<&'static str> {
+    if record.get("permanently_failed").and_then(Value::as_bool) == Some(true)
+        || record
+            .get("not_found_streak")
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+            >= MAX_CONSECUTIVE_NOT_FOUND
+    {
+        return Some("not_found");
+    }
+
+    if source_manual_override(record) {
+        return None;
+    }
+
+    if record
+        .get("failure_streak")
+        .and_then(Value::as_u64)
+        .unwrap_or_default()
+        >= MAX_FAILURE_STREAK
+    {
+        return Some("repeated_fetch_failure");
+    }
+
+    if record
+        .get("empty_streak")
+        .and_then(Value::as_u64)
+        .unwrap_or_default()
+        >= MAX_EMPTY_STREAK
+    {
+        return Some("repeated_empty");
+    }
+
+    if source_quality_quarantined(record) {
+        let last_checked = record.get("last_checked").and_then(Value::as_u64);
+        if last_checked.is_none_or(|checked| {
+            now.saturating_sub(checked) < QUALITY_RETRY_COOLDOWN_SECS
+        }) {
+            return Some("low_quality");
+        }
+    }
+
+    None
 }
 
 fn source_quality_quarantined(record: &Value) -> bool {
@@ -1221,11 +1445,121 @@ pub async fn record_transport_results(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SourceYieldStats {
+    tested: u64,
+    passed: u64,
+    attributed_tested: f64,
+    attributed_passed: f64,
+    exclusive_passed: u64,
+    shared_passed: u64,
+    selected: u64,
+    attributed_selected: f64,
+    exclusive_selected: u64,
+    shared_selected: u64,
+}
+
+fn source_urls_for_config(source_map: &Map<String, Value>, config: &str) -> Vec<String> {
+    let Some(Value::Array(sources)) = source_map.get(config) else {
+        return Vec::new();
+    };
+
+    let mut seen = HashSet::new();
+    sources
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|source| !source.trim().is_empty())
+        .filter(|source| seen.insert((*source).to_string()))
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn source_yield_stats(
+    source_map: &Map<String, Value>,
+    tested: &HashSet<String>,
+    passed: &HashSet<String>,
+    selected: &[String],
+) -> HashMap<String, SourceYieldStats> {
+    let mut stats = HashMap::<String, SourceYieldStats>::new();
+
+    for config in tested {
+        let sources = source_urls_for_config(source_map, config);
+        if sources.is_empty() {
+            continue;
+        }
+
+        let share = 1.0 / sources.len() as f64;
+        let succeeded = passed.contains(config);
+        for source in &sources {
+            let entry = stats.entry(source.clone()).or_default();
+            entry.tested = entry.tested.saturating_add(1);
+            entry.attributed_tested += share;
+            if succeeded {
+                entry.passed = entry.passed.saturating_add(1);
+                entry.attributed_passed += share;
+                if sources.len() == 1 {
+                    entry.exclusive_passed = entry.exclusive_passed.saturating_add(1);
+                } else {
+                    entry.shared_passed = entry.shared_passed.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    let mut selected_configs = HashSet::new();
+    for config in selected {
+        if !selected_configs.insert(config.as_str())
+            || !tested.contains(config)
+            || !passed.contains(config)
+        {
+            continue;
+        }
+
+        let sources = source_urls_for_config(source_map, config);
+        if sources.is_empty() {
+            continue;
+        }
+
+        let share = 1.0 / sources.len() as f64;
+        for source in &sources {
+            let entry = stats.entry(source.clone()).or_default();
+            entry.selected = entry.selected.saturating_add(1);
+            entry.attributed_selected += share;
+            if sources.len() == 1 {
+                entry.exclusive_selected = entry.exclusive_selected.saturating_add(1);
+            } else {
+                entry.shared_selected = entry.shared_selected.saturating_add(1);
+            }
+        }
+    }
+
+    stats
+}
+
+fn increment_u64_field(object: &mut Map<String, Value>, key: &str, amount: u64) {
+    let total = object
+        .get(key)
+        .and_then(Value::as_u64)
+        .unwrap_or_default()
+        .saturating_add(amount);
+    object.insert(key.to_string(), Value::from(total));
+}
+
+fn increment_f64_field(object: &mut Map<String, Value>, key: &str, amount: f64) {
+    let total = object
+        .get(key)
+        .and_then(Value::as_f64)
+        .unwrap_or_default()
+        + amount;
+    object.insert(key.to_string(), Value::from(total));
+}
+
 pub fn record_light_results(
     strict_tested: &std::collections::HashSet<String>,
     strict_passed: &std::collections::HashSet<String>,
     transfer_tested: &std::collections::HashSet<String>,
     transfer_passed: &std::collections::HashSet<String>,
+    selected: &[String],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let root = project_root()?;
     let map_path = root.join("subscriptions").join(".source-config-map.json");
@@ -1235,7 +1569,13 @@ pub fn record_light_results(
         Ok(text) => text,
         Err(_) => return Ok(()),
     };
-    let source_map = serde_json::from_str::<Map<String, Value>>(&map_text).unwrap_or_default();
+    let source_map = serde_json::from_str::<Map<String, Value>>(&map_text).map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid Light source/config map {}: {error}", map_path.display()),
+        )
+    })?;
+    let usable_yield = source_yield_stats(&source_map, transfer_tested, transfer_passed, selected);
 
     let mut strict_tested_by_source = HashMap::<String, u64>::new();
     let mut strict_passed_by_source = HashMap::<String, u64>::new();
@@ -1243,36 +1583,28 @@ pub fn record_light_results(
     let mut transfer_passed_by_source = HashMap::<String, u64>::new();
 
     for config in strict_tested {
-        if let Some(Value::Array(sources)) = source_map.get(config) {
-            for source in sources.iter().filter_map(Value::as_str) {
-                *strict_tested_by_source
-                    .entry(source.to_string())
-                    .or_default() += 1;
-                if strict_passed.contains(config) {
-                    *strict_passed_by_source
-                        .entry(source.to_string())
-                        .or_default() += 1;
-                }
+        for source in source_urls_for_config(&source_map, config) {
+            *strict_tested_by_source.entry(source.clone()).or_default() += 1;
+            if strict_passed.contains(config) {
+                *strict_passed_by_source.entry(source).or_default() += 1;
             }
         }
     }
 
     for config in transfer_tested {
-        if let Some(Value::Array(sources)) = source_map.get(config) {
-            for source in sources.iter().filter_map(Value::as_str) {
-                *transfer_tested_by_source
-                    .entry(source.to_string())
-                    .or_default() += 1;
-                if transfer_passed.contains(config) {
-                    *transfer_passed_by_source
-                        .entry(source.to_string())
-                        .or_default() += 1;
-                }
+        for source in source_urls_for_config(&source_map, config) {
+            *transfer_tested_by_source.entry(source.clone()).or_default() += 1;
+            if transfer_passed.contains(config) {
+                *transfer_passed_by_source.entry(source).or_default() += 1;
             }
         }
     }
 
-    if strict_tested_by_source.is_empty() && transfer_tested_by_source.is_empty() {
+    if strict_tested_by_source.is_empty()
+        && transfer_tested_by_source.is_empty()
+        && usable_yield.is_empty()
+        && source_map.is_empty()
+    {
         return Ok(());
     }
 
@@ -1305,6 +1637,18 @@ pub fn record_light_results(
     let mut touched = HashSet::new();
     touched.extend(strict_tested_by_source.keys().cloned());
     touched.extend(transfer_tested_by_source.keys().cloned());
+    touched.extend(usable_yield.keys().cloned());
+    for value in source_map.values() {
+        if let Some(sources) = value.as_array() {
+            touched.extend(
+                sources
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|source| !source.trim().is_empty())
+                    .map(ToOwned::to_owned),
+            );
+        }
+    }
 
     for source in touched {
         let Some(object) = registry
@@ -1343,6 +1687,84 @@ pub fn record_light_results(
             Value::from(transfer_passed),
         );
 
+        let yield_stats = usable_yield.get(&source).copied().unwrap_or_default();
+        object.insert("usable_tested_last_run".into(), Value::from(yield_stats.tested));
+        object.insert("usable_pass_last_run".into(), Value::from(yield_stats.passed));
+        object.insert(
+            "usable_attributed_tested_last_run".into(),
+            Value::from(yield_stats.attributed_tested),
+        );
+        object.insert(
+            "usable_attributed_pass_last_run".into(),
+            Value::from(yield_stats.attributed_passed),
+        );
+        object.insert(
+            "usable_exclusive_pass_last_run".into(),
+            Value::from(yield_stats.exclusive_passed),
+        );
+        object.insert(
+            "usable_shared_pass_last_run".into(),
+            Value::from(yield_stats.shared_passed),
+        );
+        increment_u64_field(object, "usable_tested_total", yield_stats.tested);
+        increment_u64_field(object, "usable_pass_total", yield_stats.passed);
+        increment_f64_field(
+            object,
+            "usable_attributed_tested_total",
+            yield_stats.attributed_tested,
+        );
+        increment_f64_field(
+            object,
+            "usable_attributed_pass_total",
+            yield_stats.attributed_passed,
+        );
+        increment_u64_field(
+            object,
+            "usable_exclusive_pass_total",
+            yield_stats.exclusive_passed,
+        );
+        increment_u64_field(
+            object,
+            "usable_shared_pass_total",
+            yield_stats.shared_passed,
+        );
+        object.insert(
+            "published_selected_last_run".into(),
+            Value::from(yield_stats.selected),
+        );
+        object.insert(
+            "published_attributed_selected_last_run".into(),
+            Value::from(yield_stats.attributed_selected),
+        );
+        object.insert(
+            "published_exclusive_selected_last_run".into(),
+            Value::from(yield_stats.exclusive_selected),
+        );
+        object.insert(
+            "published_shared_selected_last_run".into(),
+            Value::from(yield_stats.shared_selected),
+        );
+        increment_u64_field(
+            object,
+            "published_selected_total",
+            yield_stats.selected,
+        );
+        increment_f64_field(
+            object,
+            "published_attributed_selected_total",
+            yield_stats.attributed_selected,
+        );
+        increment_u64_field(
+            object,
+            "published_exclusive_selected_total",
+            yield_stats.exclusive_selected,
+        );
+        increment_u64_field(
+            object,
+            "published_shared_selected_total",
+            yield_stats.shared_selected,
+        );
+
         let strict_previous = object
             .get("strict_low_quality_streak")
             .and_then(Value::as_u64)
@@ -1371,6 +1793,34 @@ pub fn record_light_results(
             object.insert("transfer_low_quality_streak".into(), Value::from(streak));
         }
     }
+
+    let attributed_passed = usable_yield
+        .values()
+        .map(|stats| stats.attributed_passed)
+        .sum::<f64>();
+    let exclusive_passed = usable_yield
+        .values()
+        .map(|stats| stats.exclusive_passed)
+        .sum::<u64>();
+    let shared_passed = usable_yield
+        .values()
+        .map(|stats| stats.shared_passed)
+        .sum::<u64>();
+    let attributed_selected = usable_yield
+        .values()
+        .map(|stats| stats.attributed_selected)
+        .sum::<f64>();
+    println!(
+        "[INFO] [Discovery] Unique usable yield | Sustained tested: {} | Sustained passed: {} | Attributed passes: {:.2} | Exclusive passes: {} | Shared passes: {} | Published selected: {} | Attributed selected: {:.2} | Sources measured: {}",
+        transfer_tested.len(),
+        transfer_passed.intersection(transfer_tested).count(),
+        attributed_passed,
+        exclusive_passed,
+        shared_passed,
+        selected.iter().collect::<HashSet<_>>().len(),
+        attributed_selected,
+        usable_yield.values().filter(|stats| stats.tested > 0).count()
+    );
 
     let data = serde_json::to_string_pretty(&registry.json())?;
     let temporary = registry_path.with_extension("json.tmp");
@@ -1657,6 +2107,47 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         registry.sources().len(),
         ordered.len(),
         MAX_ACTIVE_SOURCES
+    );
+    let quarantine_counts = registry.quarantine_reason_counts(now);
+    let mut family_counts = HashMap::<&'static str, usize>::new();
+    let mut scored_sources = 0usize;
+    let mut evidence_samples = 0.0f64;
+    let mut productive_sources = 0usize;
+    let mut manual_overrides = 0usize;
+    for url in &ordered {
+        *family_counts.entry(source_path_family(url)).or_default() += 1;
+        if let Some(record) = registry.sources().get(url) {
+            if let Some(score) = source_selection_score(record) {
+                scored_sources += 1;
+                evidence_samples += score.evidence_samples;
+            }
+            if source_retention_tier(record) > 0 {
+                productive_sources += 1;
+            }
+            if source_manual_override(record) {
+                manual_overrides += 1;
+            }
+        }
+    }
+    let mut family_summary = family_counts
+        .iter()
+        .map(|(family, count)| format!("{family}:{count}"))
+        .collect::<Vec<_>>();
+    family_summary.sort();
+    let mut quarantine_summary = quarantine_counts
+        .iter()
+        .map(|(reason, count)| format!("{reason}:{count}"))
+        .collect::<Vec<_>>();
+    quarantine_summary.sort();
+    println!(
+        "[INFO] [Discovery] Source selection evidence | Scored: {} | Unknown: {} | Mean samples: {:.1} | Productive retained: {} | Manual overrides: {} | Families: {} | Quarantine reasons: {}",
+        scored_sources,
+        ordered.len().saturating_sub(scored_sources),
+        if scored_sources == 0 { 0.0 } else { evidence_samples / scored_sources as f64 },
+        productive_sources,
+        manual_overrides,
+        family_summary.join(","),
+        quarantine_summary.join(",")
     );
 
     Ok((new_candidates.len(), ordered.len()))
@@ -2230,9 +2721,18 @@ async fn search_repositories(
     let run_number = env::var("GITHUB_RUN_NUMBER")
         .ok()
         .and_then(|value| value.parse::<u64>().ok());
-    let (sort, query_set) = search_strategy_for_run(run_number, unix_now());
-    let search_queries = &SEARCH_QUERY_SETS[query_set];
-    let search_query_count = search_queries.len().min(MAX_GITHUB_SEARCH_REQUESTS_PER_RUN);
+    let schedule = search_schedule_for_run(run_number, unix_now());
+    let search_query_count = schedule.len().min(MAX_GITHUB_SEARCH_REQUESTS_PER_RUN);
+    let mut lens_counts = [0usize; SEARCH_QUERY_SET_NAMES.len()];
+    for request in &schedule {
+        lens_counts[request.query_set] += 1;
+    }
+    let lens_summary = SEARCH_QUERY_SET_NAMES
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("{name}:{}", lens_counts[index]))
+        .collect::<Vec<_>>()
+        .join(",");
     let mut search_requests_made = 0usize;
     let mut search_rate_remaining = None;
     let mut search_rate_reset = None;
@@ -2242,15 +2742,14 @@ async fn search_repositories(
 
     crate::emit_log_if!(
         !crate::compact_logs_enabled();
-        "[INFO] [Discovery] Repository search strategy | Set {} | Sort {} | Queries {} | Max search requests {} | Base interval {}ms",
-        SEARCH_QUERY_SET_NAMES[query_set],
-        sort,
+        "[INFO] [Discovery] Repository search strategy | Lenses {} | Queries {} | Max search requests {} | Base interval {}ms",
+        lens_summary,
         search_query_count,
         MAX_GITHUB_SEARCH_REQUESTS_PER_RUN,
         GITHUB_SEARCH_MIN_INTERVAL_MS
     );
 
-    for query in search_queries
+    for request in schedule
         .iter()
         .copied()
         .take(MAX_GITHUB_SEARCH_REQUESTS_PER_RUN)
@@ -2273,10 +2772,12 @@ async fn search_repositories(
         .await;
         search_requests_made += 1;
 
-        let search_query = build_search_query(query, query_set, unix_now());
+        let query = SEARCH_QUERY_SETS[request.query_set][request.query_index];
+        let search_query = build_search_query(query, request.query_set, unix_now());
         let url = format!(
-            "https://api.github.com/search/repositories?q={}&sort={sort}&order=desc&per_page={}",
+            "https://api.github.com/search/repositories?q={}&sort={}&order=desc&per_page={}",
             percent_encode(&search_query),
+            request.sort,
             SEARCH_PER_PAGE
         );
 
@@ -2461,8 +2962,8 @@ async fn search_repositories(
         );
     }
     println!(
-        "[INFO] [Discovery] Repository search complete | Set {} | Requests {} | Repositories discovered {} | Multi-query repos {} | Search rate remaining {} | Stopped for rate limit {}",
-        SEARCH_QUERY_SET_NAMES[query_set],
+        "[INFO] [Discovery] Repository search complete | Lenses {} | Requests {} | Repositories discovered {} | Multi-query repos {} | Search rate remaining {} | Stopped for rate limit {}",
+        lens_summary,
         search_requests_made,
         repos.len(),
         multi_query_repositories,
@@ -2828,6 +3329,12 @@ fn select_new_active_urls_ranked(candidates: &[Candidate], limit: usize) -> Vec<
     let mut repo_counts = HashMap::<String, usize>::new();
     let mut family_counts = HashMap::<&'static str, usize>::new();
 
+    let family_cap = limit
+        .saturating_mul(MAX_NEW_ACTIVE_FAMILY_PERCENT)
+        .saturating_add(99)
+        / 100;
+    let mut enforce_family_cap = true;
+
     while selected.len() < limit && !pool.is_empty() {
         let mut best_index = None;
         let mut best_key = None::<(i32, i32, i32, i32, i32, String)>;
@@ -2847,6 +3354,9 @@ fn select_new_active_urls_ranked(candidates: &[Candidate], limit: usize) -> Vec<
 
             let family = source_path_family(&candidate.url);
             let family_count = family_counts.get(family).copied().unwrap_or_default();
+            if enforce_family_cap && family_count >= family_cap {
+                continue;
+            }
 
             let repo_bonus = if repo_count == 0 { 250 } else { 0 };
             let family_bonus = if family_count == 0 { 40 } else { 0 };
@@ -2872,6 +3382,10 @@ fn select_new_active_urls_ranked(candidates: &[Candidate], limit: usize) -> Vec<
         }
 
         let Some(index) = best_index else {
+            if enforce_family_cap {
+                enforce_family_cap = false;
+                continue;
+            }
             break;
         };
 
@@ -3410,12 +3924,43 @@ mod tests {
     }
 
     #[test]
-    fn discovery_search_strategy_rotates_query_lenses() {
-        assert_eq!(search_strategy_for_run(Some(100), 0), ("updated", 0));
-        assert_eq!(search_strategy_for_run(Some(101), 0), ("stars", 1));
-        assert_eq!(search_strategy_for_run(Some(102), 0), ("updated", 2));
-        assert_eq!(search_strategy_for_run(Some(103), 0), ("stars", 3));
-        assert_eq!(search_strategy_for_run(Some(104), 0), ("updated", 4));
+    fn discovery_search_schedule_covers_all_lenses_within_the_fixed_budget() {
+        for run in 100..105 {
+            let schedule = search_schedule_for_run(Some(run), 0);
+            let mut counts = [0usize; SEARCH_QUERY_SET_NAMES.len()];
+            for request in &schedule {
+                counts[request.query_set] += 1;
+                assert!(request.query_index < SEARCH_QUERIES_PER_SET);
+            }
+
+            assert_eq!(schedule.len(), MAX_GITHUB_SEARCH_REQUESTS_PER_RUN);
+            assert!(counts.iter().all(|count| (3..=4).contains(count)));
+            assert_eq!(counts.iter().sum::<usize>(), 16);
+            assert_eq!(counts[(run % 5) as usize], 4);
+        }
+    }
+
+    #[test]
+    fn discovery_search_schedule_rotates_extra_lens_and_query_windows() {
+        let schedules = (100..110)
+            .map(|run| search_schedule_for_run(Some(run), 0))
+            .collect::<Vec<_>>();
+
+        for run in 100..105 {
+            let schedule = &schedules[(run - 100) as usize];
+            let fresh = schedule.iter().filter(|request| request.query_set == 2);
+            assert!(fresh.into_iter().all(|request| request.sort == "updated"));
+        }
+
+        let first = schedules[0]
+            .iter()
+            .map(|request| (request.query_set, request.query_index))
+            .collect::<HashSet<_>>();
+        let second = schedules[1]
+            .iter()
+            .map(|request| (request.query_set, request.query_index))
+            .collect::<HashSet<_>>();
+        assert_ne!(first, second);
     }
 
     #[test]
@@ -3451,17 +3996,22 @@ mod tests {
     }
 
     use super::{
-        build_search_query, deduplicate_candidates, extract_source_urls, is_self_repository,
-        is_self_source, is_source_path, likely_source_url, normalize_github_source,
+        build_search_query, deduplicate_candidates, extract_source_urls, 
+         is_self_repository, is_self_source, is_source_path,
+        likely_source_url, normalize_github_source,
         percent_encode_path, readme_candidates_from_raw_body, search_query_set_for_run,
-        search_sort_for_run, search_strategy_for_run, select_new_active_urls, source_path_family,
-        unix_days_to_ymd, validate_no_self_sources, Candidate, CollectionOutcome, Registry,
-        Repository, Value, MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND,
-        MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK, MAX_FAILURE_STREAK, MAX_KNOWN_REFRESH_SOURCES,
-        MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS,
+        search_schedule_for_run, search_sort_for_run, select_new_active_urls,
+        select_new_active_urls_ranked, source_manual_override, source_path_family,
+        source_quarantine_reason, source_retention_tier, source_selection_score,
+        source_yield_stats, unix_days_to_ymd, unix_now, validate_no_self_sources,
+        wilson_lower_bound, Candidate, CollectionOutcome, Registry, Repository, Value,
+        MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND, MAX_DISCOVERED_CANDIDATES,
+        MAX_EMPTY_STREAK, MAX_FAILURE_STREAK, MAX_GITHUB_SEARCH_REQUESTS_PER_RUN,
+        MAX_KNOWN_REFRESH_SOURCES, MAX_LOW_QUALITY_STREAK, MAX_SOURCE_URL_LENGTH,
+        RETIRED_SOURCE_COOLDOWN_SECS, SEARCH_QUERIES_PER_SET, SEARCH_QUERY_SET_NAMES,
     };
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn discovered_repository_sort_prefers_multi_query_evidence() {
@@ -3522,6 +4072,54 @@ mod tests {
 
         assert_eq!(selected.len(), 8);
         assert!(repos.len() >= 2);
+    }
+
+    #[test]
+    fn new_active_selection_caps_a_family_when_other_families_are_available() {
+        let candidates = ["vless", "vmess", "trojan"]
+            .into_iter()
+            .flat_map(|family| {
+                (0..5).map(move |index| Candidate {
+                    url: format!(
+                        "https://raw.githubusercontent.com/example/{family}-{index}/main/subscriptions/{family}.txt"
+                    ),
+                    repo: format!("example/{family}-{index}"),
+                    repo_rank: index,
+                    priority: 100,
+                })
+            })
+            .collect::<Vec<_>>();
+
+        let selected = select_new_active_urls_ranked(&candidates, 5);
+        let mut counts = HashMap::<&str, usize>::new();
+        for url in &selected {
+            for family in ["vless", "vmess", "trojan"] {
+                if url.contains(&format!("/{family}.txt")) {
+                    *counts.entry(family).or_default() += 1;
+                }
+            }
+        }
+
+        assert_eq!(selected.len(), 5);
+        assert!(counts.values().all(|count| *count <= 2));
+        assert!(counts.len() >= 3);
+    }
+
+    #[test]
+    fn new_active_selection_relaxes_family_cap_when_only_one_family_exists() {
+        let candidates = (0..5)
+            .map(|index| Candidate {
+                url: format!(
+                    "https://raw.githubusercontent.com/example/vless-{index}/main/subscriptions/vless.txt"
+                ),
+                repo: format!("example/vless-{index}"),
+                repo_rank: index,
+                priority: 100,
+            })
+            .collect::<Vec<_>>();
+
+        let selected = select_new_active_urls_ranked(&candidates, 4);
+        assert_eq!(selected.len(), 4);
     }
 
     #[test]
@@ -3837,6 +4435,164 @@ mod tests {
         assert!(super::source_has_meaningful_transport_history(
             registry.sources().get(&source.url).expect("source exists")
         ));
+    }
+
+    #[test]
+    fn source_score_is_unknown_without_any_measurements() {
+        assert!(source_selection_score(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn wilson_lower_bound_penalizes_small_samples() {
+        let small = wilson_lower_bound(10.0, 10.0).expect("small sample");
+        let large = wilson_lower_bound(100.0, 100.0).expect("large sample");
+        assert!(small < large);
+        assert!(large < 1.0);
+        assert!(wilson_lower_bound(0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn missing_downstream_rates_are_not_treated_as_neutral_successes() {
+        let transport_only = serde_json::json!({
+            "transport_tested_last_run": 100,
+            "transport_reachable_last_run": 70
+        });
+        let measured_failure = serde_json::json!({
+            "transport_tested_last_run": 100,
+            "transport_reachable_last_run": 70,
+            "strict_tested_last_run": 20,
+            "strict_pass_last_run": 0
+        });
+
+        let unknown_score = source_selection_score(&transport_only)
+            .expect("transport evidence creates a score")
+            .rank_score();
+        let measured_failure_score = source_selection_score(&measured_failure)
+            .expect("measured strict evidence creates a score")
+            .rank_score();
+
+        assert!(unknown_score > measured_failure_score);
+    }
+
+    #[test]
+    fn source_retention_tier_preserves_historically_productive_sources() {
+        let productive = serde_json::json!({
+            "successes": 2,
+            "configs_total": 900
+        });
+        let recent_unproven = serde_json::json!({
+            "successes": 1,
+            "configs_total": 4
+        });
+
+        assert_eq!(source_retention_tier(&productive), 1);
+        assert_eq!(source_retention_tier(&recent_unproven), 0);
+    }
+
+    #[test]
+    fn manual_override_clears_reversible_quarantine_but_not_not_found() {
+        let overridden = serde_json::json!({
+            "manual_override": true,
+            "transport_low_quality_streak": MAX_LOW_QUALITY_STREAK,
+            "last_checked": unix_now()
+        });
+        assert!(source_manual_override(&overridden));
+        assert!(source_quarantine_reason(&overridden, unix_now()).is_none());
+
+        let permanently_failed = serde_json::json!({
+            "manual_override": true,
+            "permanently_failed": true
+        });
+        assert_eq!(
+            source_quarantine_reason(&permanently_failed, unix_now()),
+            Some("not_found")
+        );
+    }
+
+    #[test]
+    fn manual_override_selects_quality_quarantined_source_but_not_permanent_404() {
+        let mut registry = Registry::new(1);
+        let source = Candidate {
+            url: "source-manual-override".to_string(),
+            repo: "example/repo".to_string(),
+            repo_rank: 0,
+            priority: 100,
+        };
+        registry.add_candidate(&source, 1);
+        {
+            let record = registry
+                .sources_mut()
+                .get_mut(&source.url)
+                .and_then(Value::as_object_mut)
+                .expect("source exists");
+            record.insert("last_checked".into(), Value::from(unix_now()));
+            record.insert(
+                "transport_low_quality_streak".into(),
+                Value::from(MAX_LOW_QUALITY_STREAK),
+            );
+            record.insert("manual_override".into(), Value::Bool(true));
+        }
+
+        assert_eq!(
+            registry.active_urls(1, &HashSet::new(), &HashSet::new()),
+            vec![source.url.clone()]
+        );
+
+        registry
+            .sources_mut()
+            .get_mut(&source.url)
+            .and_then(Value::as_object_mut)
+            .expect("source exists")
+            .insert("permanently_failed".into(), Value::Bool(true));
+        assert!(registry
+            .active_urls(1, &HashSet::new(), &HashSet::new())
+            .is_empty());
+    }
+
+    #[test]
+    fn source_yield_attribution_deduplicates_and_fractionally_credits_shared_configs() {
+        let source_map = serde_json::json!({
+            "config-exclusive": ["source-a", "source-a"],
+            "config-shared": ["source-a", "source-b"],
+            "config-failed": ["source-b"]
+        });
+        let source_map = source_map.as_object().expect("source map");
+        let tested = HashSet::from([
+            "config-exclusive".to_string(),
+            "config-shared".to_string(),
+            "config-failed".to_string(),
+        ]);
+        let passed = HashSet::from([
+            "config-exclusive".to_string(),
+            "config-shared".to_string(),
+        ]);
+        let selected = vec![
+            "config-exclusive".to_string(),
+            "config-shared".to_string(),
+            "config-exclusive".to_string(),
+        ];
+
+        let stats = source_yield_stats(source_map, &tested, &passed, &selected);
+        let source_a = stats.get("source-a").expect("source a");
+        let source_b = stats.get("source-b").expect("source b");
+
+        assert_eq!(source_a.tested, 2);
+        assert_eq!(source_a.passed, 2);
+        assert_eq!(source_a.exclusive_passed, 1);
+        assert_eq!(source_a.shared_passed, 1);
+        assert_eq!(source_a.attributed_passed, 1.5);
+        assert_eq!(source_a.selected, 2);
+        assert_eq!(source_a.attributed_selected, 1.5);
+        assert_eq!(source_a.exclusive_selected, 1);
+        assert_eq!(source_a.shared_selected, 1);
+
+        assert_eq!(source_b.tested, 2);
+        assert_eq!(source_b.passed, 1);
+        assert_eq!(source_b.exclusive_passed, 0);
+        assert_eq!(source_b.shared_passed, 1);
+        assert_eq!(source_b.attributed_passed, 0.5);
+        assert_eq!(source_b.selected, 1);
+        assert_eq!(source_b.attributed_selected, 0.5);
     }
 
     #[test]
@@ -4685,6 +5441,35 @@ mod tests {
         assert!(registry.sources().contains_key("source-a"));
         assert!(registry.sources().contains_key("source-c"));
         assert!(!registry.sources().contains_key("source-b"));
+    }
+
+    #[test]
+    fn pruning_keeps_historically_productive_sources_over_recent_low_yield_sources() {
+        let mut registry = Registry::new(1);
+        for (url, now, successes, configs) in [
+            ("old-productive", 1u64, 2u64, 800u64),
+            ("new-low-yield", 10_000u64, 1u64, 5u64),
+        ] {
+            let candidate = Candidate {
+                url: url.to_string(),
+                repo: "example/repo".to_string(),
+                repo_rank: 0,
+                priority: 100,
+            };
+            registry.add_candidate(&candidate, now);
+            let record = registry
+                .sources_mut()
+                .get_mut(url)
+                .and_then(Value::as_object_mut)
+                .expect("source record exists");
+            record.insert("successes".into(), Value::from(successes));
+            record.insert("configs_total".into(), Value::from(configs));
+            record.insert("last_discovered".into(), Value::from(now));
+        }
+
+        assert_eq!(registry.prune(1, &HashSet::new()), 1);
+        assert!(registry.sources().contains_key("old-productive"));
+        assert!(!registry.sources().contains_key("new-low-yield"));
     }
 
     #[test]
