@@ -13,9 +13,10 @@ use proxyrift::observation_v2::{
     ProbeProfile, ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
-    validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
+    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once as validate_singbox_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
+    validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,
 };
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
@@ -24,7 +25,8 @@ use proxyrift::validator::{
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
-    write_lines, CandidateValidationEvidence,    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    write_lines, CandidateValidationEvidence, ProxyMetrics, TargetHealthEvidence,
+    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
     LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
@@ -723,7 +725,6 @@ struct ObservationMeasurementOverride {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn create_light_observation_record_with_source_and_override(
     store: &ObservationStore,
     config: &str,
@@ -1052,41 +1053,113 @@ fn classify_light_stage(
     }
 }
 
-fn classify_shadow_validation_stage(
-    tested: bool,
-    passed: bool,
+fn classify_candidate_validation_stage(
+    evidence: Option<&CandidateValidationEvidence>,
     target_health: &TargetHealthEvidence,
+    reconnect: bool,
 ) -> LightStageOutcome {
-    if passed {
+    let Some(evidence) = evidence else {
         return LightStageOutcome {
-            outcome: ObservationOutcome::Pass,
+            outcome: ObservationOutcome::NotTested,
             failure_category: None,
-            evidence_kind: Some(EvidenceKind::DirectProbe),
+            evidence_kind: None,
         };
-    }
-    if !tested {
+    };
+    let failure_category = if reconnect {
+        evidence.reconnect_failure_category
+    } else {
+        evidence.failure_category
+    };
+    let attempted = if reconnect {
+        evidence.reconnect_attempted
+    } else {
+        evidence.attempts > 0 || failure_category.is_some() || evidence.passed
+    };
+    if !attempted {
         return LightStageOutcome {
             outcome: ObservationOutcome::NotTested,
             failure_category: None,
             evidence_kind: None,
         };
     }
-    match target_health.health {
-        TargetHealth::Unavailable => LightStageOutcome {
+    let successes = if reconnect {
+        evidence.reconnect_metrics.as_ref().map_or(0, |metrics| metrics.successes)
+    } else {
+        evidence.successes
+    };
+    let passed = if reconnect {
+        evidence.reconnect_metrics.as_ref().is_some_and(|metrics| metrics.successes > 0)
+    } else {
+        evidence.passed
+    };
+    if passed && target_health.health != TargetHealth::Unavailable {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Pass,
+            failure_category: None,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    if target_health.health == TargetHealth::Unavailable && successes == 0 {
+        return LightStageOutcome {
             outcome: ObservationOutcome::TargetUnavailable,
             failure_category: Some(target_unavailability_failure_category(target_health)),
             evidence_kind: Some(EvidenceKind::DirectProbe),
-        },
-        TargetHealth::Unknown => LightStageOutcome {
+        };
+    }
+    if successes > 0 {
+        return LightStageOutcome {
             outcome: ObservationOutcome::Unknown,
-            failure_category: Some(FailureCategory::MeasurementError),
+            failure_category: Some(failure_category.unwrap_or(FailureCategory::Unknown)),
             evidence_kind: Some(EvidenceKind::DirectProbe),
-        },
-        TargetHealth::Healthy | TargetHealth::NotEvaluated => LightStageOutcome {
+        };
+    }
+    let Some(category) = failure_category else {
+        return LightStageOutcome {
             outcome: ObservationOutcome::Unknown,
             failure_category: Some(FailureCategory::Unknown),
             evidence_kind: Some(EvidenceKind::DirectProbe),
-        },
+        };
+    };
+    if matches!(
+        category,
+        FailureCategory::MalformedConfig
+            | FailureCategory::UnsupportedProtocol
+            | FailureCategory::ConsumerIncompatible
+            | FailureCategory::SelectionPolicyRejected
+    ) {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Fail,
+            failure_category: Some(category),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    if matches!(
+        category,
+        FailureCategory::DnsFailure
+            | FailureCategory::ConnectionRefused
+            | FailureCategory::ConnectionTimeout
+            | FailureCategory::ProxyConnection
+            | FailureCategory::ProxyTimeout
+            | FailureCategory::TlsFailure
+            | FailureCategory::AuthenticationFailure
+            | FailureCategory::ProtocolMismatch
+            | FailureCategory::UpstreamBlocked
+            | FailureCategory::ProxyReset
+            | FailureCategory::MalformedResponse
+            | FailureCategory::MeasurementIncomplete
+            | FailureCategory::HardValidationFailed
+    ) && target_health.health == TargetHealth::Healthy
+    {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Fail,
+            failure_category: Some(category),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    LightStageOutcome {
+        outcome: ObservationOutcome::Unknown,
+        failure_category: Some(category),
+        evidence_kind: Some(EvidenceKind::DirectProbe),
     }
 }
 
@@ -4499,15 +4572,13 @@ async fn validate_light_strict_batch(
     singbox: &str,
     candidates: &[String],
     workers: usize,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
     if candidates.is_empty() {
         return Ok(HashMap::new());
     }
-
     let mut singbox_candidates = Vec::new();
     let mut xray_candidates = Vec::new();
     let mut fallback_candidates = Vec::new();
-
     for config in candidates {
         match light_backend(config) {
             LightBackend::SingBox => singbox_candidates.push(config.clone()),
@@ -4515,68 +4586,115 @@ async fn validate_light_strict_batch(
             LightBackend::Fallback => fallback_candidates.push(config.clone()),
         }
     }
-
     let mut singbox_validation_candidates = singbox_candidates;
     singbox_validation_candidates.extend(fallback_candidates.iter().cloned());
-    let strict_workers = workers.clamp(1, 8);
-    let request_timeout = std::time::Duration::from_secs_f64(FINAL_TRANSFER_TIMEOUT_SECS);
-
+    let strict_workers = workers.clamp(1, STRICT_OBSERVATION_WORKERS_MAX);
+    let request_timeout = std::time::Duration::from_secs_f64(STRICT_OBSERVATION_TIMEOUT_SECS);
     let singbox_future = async {
         if singbox_validation_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_singbox_targets_strict(
+            validate_singbox_targets_strict_detailed(
                 singbox,
                 &singbox_validation_candidates,
                 LIGHT_STRICT_VALIDATION_TARGETS,
                 strict_workers,
                 request_timeout,
                 proxyrift::validator::MAX_LATENCY_MS,
-            )
-            .await
+            ).await
         }
     };
-
     let xray_future = async {
         if xray_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_xray_targets_strict(
+            validate_xray_targets_strict_detailed(
                 xray,
                 &xray_candidates,
                 LIGHT_STRICT_VALIDATION_TARGETS,
                 strict_workers,
                 FINAL_TRANSFER_BATCH_SIZE,
-                FINAL_TRANSFER_TIMEOUT_SECS,
-            )
-            .await
+                STRICT_OBSERVATION_TIMEOUT_SECS,
+            ).await
         }
     };
-
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let singbox_metadata = singbox_result?;
-    let mut xray_metadata = xray_result?;
-
-    let fallback_retry = fallback_candidates
-        .into_iter()
-        .filter(|config| !singbox_metadata.contains_key(config))
+    let mut evidence = HashMap::new();
+    match singbox_result {
+        Ok(values) => evidence.extend(values),
+        Err(error) => {
+            proxyrift::emit_log_if!(!proxyrift::compact_logs_enabled();
+                "[WARN] [Light Validation V2] Sing-box strict shadow probe unavailable: {error}"
+            );
+            for config in &singbox_validation_candidates {
+                evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
+                    metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
+                    attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
+                    reconnect_attempted: false, reconnect_metrics: None,
+                    reconnect_failure_category: None, reconnect_bytes_transferred: 0,
+                    reconnect_duration_ms: 0.0,
+                });
+            }
+        }
+    }
+    match xray_result {
+        Ok(values) => evidence.extend(values),
+        Err(error) => {
+            proxyrift::emit_log_if!(!proxyrift::compact_logs_enabled();
+                "[WARN] [Light Validation V2] Xray strict shadow probe unavailable: {error}"
+            );
+            for config in &xray_candidates {
+                evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
+                    metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
+                    attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
+                    reconnect_attempted: false, reconnect_metrics: None,
+                    reconnect_failure_category: None, reconnect_bytes_transferred: 0,
+                    reconnect_duration_ms: 0.0,
+                });
+            }
+        }
+    }
+    let fallback_retry = fallback_candidates.iter()
+        .filter(|config| !evidence.get(*config).is_some_and(|value| value.passed))
+        .cloned()
         .collect::<Vec<_>>();
-
     if !fallback_retry.is_empty() {
-        let fallback_xray = validate_xray_targets_strict(
+        match validate_xray_targets_strict_detailed(
             xray,
             &fallback_retry,
             LIGHT_STRICT_VALIDATION_TARGETS,
             strict_workers,
             FINAL_TRANSFER_BATCH_SIZE,
-            FINAL_TRANSFER_TIMEOUT_SECS,
-        )
-        .await?;
-        xray_metadata.extend(fallback_xray);
+            STRICT_OBSERVATION_TIMEOUT_SECS,
+        ).await {
+            Ok(values) => {
+                for (config, value) in values {
+                    let replace = evidence.get(&config).map_or(true, |current| {
+                        (value.passed, value.successes, value.attempts)
+                            > (current.passed, current.successes, current.attempts)
+                    });
+                    if replace {
+                        evidence.insert(config, value);
+                    }
+                }
+            }
+            Err(error) => {
+                proxyrift::emit_log_if!(!proxyrift::compact_logs_enabled();
+                    "[WARN] [Light Validation V2] Xray fallback shadow probe unavailable: {error}"
+                );
+            }
+        }
     }
-
-    xray_metadata.extend(singbox_metadata);
-    Ok(xray_metadata)
+    for config in candidates {
+        evidence.entry(config.clone()).or_insert_with(|| CandidateValidationEvidence {
+            metrics: None, passed: false, failure_category: Some(FailureCategory::Unknown),
+            attempts: 0, successes: 0, bytes_transferred: 0, duration_ms: 0.0,
+            reconnect_attempted: false, reconnect_metrics: None,
+            reconnect_failure_category: None, reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+        });
+    }
+    Ok(evidence)
 }
 
 async fn validate_light_precheck(
@@ -4985,8 +5103,7 @@ async fn main() -> Result<(), String> {
     let mut transfer_tested = HashSet::<String>::new();
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
-    let mut strict_observation_verified = HashMap::<String, ProxyMetrics>::new();
-    let mut strict_observation_tested = HashSet::<String>::new();
+    let mut strict_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut strict_observation_remaining = STRICT_OBSERVATION_BUDGET;
 
     let discovery_seed = recheck_exploration_seed(0);
@@ -5299,13 +5416,13 @@ async fn main() -> Result<(), String> {
                     )
                     .await
                     {
-                        Ok(strict_metrics) => {
-                            strict_observation_tested.extend(strict_candidates.iter().cloned());
-                            let strict_passed = strict_metrics.len();
-                            strict_observation_verified.extend(strict_metrics);
+                        Ok(evidence) => {
+                            let tested = evidence.len();
+                            let strict_passed = evidence.values().filter(|value| value.passed).count();
+                            strict_observation_evidence.extend(evidence);
                             println!(
                                 "[INFO] [Light Validation V2] Shadow strict sample | Tested: {} | Passed: {} | Remaining budget: {}",
-                                strict_candidates.len(),
+                                tested,
                                 strict_passed,
                                 strict_observation_remaining
                             );
@@ -5805,8 +5922,7 @@ async fn main() -> Result<(), String> {
         &final_attempts,
         &final_metadata,
         &global_metadata,
-        &strict_observation_tested,
-        &strict_observation_verified,
+        &strict_observation_evidence,
         &precheck_tested,
         &precheck_reused,
         &stability_tested,
@@ -5853,7 +5969,7 @@ mod tests {
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, classify_light_stage,
-        classify_shadow_validation_stage, discovery_downstream_progressed, final_publication_limit,
+        classify_candidate_validation_stage, discovery_downstream_progressed, final_publication_limit,
         has_disabled_tls_verification, history_fingerprint, initial_transfer_target_states,
         interleave_repeat_candidates, light_backend, light_training_features,
         light_validation_report_configuration, mirror_sustained_stream_results,
@@ -5867,7 +5983,7 @@ mod tests {
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
-        FailureCategory, LightBackend, LightGbmScores, ObservationOutcome, ProxyMetrics,
+        CandidateValidationEvidence, FailureCategory, LightBackend, LightGbmScores, ObservationOutcome, ProxyMetrics,
         TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_STRICT_VALIDATION_TARGETS,
         LIGHT_TRANSFER_STABILITY_BYTES, STREAM_CONTINUITY_SEGMENTS,
@@ -5940,7 +6056,7 @@ mod tests {
     }
 
     #[test]
-    fn shadow_validation_classifier_keeps_unexplained_failures_unknown() {
+    fn detailed_shadow_classifier_preserves_partial_and_reconnect_evidence() {
         let healthy = TargetHealthEvidence {
             health: TargetHealth::Healthy,
             target_count: 2,
@@ -5950,53 +6066,85 @@ mod tests {
             rate_limited_count: 0,
             target_identity: None,
         };
-        let unavailable = TargetHealthEvidence {
-            health: TargetHealth::Unavailable,
-            target_count: 2,
-            target_success_count: 0,
-            unavailable_count: 2,
-            unknown_count: 0,
-            rate_limited_count: 0,
-            target_identity: None,
+        let absent = classify_candidate_validation_stage(None, &healthy, false);
+        assert_eq!(absent.outcome, ObservationOutcome::NotTested);
+        let partial = CandidateValidationEvidence {
+            metrics: Some(ProxyMetrics {
+                successes: 2,
+                attempts: 6,
+                median_ms: 42.0,
+                min_ms: 37.0,
+                jitter_ms: 2.0,
+                throughput_kbps: 0.0,
+                successful_targets: vec![PRIMARY_TARGET.to_string()],
+            }),
+            passed: false,
+            failure_category: Some(FailureCategory::TlsFailure),
+            attempts: 6,
+            successes: 2,
+            bytes_transferred: 8192,
+            duration_ms: 500.0,
+            reconnect_attempted: true,
+            reconnect_metrics: None,
+            reconnect_failure_category: Some(FailureCategory::TlsFailure),
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 73.0,
         };
-        let unknown = TargetHealthEvidence {
-            health: TargetHealth::Unknown,
-            target_count: 2,
-            target_success_count: 1,
-            unavailable_count: 0,
-            unknown_count: 1,
-            rate_limited_count: 0,
-            target_identity: None,
+        let partial_stage = classify_candidate_validation_stage(Some(&partial), &healthy, false);
+        assert_eq!(partial_stage.outcome, ObservationOutcome::Unknown);
+        assert_eq!(partial_stage.failure_category, Some(FailureCategory::TlsFailure));
+        let tls_failure = CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::TlsFailure),
+            attempts: 6,
+            successes: 0,
+            bytes_transferred: 0,
+            duration_ms: 500.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
         };
-
+        let failed_stage = classify_candidate_validation_stage(Some(&tls_failure), &healthy, false);
+        assert_eq!(failed_stage.outcome, ObservationOutcome::Fail);
+        assert_eq!(failed_stage.failure_category, Some(FailureCategory::TlsFailure));
+        let core_failure = CandidateValidationEvidence {
+            failure_category: Some(FailureCategory::CoreUnavailable),
+            ..tls_failure.clone()
+        };
         assert_eq!(
-            classify_shadow_validation_stage(false, false, &healthy).outcome,
-            ObservationOutcome::NotTested
+            classify_candidate_validation_stage(Some(&core_failure), &healthy, false).outcome,
+            ObservationOutcome::Unknown
         );
+        let malformed = CandidateValidationEvidence {
+            failure_category: Some(FailureCategory::MalformedConfig),
+            attempts: 0,
+            ..tls_failure.clone()
+        };
+        let malformed_stage = classify_candidate_validation_stage(Some(&malformed), &healthy, false);
+        assert_eq!(malformed_stage.outcome, ObservationOutcome::Fail);
+        assert_eq!(malformed_stage.failure_category, Some(FailureCategory::MalformedConfig));
         assert_eq!(
-            classify_shadow_validation_stage(true, true, &healthy).outcome,
+            classify_candidate_validation_stage(Some(&partial), &healthy, true).outcome,
+            ObservationOutcome::Fail
+        );
+        let reconnect_pass = CandidateValidationEvidence {
+            reconnect_metrics: Some(ProxyMetrics {
+                successes: 1,
+                attempts: 1,
+                median_ms: 55.0,
+                min_ms: 55.0,
+                jitter_ms: 0.0,
+                throughput_kbps: 0.0,
+                successful_targets: vec![PRIMARY_TARGET.to_string()],
+            }),
+            ..partial
+        };
+        assert_eq!(
+            classify_candidate_validation_stage(Some(&reconnect_pass), &healthy, true).outcome,
             ObservationOutcome::Pass
-        );
-        let unresolved_failure = classify_shadow_validation_stage(true, false, &healthy);
-        assert_eq!(unresolved_failure.outcome, ObservationOutcome::Unknown);
-        assert_eq!(
-            unresolved_failure.failure_category,
-            Some(FailureCategory::Unknown)
-        );
-        let unavailable_stage = classify_shadow_validation_stage(true, false, &unavailable);
-        assert_eq!(
-            unavailable_stage.outcome,
-            ObservationOutcome::TargetUnavailable
-        );
-        assert_eq!(
-            unavailable_stage.failure_category,
-            Some(FailureCategory::TargetUnavailable)
-        );
-        let unknown_stage = classify_shadow_validation_stage(true, false, &unknown);
-        assert_eq!(unknown_stage.outcome, ObservationOutcome::Unknown);
-        assert_eq!(
-            unknown_stage.failure_category,
-            Some(FailureCategory::MeasurementError)
         );
     }
 
@@ -6011,7 +6159,9 @@ mod tests {
             LIGHT_STRICT_VALIDATION_TARGETS[1],
             proxyrift::validator::GOOGLE_GENERATE_204_TARGET
         );
-        assert_eq!(STRICT_OBSERVATION_BUDGET, 24);
+        assert_eq!(STRICT_OBSERVATION_BUDGET, 8);
+        assert_eq!(STRICT_OBSERVATION_WORKERS_MAX, 4);
+        assert_eq!(STRICT_OBSERVATION_TIMEOUT_SECS, 5.0);
     }
 
     #[test]
