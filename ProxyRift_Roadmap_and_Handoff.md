@@ -1630,3 +1630,43 @@ Final signed source HEAD: `eeae9963f7072eceb1c0b61d7c5e668f46535dd1`.
 - No PR, merge, promotion, production Update Configs dispatch, or production publication was performed. Subscription snapshots and consumer contracts were left unchanged.
 - The all-phases deployment freeze remains ACTIVE. Phase 2 acceptance does not authorize promotion: do not promote to `main` until Phases 3–8 independently pass their acceptance criteria and the final release checklist is explicitly recorded.
 - No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
+
+
+### 14.16 Phase 3 initial implementation tranche and exact-SHA verification — 2026-12-21
+
+This entry supersedes the older Phase 3 status in §14.15 only. **Phase 3 — Source Discovery and Registry Intelligence V2 — is IN PROGRESS.** The first implementation tranche is committed and CI-verified on `test`; Phase 3 is not yet accepted or complete, and this is not evidence of improved live-source yield.
+
+#### Implemented on `test`
+
+- Discovery now schedules all five existing GitHub repository-search lenses within each run: three requests per lens plus one rotating extra request. Query indices rotate between runs; the freshness/low-star lens continues to sort by `updated`. The total remains capped at 16 repository-search requests per run, with the existing pacing and README/tree probing. No new GitHub API family or broader scope was enabled.
+- Light's 9 MiB sustained-stream results now feed per-source usable-yield attribution. URLs are deduplicated within each config; configs shared by multiple sources receive fractional credit; exclusive/shared passes and the final selected/published output are tracked separately. Last-run and cumulative metrics are added to the existing schema-v1 registry; the registry seed file was not rewritten, and raw config payloads are not added to the registry.
+- Source ranking now uses measured-only dimensions and Wilson lower bounds with sample-confidence weighting. Missing measurements remain unknown rather than receiving a neutral positive default. Sustained usable yield, final selected yield, transport reachability, fetch reliability, and strict evidence remain separate inputs; the 9 MiB result is not double-counted as another independent dimension.
+- Registry pruning now places proven and historically productive sources ahead of recency-only candidates, then ranks using measured source quality, attributed usable yield, published-selection yield, and existing history. New-source selection also applies an initial 40% path-family cap when other families are available, relaxing the cap when needed to fill the requested slots.
+- Quarantine diagnostics distinguish permanent not-found, repeated fetch failure, repeated empty result, and low-quality states. A `manual_override` can bypass reversible quarantine/quality gates but cannot bypass a permanent not-found state. Selection logs report measured versus unknown sources, evidence sample depth, retained productive sources, overrides, family distribution, and quarantine reasons.
+
+The implementation and formatting commits are `bf5e1eadffbf932d0bb00deea4466b8baa6da422` and `35089ad5bd124208000bf7f3b6e9b8fceeda88a4`. Final signed `test` HEAD: `35089ad5bd124208000bf7f3b6e9b8fceeda88a4`.
+
+#### Exact-SHA CI verification
+
+- CI run [`50895312252`](https://github.com/rekt0ro/ProxyRift/actions/runs/50895312252) completed successfully on the final signed HEAD.
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --release --all-targets`: passed — 600 tests, zero failures (Rust test-target totals: 404, 83, 3, 0, 6, and 104).
+- `cargo clippy --release --all-targets -- -D warnings`: passed.
+- `git diff --check` and the CI clean-worktree check: passed.
+- The CI workflow's Python/Ruby, workflow syntax, Light publishing/retry, core-export, and golden consumer-contract checks also completed successfully.
+
+#### Remaining Phase 3 acceptance work
+
+1. Run the balanced schedule over multiple real scheduled discovery runs and compare per-lens incremental candidate and usable yield per API request. Confirm that no protocol/source category materially loses coverage.
+2. Establish before/after source-level denominators for unique sustained-stream usable configs, fractional attribution, and the conversion from tested/pass to final selected output. The code and CI fixtures verify attribution mechanics; they do not prove a live-pool yield improvement.
+3. Build a labeled candidate-path fixture set and measure README/tree precision and noise rejection before tuning source-path weights.
+4. Extend diversity measurement beyond the initial path-family quota to protocol, transport, repository, and source-age coverage. Benchmark the registry cap, active-source cap, tree-scan cap, and per-run budgets for runner cost and discovery yield.
+5. Continue validating source freshness/content-change and recovery/pruning behavior against live multi-run evidence. Code search, releases/assets, gists, and other API families remain deferred until their quota, cost, and incremental yield are demonstrated.
+
+**Acceptance is pending.** No live multi-run yield/diversity benchmark has been recorded, and no claim is made that Phase 3 has improved the production source population.
+
+#### Rollout and branch state
+
+- All Phase 3 implementation remains on `test`; `main` was not changed. No PR, merge, promotion, production Update Configs dispatch, or production publication was performed.
+- The all-phases deployment freeze remains ACTIVE. Phase 3 must independently pass its acceptance gate before Phase 4 starts; Phases 4–8 remain not started.
+- No local `.git` checkout was available in this environment. Exact-SHA CI's clean-worktree verification passed.
