@@ -25,7 +25,7 @@ use proxyrift::validator::{
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
-    write_lines, CandidateValidationEvidence, ProxyMetrics, TargetHealthEvidence,
+    write_lines, CandidateValidationEvidence, ProbeAttemptEvidence, ProxyMetrics, TargetHealthEvidence,
     GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
     LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
@@ -1042,6 +1042,92 @@ fn create_light_observation_record_with_source_and_override(
     )
 }
 
+fn create_light_probe_attempt_observation_record(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    backend: ObservationBackend,
+    attempt: &ProbeAttemptEvidence,
+    probe_vantage: Option<&ProbeVantage>,
+) -> Result<ObservationRecord, String> {
+    if attempt.attempt_index == 0 {
+        return Err("Probe attempt index must be greater than zero".to_string());
+    }
+    if attempt.target.is_empty() || attempt.target.trim() != attempt.target {
+        return Err("Probe attempt target identity is invalid".to_string());
+    }
+    if attempt.passed == attempt.failure_category.is_some() {
+        return Err("Probe attempt outcome and failure category are inconsistent".to_string());
+    }
+    if attempt
+        .latency_ms
+        .is_some_and(|value| !value.is_finite() || value < 0.0)
+        || !attempt.duration_ms.is_finite()
+        || attempt.duration_ms < 0.0
+    {
+        return Err("Probe attempt measurements must be finite and non-negative".to_string());
+    }
+    if attempt.passed && attempt.latency_ms.is_none() {
+        return Err("Successful probe attempt is missing latency evidence".to_string());
+    }
+
+    let stage = if attempt.reconnect {
+        ObservationStage::Reconnect
+    } else {
+        ObservationStage::StrictValidation
+    };
+    let duration_ms = (attempt.duration_ms > 0.0).then_some(attempt.duration_ms);
+    let throughput_kbps = duration_ms
+        .filter(|duration| attempt.bytes_transferred > 0)
+        .map(|duration| attempt.bytes_transferred as f64 * 8.0 / duration)
+        .filter(|value| value.is_finite() && *value > 0.0);
+
+    store.create_record_with_metadata(
+        ObservationInput {
+            config,
+            source_identity,
+            target_identity: Some(&attempt.target),
+            pipeline_version: Some("2"),
+            validator_version: Some(VALIDATOR_VERSION),
+            model_version: None,
+            target_version: None,
+            probe_profile: attempt.reconnect.then_some(ProbeProfile::Reconnect),
+            run_id: Some(run_id),
+            observed_at,
+            attempt_index: attempt.attempt_index,
+            stage,
+            outcome: if attempt.passed {
+                ObservationOutcome::Pass
+            } else {
+                ObservationOutcome::Unknown
+            },
+            target_profile: TargetProfile::None,
+            target_health: if attempt.passed {
+                TargetHealth::NotEvaluated
+            } else {
+                TargetHealth::Unknown
+            },
+            backend: Some(backend),
+            failure_category: attempt.failure_category,
+            attempts: 1,
+            successes: u32::from(attempt.passed),
+            median_latency_ms: attempt.latency_ms,
+            jitter_ms: None,
+            throughput_kbps,
+            bytes_transferred: Some(attempt.bytes_transferred),
+            duration_ms,
+        },
+        ObservationMetadata {
+            probe_vantage: probe_vantage.cloned(),
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+            target_count: None,
+            target_success_count: None,
+        },
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LightStageOutcome {
     outcome: ObservationOutcome,
@@ -1543,6 +1629,28 @@ async fn write_observation_v2_and_adapt_rows(
             }
         };
         records.push(reconnect_record);
+
+        if let Some(evidence) = strict_evidence {
+            for attempt in &evidence.probe_attempts {
+                let attempt_record = match create_light_probe_attempt_observation_record(
+                    &store,
+                    config,
+                    source_identity,
+                    &run_id,
+                    observed_at,
+                    backend,
+                    attempt,
+                    probe_vantage.as_ref(),
+                ) {
+                    Ok(record) => record,
+                    Err(_) => {
+                        println!("[WARN] [Observation V2] Could not normalize per-attempt strict evidence; retaining the existing Light training path.");
+                        return None;
+                    }
+                };
+                records.push(attempt_record);
+            }
+        }
 
         let publication_tested = precheck_outcome == ObservationOutcome::Pass
             && stability_outcome == ObservationOutcome::Pass
@@ -6064,6 +6172,161 @@ mod tests {
     use base64::Engine;
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn strict_probe_attempts_are_persisted_with_hashed_targets_and_typed_outcomes() {
+        use proxyrift::observation_v2::{
+            ObservationKey, ObservationStore, ProbeProfile, ObservationStage,
+        };
+        use proxyrift::validator::ProbeAttemptEvidence;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = std::env::temp_dir().join(format!(
+            "proxyrift-probe-attempt-observation-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let key = ObservationKey::from_secret(&"probe-attempt-test-key-".repeat(2)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let config =
+            "vless://private-user:private-password@proxy-secret.invalid:443?token=private-token";
+        let target_pass = "https://target-pass-secret.invalid/probe?key=raw-target-pass-token";
+        let target_fail = "https://target-fail-secret.invalid/probe?key=raw-target-fail-token";
+        let target_reconnect =
+            "https://target-reconnect-secret.invalid/probe?key=raw-target-reconnect-token";
+        let attempts = [
+            ProbeAttemptEvidence {
+                attempt_index: 1,
+                target: target_pass.to_string(),
+                reconnect: false,
+                passed: true,
+                failure_category: None,
+                latency_ms: Some(12.5),
+                bytes_transferred: 1024,
+                duration_ms: 20.0,
+            },
+            ProbeAttemptEvidence {
+                attempt_index: 2,
+                target: target_fail.to_string(),
+                reconnect: false,
+                passed: false,
+                failure_category: Some(FailureCategory::TlsFailure),
+                latency_ms: None,
+                bytes_transferred: 0,
+                duration_ms: 8.5,
+            },
+            ProbeAttemptEvidence {
+                attempt_index: 3,
+                target: target_reconnect.to_string(),
+                reconnect: true,
+                passed: true,
+                failure_category: None,
+                latency_ms: Some(21.0),
+                bytes_transferred: 512,
+                duration_ms: 24.0,
+            },
+        ];
+        let records = attempts
+            .iter()
+            .map(|attempt| {
+                super::create_light_probe_attempt_observation_record(
+                    &store,
+                    config,
+                    Some("https://source-secret.invalid/subscription"),
+                    "controlled-run-1",
+                    now,
+                    super::ObservationBackend::SingBox,
+                    attempt,
+                    None,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        assert_eq!(store.append(records, now).unwrap(), 3);
+        let stored = store.read(now).unwrap();
+        assert_eq!(stored.len(), 3);
+        proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
+
+        let passed = stored
+            .iter()
+            .find(|record| record.attempt_index == 1)
+            .unwrap();
+        assert_eq!(passed.stage, ObservationStage::StrictValidation);
+        assert_eq!(passed.outcome, ObservationOutcome::Pass);
+        assert_eq!(passed.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(passed.attempts, 1);
+        assert_eq!(passed.successes, 1);
+        assert_eq!(passed.median_latency_ms, Some(12.5));
+        assert_eq!(passed.bytes_transferred, Some(1024));
+        assert_eq!(passed.duration_ms, Some(20.0));
+        assert_eq!(
+            passed.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(target_pass)
+                    .unwrap()
+            )
+        );
+
+        let failed = stored
+            .iter()
+            .find(|record| record.attempt_index == 2)
+            .unwrap();
+        assert_eq!(failed.stage, ObservationStage::StrictValidation);
+        assert_eq!(failed.outcome, ObservationOutcome::Unknown);
+        assert_eq!(failed.target_health, TargetHealth::Unknown);
+        assert_eq!(
+            failed.failure_category,
+            Some(FailureCategory::TlsFailure)
+        );
+        assert_eq!(failed.attempts, 1);
+        assert_eq!(failed.successes, 0);
+        assert_eq!(failed.bytes_transferred, Some(0));
+
+        let reconnect = stored
+            .iter()
+            .find(|record| record.attempt_index == 3)
+            .unwrap();
+        assert_eq!(reconnect.stage, ObservationStage::Reconnect);
+        assert_eq!(reconnect.probe_profile, Some(ProbeProfile::Reconnect));
+        assert_eq!(reconnect.outcome, ObservationOutcome::Pass);
+        assert_eq!(reconnect.bytes_transferred, Some(512));
+        assert_eq!(
+            reconnect.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(target_reconnect)
+                    .unwrap()
+            )
+        );
+
+        let serialized = serde_json::to_string(&stored).unwrap();
+        for marker in [
+            "target-pass-secret",
+            "raw-target-pass-token",
+            "target-fail-secret",
+            "raw-target-fail-token",
+            "target-reconnect-secret",
+            "raw-target-reconnect-token",
+            "proxy-secret.invalid",
+            "private-password",
+            "source-secret.invalid",
+        ] {
+            assert!(!serialized.contains(marker));
+        }
+        assert!(stored.iter().all(|record| store.key().verify_record(record).is_ok()));
+        let _ = std::fs::remove_file(store.path());
+    }
 
     #[test]
     fn light_stage_classifier_preserves_all_five_observation_outcomes() {
