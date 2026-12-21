@@ -8954,6 +8954,7 @@ mod tests {
             .find(|record| {
                 record.stage == ObservationStage::Stability1MiB
                     && record.outcome == ObservationOutcome::Pass
+                    && record.attempt_index == 0
             })
             .unwrap();
         assert_eq!(stability_record.target_count, Some(2));
