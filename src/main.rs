@@ -1283,10 +1283,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let Some(reason) = compatibility_rejections.get(config).copied() else {
             return true;
         };
-        let source_count = config_sources
-            .get(config)
-            .map(HashSet::len)
-            .unwrap_or(0);
+        let source_count = config_sources.get(config).map(HashSet::len).unwrap_or(0);
         cheap_rejection_records.push(compatibility_rejection_artifact_record(
             config,
             reason,
