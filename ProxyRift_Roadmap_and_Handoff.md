@@ -1,6 +1,6 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-21
+Last roadmap revision: 2026-12-22
 Repository: `rekt0ro/ProxyRift`
 
 This document is the project-level execution plan and canonical continuity record. The authoritative copy is ProxyRift_Roadmap_and_Handoff.md on the Git branch test only. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Never create, copy, commit, cherry-pick, or merge this handoff onto main. Historical repository facts in this document are audit snapshots, not claims about the current live state.
@@ -1721,3 +1721,59 @@ The read-only workflow's sibling `validate` job did not pass on this SHA: `cargo
 
 - These changes remain on `test`; no Phase 3 changes were applied to `main`. No PR, merge, production dispatch, subscription publication, or deployment was performed.
 - The all-phases deployment freeze remains ACTIVE. Phase 4 remains blocked on Phase 3 acceptance.
+
+
+### 14.18 Phase 3 active-source diversity benchmark and exact-SHA verification — 2026-12-22
+
+This entry supersedes the Phase 3 follow-up statement in §14.17 that active-selection repository, family, age, and transport diagnostics were still to be added. Those diagnostics are now implemented and measured. **Phase 3 remains IN PROGRESS and is not accepted.** The results below measure discovery and active-source composition only; they do not prove an increase in usable proxy output.
+
+#### Five-run active-source diversity benchmark
+
+- The dedicated `phase3-source-discovery-benchmark` job in workflow run [`50904711346`](https://github.com/rekt0ro/ProxyRift/actions/runs/50904711346) succeeded on implementation SHA `8cef5a5de18e2f3523f8c374710bf15331a32a11`. It covered aligned discovery rounds 2800–2804, five rounds and 80 repository-search requests (16 per round).
+- All five search lenses received exactly 16 requests across the cycle. No round stopped for a rate limit; the Search API remaining quota was 14 after each round.
+- Aggregate incremental repositories, attributed once to the first lens that returned them in each round:
+
+| Search lens | Incremental repositories | Requests | Incremental repositories/request |
+|---|---:|---:|---:|
+| protocol | 965 | 16 | 60.312 |
+| sources | 1,151 | 16 | 71.938 |
+| fresh-low-star | 1,110 | 16 | 69.375 |
+| Chinese | 1,133 | 16 | 70.812 |
+| Persian | 1,082 | 16 | 67.625 |
+| **Total** | **5,441** | **80** | **68.013** |
+
+- The five rounds found 9,181 unique source candidates in total: 4,488 from README scanning and 4,693 from recursive tree scanning.
+- Active selection contained 1,537 source URLs across the five rounds (375, 224, 284, 279, and 375). The selections contained 274 unique repositories in total (85, 33, 50, 42, and 64 per round).
+- Path-family heuristics classified the 1,537 active URLs as Clash/Mihomo 496, generic 632, sing-box 140, VLESS 79, VMess 43, Hysteria 37, Trojan 37, Reality 30, Shadowsocks 22, and TUIC 21. Clash/Mihomo plus generic represented 1,128/1,537 (73.4%). These are path-family labels, not protocol verification.
+- Every active URL in these five selections was in the `under_7d` registry-age bucket, and every active URL had `unmeasured` transport evidence. The selection diagnostics reported 0 scored sources, 1,537 unknown sources, 0 productive retained sources, and 0 mean evidence samples.
+- The registry remained at its 10,000-record cap after each round. The five-run job used the discovery binary only. It did not collect proxy configs, execute Light validation, publish subscriptions, or change persistent subscription state; generated files were restored and the CI worktree check was clean.
+
+#### Comparison with the preceding five-run window
+
+The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental repositories over 80 requests (70.36/request). This window measured 5,441 over 80 (68.013/request). Per-lens values changed from 60.00 to 60.312 (protocol), 72.75 to 71.938 (sources), 82.38 to 69.375 (fresh-low-star), 69.75 to 70.812 (Chinese), and 66.94 to 67.625 (Persian). The fresh-low-star result is lower in this window and warrants another observation window. These are two different time windows against a changing GitHub index; the comparison does not establish that the schedule caused a yield regression or improvement.
+
+#### Exact-SHA CI repair
+
+- The latest test helper import exposed a Clippy `needless_range_loop` in the five-run query-window test. The loop now uses `SEARCH_QUERY_SET_NAMES.iter().enumerate()`; the test behavior and discovery policy are unchanged.
+- Final signed `test` HEAD for this implementation fix: `d0d16fe3e28ad050191963be6620cc9767568c2c`.
+- Signing run [`50909196839`](https://github.com/rekt0ro/ProxyRift/actions/runs/50909196839) succeeded and GitHub reports a valid commit signature.
+- Exact-SHA functional CI run [`50909196824`](https://github.com/rekt0ro/ProxyRift/actions/runs/50909196824) succeeded:
+  - `cargo fmt --all -- --check`: passed.
+  - `cargo test --release --all-targets`: passed — 606 tests, zero failures (Rust test-target totals: 410, 83, 3, 0, 6, and 104).
+  - `cargo clippy --release --all-targets -- -D warnings`: passed.
+  - `git diff --check` and the CI clean-worktree check: passed.
+  - Python, Ruby, workflow, Observation V2, pinned-core, export, and consumer-contract checks completed successfully.
+
+#### Remaining Phase 3 acceptance work
+
+1. Add a separate read-only end-to-end benchmark that measures source attribution through collection and the 9 MiB Light sustained-stream stage. Capture unique usable configs, fractional source credit, exclusive/shared passes, and final selected yield with explicit denominators and sample windows. Do not invoke the production Update Configs workflow, generate a publication commit, or publish subscriptions.
+2. Run comparable multi-round windows and retain separate denominators for discovery candidates, tested configs, 9 MiB passes, and final selected outputs. Do not infer usable yield from repository or path counts.
+3. Validate source freshness/content-change probes, reversible quarantine and recovery, pruning, and source/repository diversity using measured multi-run evidence. Do not add repository, family, age, or transport quotas from discovery-only data.
+4. Keep Phase 4 blocked until Phase 3 independently satisfies its acceptance gate with usable-yield and source-quality evidence.
+
+#### Rollout and branch state
+
+- All work remains on `test`. Live `main` HEAD at this audit remains `b1da253f4cf2b52916669c2ade17d5425d2945d8`; no main-branch files were changed by this continuation.
+- No PR, merge, promotion, production Update Configs dispatch, or subscription publication was performed. Existing subscription contracts and generated production snapshots were left unchanged.
+- The all-phases deployment freeze remains ACTIVE. Phase 3 is not accepted; Phase 4 remains blocked.
+- No local `.git` checkout was available in this environment, so no local branch/worktree status is claimed. The exact-SHA CI runner clean-worktree check passed.
