@@ -2357,7 +2357,6 @@ pub async fn validate_candidates_with_target_once_detailed(
     Ok(evidence)
 }
 
-
 pub async fn validate_candidates_with_target_pool_once(
     binary: &str,
     candidates: &[String],
