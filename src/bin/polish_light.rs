@@ -5534,8 +5534,7 @@ async fn main() -> Result<(), String> {
     let mut transfer_tested = HashSet::<String>::new();
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
-    let mut stream_observation_evidence =
-        HashMap::<String, CandidateValidationEvidence>::new();
+    let mut stream_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut strict_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut strict_observation_remaining = STRICT_OBSERVATION_BUDGET;
 
@@ -8994,9 +8993,8 @@ mod tests {
             probe_attempts: vec![
                 ProbeAttemptEvidence {
                     attempt_index: 1,
-                    target:
-                        "https://stream-pass-secret.invalid/9MiB?key=raw-stream-pass-token"
-                            .to_string(),
+                    target: "https://stream-pass-secret.invalid/9MiB?key=raw-stream-pass-token"
+                        .to_string(),
                     reconnect: false,
                     passed: true,
                     failure_category: None,
@@ -9006,9 +9004,8 @@ mod tests {
                 },
                 ProbeAttemptEvidence {
                     attempt_index: 2,
-                    target:
-                        "https://stream-fail-secret.invalid/9MiB?key=raw-stream-fail-token"
-                            .to_string(),
+                    target: "https://stream-fail-secret.invalid/9MiB?key=raw-stream-fail-token"
+                        .to_string(),
                     reconnect: false,
                     passed: false,
                     failure_category: Some(FailureCategory::MeasurementIncomplete),

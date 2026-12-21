@@ -4463,7 +4463,8 @@ async fn validate_clients_with_target_pool_inner(
     let mut latencies = vec![Vec::<f64>::new(); count];
     let mut throughputs = vec![Vec::<f64>::new(); count];
     let mut successful_target_urls = vec![Vec::<String>::new(); count];
-    let mut diagnostic_attempts = candidate_configs.map(|_| vec![Vec::<ProbeAttemptEvidence>::new(); count]);
+    let mut diagnostic_attempts =
+        candidate_configs.map(|_| vec![Vec::<ProbeAttemptEvidence>::new(); count]);
     let mut diagnostic_bytes = candidate_configs.map(|_| vec![0u64; count]);
     let mut diagnostic_durations = candidate_configs.map(|_| vec![0.0f64; count]);
     let mut diagnostic_failures = candidate_configs.map(|_| vec![None::<FailureCategory>; count]);
@@ -4513,11 +4514,7 @@ async fn validate_clients_with_target_pool_inner(
                         let started = Instant::now();
                         let result =
                             probe_request_with_validation_policy(client, target, policy).await;
-                        (
-                            index,
-                            result,
-                            started.elapsed().as_secs_f64() * 1000.0,
-                        )
+                        (index, result, started.elapsed().as_secs_f64() * 1000.0)
                     }
                 })
                 .buffer_unordered(workers.max(1).min(chunk.len().max(1)))
@@ -4547,7 +4544,8 @@ async fn validate_clients_with_target_pool_inner(
                                 target: target_identity.clone(),
                                 reconnect: false,
                                 passed,
-                                failure_category: (!passed).then_some(FailureCategory::ProxyTimeout),
+                                failure_category: (!passed)
+                                    .then_some(FailureCategory::ProxyTimeout),
                                 latency_ms: Some(sample.latency_ms),
                                 bytes_transferred: sample.bytes as u64,
                                 duration_ms: request_duration_ms,
@@ -4562,7 +4560,8 @@ async fn validate_clients_with_target_pool_inner(
                             successful_targets[index] = successful_targets[index].saturating_add(1);
                             latencies[index].push(sample.latency_ms);
                             if sample.latency_ms > 0.0 && is_throughput_target(&target_identity) {
-                                throughputs[index].push(sample.bytes as f64 * 8.0 / sample.latency_ms);
+                                throughputs[index]
+                                    .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                             }
                         } else if let Some(failures) = diagnostic_failures.as_mut() {
                             failures[index].get_or_insert(FailureCategory::ProxyTimeout);
@@ -4696,16 +4695,14 @@ async fn validate_clients_with_target_pool_inner(
                 diagnostic_failures
                     .as_ref()
                     .and_then(|failures| failures[index])
-                    .or_else(|| {
-                        (attempts[index] > 0).then_some(FailureCategory::Unknown)
-                    })
+                    .or_else(|| (attempts[index] > 0).then_some(FailureCategory::Unknown))
             };
             let probe_attempts = diagnostic_attempts
                 .as_ref()
-                .map_or_else(Vec::new, |attempts_by_candidate| attempts_by_candidate[index].clone());
-            let bytes_transferred = diagnostic_bytes
-                .as_ref()
-                .map_or(0, |bytes| bytes[index]);
+                .map_or_else(Vec::new, |attempts_by_candidate| {
+                    attempts_by_candidate[index].clone()
+                });
+            let bytes_transferred = diagnostic_bytes.as_ref().map_or(0, |bytes| bytes[index]);
             let duration_ms = diagnostic_durations
                 .as_ref()
                 .map_or(0.0, |durations| durations[index]);
@@ -7075,7 +7072,10 @@ mod tests {
         assert_eq!(candidate_evidence.bytes_transferred, 8);
         assert_eq!(candidate_evidence.probe_attempts.len(), 1);
         assert_eq!(candidate_evidence.probe_attempts[0].attempt_index, 1);
-        assert_eq!(candidate_evidence.probe_attempts[0].target, target.to_string());
+        assert_eq!(
+            candidate_evidence.probe_attempts[0].target,
+            target.to_string()
+        );
         assert!(candidate_evidence.probe_attempts[0].passed);
         assert_eq!(candidate_evidence.probe_attempts[0].bytes_transferred, 8);
     }
