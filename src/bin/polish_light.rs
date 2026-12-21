@@ -910,6 +910,32 @@ fn create_light_observation_record_with_source_and_override(
                 None,
             )
         }
+        (ObservationOutcome::Unknown, None)
+            if failure_category == Some(FailureCategory::MeasurementError) =>
+        {
+            let evidence = target_health_evidence.filter(|value| {
+                matches!(
+                    value.health,
+                    TargetHealth::Unknown | TargetHealth::NotEvaluated
+                )
+            });
+            (
+                evidence.map_or(TargetHealth::Unknown, |value| value.health),
+                1,
+                0,
+                evidence
+                    .filter(|value| value.target_count > 0)
+                    .map(|value| observation_metric_count(value.target_count)),
+                evidence
+                    .filter(|value| value.target_count > 0)
+                    .map(|value| observation_metric_count(value.target_success_count)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
         (ObservationOutcome::Unknown, None) => {
             let evidence =
                 target_health_evidence.filter(|value| value.health != TargetHealth::Unavailable);
