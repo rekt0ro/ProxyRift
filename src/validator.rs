@@ -7113,6 +7113,268 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn controlled_loopback_validation_benchmark_checks_repeatability_and_failure_classification() {
+        const SAMPLE_COUNT: usize = 5;
+        const ONE_MIB: usize = 1_048_576;
+        const NINE_MIB: usize = 9 * ONE_MIB;
+        const REPEATABILITY_TOLERANCE_MS: f64 = 100.0;
+
+        let one_mib_body = vec![b'a'; ONE_MIB];
+        let stability_responses = (0..SAMPLE_COUNT)
+            .map(|_| ControlledProxyResponse {
+                status: 200,
+                content_length: ONE_MIB,
+                body: one_mib_body.clone(),
+                chunk_size: 256 * 1024,
+                chunk_delay: Duration::from_millis(5),
+            })
+            .collect::<Vec<_>>();
+        let (stability_proxy, stability_server) =
+            serve_controlled_http_proxy(stability_responses).await;
+        let stability_client = controlled_http_proxy_client(&stability_proxy);
+        let stability_target =
+            Url::parse("http://validation-benchmark.invalid/one-mib").unwrap();
+        let stability_policy = ValidationPolicy::new(15_000.0, 1, 1, 1)
+            .with_minimum_body_bytes(ONE_MIB);
+        let mut stability_latencies = Vec::new();
+        let mut stability_throughputs = Vec::new();
+        let mut positive_pass_count = 0usize;
+
+        for _ in 0..SAMPLE_COUNT {
+            match probe_request_with_validation_policy(
+                &stability_client,
+                stability_target.clone(),
+                stability_policy,
+            )
+            .await
+            {
+                Ok(sample) if sample.bytes == ONE_MIB => {
+                    positive_pass_count += 1;
+                    stability_latencies.push(sample.latency_ms);
+                    stability_throughputs.push(
+                        sample.bytes as f64 * 8.0 / sample.latency_ms.max(f64::MIN_POSITIVE),
+                    );
+                }
+                Ok(_) | Err(_) => {}
+            }
+        }
+        stability_server.await.unwrap();
+
+        let stability_min_latency_ms = stability_latencies
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let stability_max_latency_ms = stability_latencies
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
+        let mut sorted_stability_latencies = stability_latencies.clone();
+        sorted_stability_latencies.sort_by(f64::total_cmp);
+        let stability_median_latency_ms = sorted_stability_latencies
+            .get(sorted_stability_latencies.len() / 2)
+            .copied()
+            .unwrap_or_default();
+        let stability_jitter_ms = latency_jitter(&stability_latencies);
+        let stability_throughput_kbps = throughput_kbps(&stability_throughputs);
+        let stability_spread_ms =
+            stability_max_latency_ms - stability_min_latency_ms;
+        let stability_repeatable = stability_latencies.len() == SAMPLE_COUNT
+            && stability_spread_ms <= REPEATABILITY_TOLERANCE_MS;
+
+        let stream_responses = vec![ControlledProxyResponse {
+            status: 200,
+            content_length: NINE_MIB,
+            body: vec![b's'; NINE_MIB],
+            chunk_size: ONE_MIB,
+            chunk_delay: Duration::from_millis(5),
+        }];
+        let (stream_proxy, stream_server) = serve_controlled_http_proxy(stream_responses).await;
+        let stream_client = controlled_http_proxy_client(&stream_proxy);
+        let stream_target =
+            Url::parse("http://validation-benchmark.invalid/nine-mib").unwrap();
+        let stream_started = Instant::now();
+        let stream_result = probe_request_sustained(
+            &stream_client,
+            stream_target,
+            9,
+            ONE_MIB,
+            SUSTAINED_STREAM_MAX_IDLE,
+        )
+        .await;
+        stream_server.await.unwrap();
+        let stream_elapsed_ms = stream_started.elapsed().as_secs_f64() * 1000.0;
+        let stream_bytes = match stream_result {
+            Ok(sample) if sample.bytes == NINE_MIB => {
+                positive_pass_count += 1;
+                sample.bytes as u64
+            }
+            _ => 0,
+        };
+
+        let (authentication_proxy, authentication_server) = serve_controlled_http_proxy(vec![
+            ControlledProxyResponse {
+                status: 407,
+                content_length: 0,
+                body: Vec::new(),
+                chunk_size: 1,
+                chunk_delay: Duration::ZERO,
+            },
+        ])
+        .await;
+        let authentication_client = controlled_http_proxy_client(&authentication_proxy);
+        let authentication_result = probe_request_with_validation_policy(
+            &authentication_client,
+            Url::parse("http://validation-benchmark.invalid/authentication").unwrap(),
+            ValidationPolicy::new(15_000.0, 1, 1, 1),
+        )
+        .await;
+        authentication_server.await.unwrap();
+        let authentication_classified = matches!(
+            authentication_result,
+            Err(ProbeError::Failed(FailureCategory::AuthenticationFailure))
+        );
+
+        let (upstream_proxy, upstream_server) = serve_controlled_http_proxy(vec![
+            ControlledProxyResponse {
+                status: 503,
+                content_length: 0,
+                body: Vec::new(),
+                chunk_size: 1,
+                chunk_delay: Duration::ZERO,
+            },
+        ])
+        .await;
+        let upstream_client = controlled_http_proxy_client(&upstream_proxy);
+        let upstream_result = probe_request_with_validation_policy(
+            &upstream_client,
+            Url::parse("http://validation-benchmark.invalid/upstream").unwrap(),
+            ValidationPolicy::new(15_000.0, 1, 1, 1),
+        )
+        .await;
+        upstream_server.await.unwrap();
+        let upstream_classified = matches!(
+            upstream_result,
+            Err(ProbeError::Failed(FailureCategory::UpstreamBlocked))
+        );
+
+        let (incomplete_proxy, incomplete_server) = serve_controlled_http_proxy(vec![
+            ControlledProxyResponse {
+                status: 200,
+                content_length: ONE_MIB,
+                body: vec![b'i'; 64_000],
+                chunk_size: 64_000,
+                chunk_delay: Duration::ZERO,
+            },
+        ])
+        .await;
+        let incomplete_client = controlled_http_proxy_client(&incomplete_proxy);
+        let incomplete_result = probe_request_with_validation_policy(
+            &incomplete_client,
+            Url::parse("http://validation-benchmark.invalid/incomplete").unwrap(),
+            ValidationPolicy::new(15_000.0, 1, 1, 1).with_minimum_body_bytes(100_000),
+        )
+        .await;
+        incomplete_server.await.unwrap();
+        let incomplete_classified = matches!(
+            incomplete_result,
+            Err(ProbeError::FailedWithBytes {
+                category: FailureCategory::MeasurementIncomplete,
+                bytes_transferred: 64_000,
+            })
+        );
+
+        let expected_positive_count = SAMPLE_COUNT + 1;
+        let false_negative_count = expected_positive_count.saturating_sub(positive_pass_count);
+        let negative_results = [
+            authentication_result,
+            upstream_result,
+            incomplete_result,
+        ];
+        let false_positive_count = negative_results
+            .iter()
+            .filter(|result| result.is_ok())
+            .count();
+        let negative_classification_count = usize::from(authentication_classified)
+            + usize::from(upstream_classified)
+            + usize::from(incomplete_classified);
+        let failure_category_mismatch_count = negative_results
+            .len()
+            .saturating_sub(false_positive_count + negative_classification_count);
+        let report = json!({
+            "schema_version": 1,
+            "validator_version": crate::observation_v2::VALIDATOR_VERSION,
+            "benchmark_profile": "controlled_loopback_http_proxy",
+            "sample_budget": {
+                "stability_1_mib_samples": SAMPLE_COUNT,
+                "stability_1_mib_bytes_per_sample": ONE_MIB,
+                "sustained_stream_segments": 9,
+                "sustained_stream_segment_bytes": ONE_MIB,
+                "sustained_stream_expected_bytes": NINE_MIB,
+                "negative_fixtures": 3,
+                "request_timeout_ms": SUSTAINED_THROUGHPUT_TIMEOUT.as_millis(),
+                "max_stream_idle_gap_ms": SUSTAINED_STREAM_MAX_IDLE.as_millis(),
+            },
+            "positive_cases": {
+                "expected": expected_positive_count,
+                "passed": positive_pass_count,
+                "false_negative_count": false_negative_count,
+            },
+            "negative_cases": {
+                "expected": negative_results.len(),
+                "classified": negative_classification_count,
+                "false_positive_count": false_positive_count,
+                "failure_category_mismatch_count": failure_category_mismatch_count,
+                "authentication_failure": authentication_classified,
+                "upstream_blocked": upstream_classified,
+                "measurement_incomplete_with_partial_bytes": incomplete_classified,
+            },
+            "stability_1_mib": {
+                "samples": stability_latencies.len(),
+                "bytes_per_sample": ONE_MIB,
+                "latency_min_ms": stability_min_latency_ms,
+                "latency_median_ms": stability_median_latency_ms,
+                "latency_max_ms": stability_max_latency_ms,
+                "latency_jitter_stddev_ms": stability_jitter_ms,
+                "latency_spread_ms": stability_spread_ms,
+                "repeatability_tolerance_ms": REPEATABILITY_TOLERANCE_MS,
+                "within_repeatability_tolerance": stability_repeatable,
+                "median_throughput_kbps": stability_throughput_kbps,
+            },
+            "sustained_stream_9_mib": {
+                "bytes_transferred": stream_bytes,
+                "elapsed_ms": stream_elapsed_ms,
+                "passed": stream_bytes == NINE_MIB as u64,
+            },
+            "false_positives": false_positive_count,
+            "false_negatives": false_negative_count,
+        });
+        let serialized = serde_json::to_string(&report).unwrap();
+        for marker in [
+            "127.0.0.1",
+            "http://",
+            "validation-benchmark.invalid",
+            "Proxy-Authenticate",
+        ] {
+            assert!(!serialized.contains(marker));
+        }
+        if let Ok(path) = std::env::var("PROXYRIFT_VALIDATOR_BENCHMARK_TEST_ARTIFACT") {
+            let artifact_path = std::path::Path::new(&path);
+            if let Some(parent) = artifact_path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(artifact_path, serialized).unwrap();
+        }
+
+        assert_eq!(positive_pass_count, expected_positive_count);
+        assert_eq!(false_negative_count, 0);
+        assert_eq!(false_positive_count, 0);
+        assert_eq!(failure_category_mismatch_count, 0);
+        assert!(stability_repeatable);
+        assert!(stability_jitter_ms.is_finite());
+        assert!(stability_throughput_kbps.is_finite() && stability_throughput_kbps > 0.0);
+    }
+
+    #[tokio::test]
     async fn probe_measurements_capture_bytes_and_bounded_latency_over_repeated_http_requests() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -7668,6 +7930,156 @@ mod tests {
         assert!(!target_status_is_healthy(429));
         assert!(!target_status_is_healthy(500));
         assert!(!target_status_is_healthy(404));
+    }
+
+    struct ControlledProxyResponse {
+        status: u16,
+        content_length: usize,
+        body: Vec<u8>,
+        chunk_size: usize,
+        chunk_delay: Duration,
+    }
+
+    async fn serve_controlled_http_proxy(
+        responses: Vec<ControlledProxyResponse>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let task = tokio::spawn(async move {
+            for response in responses {
+                let (mut socket, _) = timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                timeout(Duration::from_secs(2), async {
+                    loop {
+                        let bytes_read = socket.read(&mut buffer).await.unwrap();
+                        assert!(bytes_read > 0);
+                        request.extend_from_slice(&buffer[..bytes_read]);
+                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+
+                let reason = match response.status {
+                    200 => "OK",
+                    407 => "Proxy Authentication Required",
+                    503 => "Service Unavailable",
+                    _ => "Controlled Fixture",
+                };
+                let proxy_authentication = if response.status == 407 {
+                    "Proxy-Authenticate: Basic realm=\"controlled-fixture\"\r\n"
+                } else {
+                    ""
+                };
+                let headers = format!(
+                    "HTTP/1.1 {} {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    response.status,
+                    reason,
+                    proxy_authentication,
+                    response.content_length
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+
+                for chunk in response.body.chunks(response.chunk_size.max(1)) {
+                    socket.write_all(chunk).await.unwrap();
+                    if !response.chunk_delay.is_zero() {
+                        sleep(response.chunk_delay).await;
+                    }
+                }
+            }
+        });
+
+        (format!("http://{address}"), task)
+    }
+
+    fn controlled_http_proxy_client(proxy_url: &str) -> Client {
+        Client::builder()
+            .proxy(reqwest::Proxy::http(proxy_url).unwrap())
+            .timeout(SUSTAINED_THROUGHPUT_TIMEOUT)
+            .build()
+            .unwrap()
+    }
+
+    struct ControlledProxyResponse {
+        status: u16,
+        content_length: usize,
+        body: Vec<u8>,
+        chunk_size: usize,
+        chunk_delay: Duration,
+    }
+
+    async fn serve_controlled_http_proxy(
+        responses: Vec<ControlledProxyResponse>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let task = tokio::spawn(async move {
+            for response in responses {
+                let (mut socket, _) = timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                timeout(Duration::from_secs(2), async {
+                    loop {
+                        let bytes_read = socket.read(&mut buffer).await.unwrap();
+                        assert!(bytes_read > 0);
+                        request.extend_from_slice(&buffer[..bytes_read]);
+                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+
+                let reason = match response.status {
+                    200 => "OK",
+                    407 => "Proxy Authentication Required",
+                    503 => "Service Unavailable",
+                    _ => "Controlled Fixture",
+                };
+                let proxy_authentication = if response.status == 407 {
+                    "Proxy-Authenticate: Basic realm=\"controlled-fixture\"\r\n"
+                } else {
+                    ""
+                };
+                let headers = format!(
+                    "HTTP/1.1 {} {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    response.status,
+                    reason,
+                    proxy_authentication,
+                    response.content_length
+                );
+                socket.write_all(headers.as_bytes()).await.unwrap();
+
+                for chunk in response.body.chunks(response.chunk_size.max(1)) {
+                    socket.write_all(chunk).await.unwrap();
+                    if !response.chunk_delay.is_zero() {
+                        sleep(response.chunk_delay).await;
+                    }
+                }
+            }
+        });
+
+        (format!("http://{address}"), task)
+    }
+
+    fn controlled_http_proxy_client(proxy_url: &str) -> Client {
+        Client::builder()
+            .proxy(reqwest::Proxy::http(proxy_url).unwrap())
+            .timeout(SUSTAINED_THROUGHPUT_TIMEOUT)
+            .build()
+            .unwrap()
     }
 
     async fn serve_target_status(status: u16) -> (String, tokio::task::JoinHandle<()>) {
