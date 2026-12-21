@@ -230,9 +230,10 @@ fn search_schedule_for_run(run_number: Option<u64>, now: u64) -> Vec<SearchReque
         }
     }
 
-    let query_index = ((run.wrapping_mul(3) as usize)
-        .wrapping_add(3)
-        .wrapping_add(start_lens * 7))
+    let cycle_start = run.saturating_sub(start_lens as u64);
+    let query_index = ((cycle_start.wrapping_mul(3) as usize)
+        .wrapping_add(start_lens * 7)
+        .wrapping_add(SEARCH_QUERIES_PER_SET - 1))
         % SEARCH_QUERIES_PER_SET;
     schedule.push(SearchRequest {
         query_set: start_lens,
@@ -4032,6 +4033,25 @@ mod tests {
             assert!(counts.iter().all(|count| (3..=4).contains(count)));
             assert_eq!(counts.iter().sum::<usize>(), 16);
             assert_eq!(counts[(run % 5) as usize], 4);
+        }
+    }
+
+    #[test]
+    fn discovery_search_schedule_covers_all_query_indices_for_each_lens_across_five_runs() {
+        let schedules = (100..105)
+            .map(|run| search_schedule_for_run(Some(run), 0))
+            .collect::<Vec<_>>();
+        let expected = (0..SEARCH_QUERIES_PER_SET).collect::<HashSet<_>>();
+
+        for query_set in 0..SEARCH_QUERY_SET_NAMES.len() {
+            let indices = schedules
+                .iter()
+                .flat_map(|schedule| schedule.iter())
+                .filter(|request| request.query_set == query_set)
+                .map(|request| request.query_index)
+                .collect::<HashSet<_>>();
+
+            assert_eq!(indices, expected, "query set {}", SEARCH_QUERY_SET_NAMES[query_set]);
         }
     }
 
