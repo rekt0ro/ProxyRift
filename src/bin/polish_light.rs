@@ -6403,6 +6403,8 @@ mod tests {
                     "controlled-run-1",
                     now,
                     super::ObservationBackend::SingBox,
+                    ObservationStage::StrictValidation,
+                    None,
                     attempt,
                     None,
                 )
@@ -8643,12 +8645,69 @@ mod tests {
             now,
             super::ObservationBackend::SingBox,
             &attempt_evidence,
+            ObservationStage::StrictValidation,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let precheck_attempt_config =
+            "socks5://precheck-user:precheck-password@precheck-proxy-secret.invalid:1080?token=precheck-token";
+        let precheck_attempt_evidence = CandidateValidationEvidence {
+            metrics: None,
+            passed: true,
+            failure_category: None,
+            attempts: 2,
+            successes: 1,
+            bytes_transferred: 512,
+            duration_ms: 35.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+            probe_attempts: vec![
+                ProbeAttemptEvidence {
+                    attempt_index: 1,
+                    target: "https://precheck-pass-secret.invalid/probe?key=raw-precheck-pass-token".to_string(),
+                    reconnect: false,
+                    passed: true,
+                    failure_category: None,
+                    latency_ms: Some(15.0),
+                    bytes_transferred: 512,
+                    duration_ms: 15.0,
+                },
+                ProbeAttemptEvidence {
+                    attempt_index: 2,
+                    target: "https://precheck-fail-secret.invalid/probe?key=raw-precheck-fail-token".to_string(),
+                    reconnect: false,
+                    passed: false,
+                    failure_category: Some(FailureCategory::ConnectionTimeout),
+                    latency_ms: None,
+                    bytes_transferred: 0,
+                    duration_ms: 20.0,
+                },
+            ],
+        };
+        let mut precheck_attempt_records = Vec::new();
+        super::append_light_probe_attempt_observations(
+            &store,
+            &mut precheck_attempt_records,
+            precheck_attempt_config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            &precheck_attempt_evidence,
+            ObservationStage::LightPrecheck,
+            Some(ProbeProfile::LightPrecheck),
             None,
         )
         .unwrap();
 
         let mut all_records = records.clone();
         all_records.extend(attempt_records);
+        all_records.extend(precheck_attempt_records);
         all_records.extend([
             unknown,
             not_tested,
@@ -8657,10 +8716,10 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 15);
+        assert_eq!(store.append(all_records, now).unwrap(), 17);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 15);
+        assert_eq!(stored.len(), 17);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
@@ -8766,6 +8825,54 @@ mod tests {
                     .key()
                     .target_fingerprint(
                         "https://attempt-pass-secret.invalid/probe?key=raw-attempt-pass-token"
+                    )
+                    .unwrap()
+            )
+        );
+
+        let precheck_fingerprint = store
+            .key()
+            .candidate_fingerprint(precheck_attempt_config);
+        let precheck_attempt_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint == precheck_fingerprint
+                    && record.attempt_index > 0
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(precheck_attempt_records.len(), 2);
+        let precheck_pass = precheck_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 1)
+            .unwrap();
+        assert_eq!(precheck_pass.stage, ObservationStage::LightPrecheck);
+        assert_eq!(
+            precheck_pass.probe_profile,
+            Some(ProbeProfile::LightPrecheck)
+        );
+        assert_eq!(precheck_pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(precheck_pass.bytes_transferred, Some(512));
+        let precheck_fail = precheck_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 2)
+            .unwrap();
+        assert_eq!(precheck_fail.stage, ObservationStage::LightPrecheck);
+        assert_eq!(
+            precheck_fail.probe_profile,
+            Some(ProbeProfile::LightPrecheck)
+        );
+        assert_eq!(precheck_fail.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            precheck_fail.failure_category,
+            Some(FailureCategory::ConnectionTimeout)
+        );
+        assert_eq!(
+            precheck_pass.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(
+                        "https://precheck-pass-secret.invalid/probe?key=raw-precheck-pass-token"
                     )
                     .unwrap()
             )
@@ -8949,6 +9056,14 @@ mod tests {
             "raw-attempt-fail-token",
             "attempt-reconnect-secret.invalid",
             "raw-attempt-reconnect-token",
+            "precheck-user",
+            "precheck-password",
+            "precheck-token",
+            "precheck-proxy-secret.invalid",
+            "precheck-pass-secret.invalid",
+            "raw-precheck-pass-token",
+            "precheck-fail-secret.invalid",
+            "raw-precheck-fail-token",
         ] {
             assert!(!serialized.contains(secret));
             assert!(!store_contents.contains(secret));
@@ -8975,6 +9090,11 @@ mod tests {
                 "raw-attempt-fail-token",
                 "attempt-reconnect-secret.invalid",
                 "raw-attempt-reconnect-token",
+                "precheck-proxy-secret.invalid",
+                "precheck-pass-secret.invalid",
+                "raw-precheck-pass-token",
+                "precheck-fail-secret.invalid",
+                "raw-precheck-fail-token",
             ] {
                 assert!(!artifact_contents.contains(secret));
             }
