@@ -1,10 +1,9 @@
 use crate::observation_v2::FailureCategory;
 use crate::validator::{
-    ProbeAttemptEvidence,
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
     read_response_body_at_least, read_response_body_limited_to, record_target_rate_limit,
     response_limit_for_target, target_is_rate_limited, uses_udp_transport,
-    CandidateValidationEvidence, ProbeError, ProxyMetrics, ValidationPolicy,
+    CandidateValidationEvidence, ProbeAttemptEvidence, ProbeError, ProxyMetrics, ValidationPolicy,
     GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
     MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY,
     STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS,
