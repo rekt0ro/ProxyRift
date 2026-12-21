@@ -2596,13 +2596,8 @@ fn compatibility_rejection_artifact_record(
     source_count: usize,
 ) -> Value {
     let context = cheap_compatibility_rejection_context(config, reason);
-    let fingerprint = Blake2b::<U32>::digest(config.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
 
     serde_json::json!({
-        "fingerprint": fingerprint,
         "reason": reason,
         "scheme": context.scheme,
         "transport": context.transport,
@@ -3396,6 +3391,7 @@ mod tests {
         assert_eq!(record["fields"]["seed"]["present"], true);
         assert_eq!(record["fields"]["plugin"]["category"], "other");
         assert_eq!(record["source_count"], 2);
+        assert!(record.get("fingerprint").is_none());
         assert!(!serialized.contains("private.example"));
         assert!(!serialized.contains("00000000-0000-0000-0000-000000000001"));
         assert!(!serialized.contains("public-key-value"));
