@@ -6474,7 +6474,10 @@ mod tests {
         server.await.unwrap();
 
         assert_eq!(
-            samples.iter().map(|sample| sample.bytes).collect::<Vec<_>>(),
+            samples
+                .iter()
+                .map(|sample| sample.bytes)
+                .collect::<Vec<_>>(),
             vec![4, 4, 4]
         );
         let latencies = samples
