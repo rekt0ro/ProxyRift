@@ -3317,7 +3317,7 @@ async fn fill_transfer_stability_gate(
             STABILITY_TRANSFER_WORKERS,
         )
         .await?;
-        merge_light_validation_evidence(&mut stability_observation_evidence, batch_evidence)?;
+        merge_light_validation_evidence(stability_observation_evidence, batch_evidence)?;
         let batch_elapsed_ms = batch_started.elapsed().as_millis();
         let batch_passed = metadata.len();
         let passed_configs = metadata.keys().cloned().collect::<Vec<_>>();
