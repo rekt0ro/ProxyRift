@@ -5376,7 +5376,9 @@ pub async fn validate_candidates_with_targets_strict_detailed(
     .await?;
 
     for (config, metrics) in metrics {
-        let entry = evidence.entry(config).or_insert(CandidateValidationEvidence {
+        let entry = evidence
+            .entry(config)
+            .or_insert(CandidateValidationEvidence {
             metrics: None,
             passed: false,
             failure_category: Some(FailureCategory::Unknown),
@@ -5396,7 +5398,9 @@ pub async fn validate_candidates_with_targets_strict_detailed(
     }
 
     for config in candidates {
-        evidence.entry(config.clone()).or_insert(CandidateValidationEvidence {
+        evidence
+            .entry(config.clone())
+            .or_insert(CandidateValidationEvidence {
             metrics: None,
             passed: false,
             failure_category: Some(FailureCategory::MalformedConfig),
@@ -5872,8 +5876,8 @@ async fn check_batch_targets(
                         successes[entry_index] += 1;
                         late_streak[entry_index] += 1;
                         latencies[entry_index].push(sample.latency_ms);
-                        bytes_transferred[entry_index] = bytes_transferred[entry_index]
-                            .saturating_add(sample.bytes as u64);
+                        bytes_transferred[entry_index] =
+                            bytes_transferred[entry_index].saturating_add(sample.bytes as u64);
                         if reconnect_attempt {
                             reconnect_samples[entry_index] = Some(sample);
                         }
@@ -5982,7 +5986,8 @@ async fn check_batch_targets(
                                     secondary_success_totals[entry_index] =
                                         secondary_success_totals[entry_index].saturating_add(1);
                                 }
-                                if is_throughput_target(target.as_str()) && sample.latency_ms > 0.0 {
+                                if is_throughput_target(target.as_str()) && sample.latency_ms > 0.0
+                                {
                                     throughputs[entry_index]
                                         .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                                 }
