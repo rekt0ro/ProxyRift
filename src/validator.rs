@@ -506,6 +506,10 @@ pub(crate) fn throughput_kbps(values: &[f64]) -> f64 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProbeError {
     Failed(FailureCategory),
+    FailedWithBytes {
+        category: FailureCategory,
+        bytes_transferred: usize,
+    },
     RateLimited,
     TargetCoolingDown,
 }
@@ -4172,14 +4176,27 @@ pub(crate) async fn read_response_body_limited_to(
     Ok(body)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ResponseBodyReadError {
+    pub(crate) bytes_transferred: usize,
+}
+
 pub(crate) async fn read_response_body_at_least(
     mut response: reqwest::Response,
     minimum: usize,
-) -> Result<Vec<u8>, ()> {
+) -> Result<Vec<u8>, ResponseBodyReadError> {
     let mut body = Vec::with_capacity(minimum.min(16_384));
 
     while body.len() < minimum {
-        let chunk = response.chunk().await.map_err(|_| ())?.ok_or(())?;
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|_| ResponseBodyReadError {
+                bytes_transferred: body.len(),
+            })?
+            .ok_or(ResponseBodyReadError {
+                bytes_transferred: body.len(),
+            })?;
         let needed = minimum - body.len();
         if chunk.len() >= needed {
             body.extend_from_slice(&chunk[..needed]);
@@ -4195,14 +4212,24 @@ pub(crate) async fn read_response_body_at_least_with_max_idle(
     mut response: reqwest::Response,
     minimum: usize,
     max_idle_gap: Duration,
-) -> Result<Vec<u8>, ()> {
+) -> Result<Vec<u8>, ResponseBodyReadError> {
     let mut body = Vec::with_capacity(minimum.min(16_384));
     let mut last_chunk = Instant::now();
 
     while body.len() < minimum {
-        let chunk = response.chunk().await.map_err(|_| ())?.ok_or(())?;
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|_| ResponseBodyReadError {
+                bytes_transferred: body.len(),
+            })?
+            .ok_or(ResponseBodyReadError {
+                bytes_transferred: body.len(),
+            })?;
         if last_chunk.elapsed() > max_idle_gap {
-            return Err(());
+            return Err(ResponseBodyReadError {
+                bytes_transferred: body.len().saturating_add(chunk.len()),
+            });
         }
 
         let needed = minimum - body.len();
@@ -4287,7 +4314,10 @@ async fn probe_request_with_minimum_mode(
     let body = if throughput_target || minimum_body_bytes.is_some() {
         read_response_body_at_least(response, response_limit)
             .await
-            .map_err(|_| ProbeError::Failed(FailureCategory::MeasurementIncomplete))?
+            .map_err(|error| ProbeError::FailedWithBytes {
+                category: FailureCategory::MeasurementIncomplete,
+                bytes_transferred: error.bytes_transferred,
+            })?
     } else {
         read_response_body_limited_to(response, response_limit)
             .await
@@ -4376,7 +4406,10 @@ async fn probe_request_sustained_mode(
 
     let body = read_response_body_at_least_with_max_idle(response, required_bytes, max_idle_gap)
         .await
-        .map_err(|_| ProbeError::Failed(FailureCategory::MeasurementIncomplete))?;
+        .map_err(|error| ProbeError::FailedWithBytes {
+            category: FailureCategory::MeasurementIncomplete,
+            bytes_transferred: error.bytes_transferred,
+        })?;
 
     Ok(ProbeSample {
         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -4567,6 +4600,29 @@ async fn validate_clients_with_target_pool_inner(
                             failures[index].get_or_insert(FailureCategory::ProxyTimeout);
                         }
                     }
+                    Err(ProbeError::FailedWithBytes {
+                        category,
+                        bytes_transferred,
+                    }) => {
+                        if let Some(bytes) = diagnostic_bytes.as_mut() {
+                            bytes[index] = bytes[index].saturating_add(bytes_transferred as u64);
+                        }
+                        if let Some(attempts_by_candidate) = diagnostic_attempts.as_mut() {
+                            attempts_by_candidate[index].push(ProbeAttemptEvidence {
+                                attempt_index: u32::try_from(attempts[index]).unwrap_or(u32::MAX),
+                                target: target_identity.clone(),
+                                reconnect: false,
+                                passed: false,
+                                failure_category: Some(category),
+                                latency_ms: None,
+                                bytes_transferred: bytes_transferred as u64,
+                                duration_ms: request_duration_ms,
+                            });
+                        }
+                        if let Some(failures) = diagnostic_failures.as_mut() {
+                            failures[index].get_or_insert(category);
+                        }
+                    }
                     Err(ProbeError::Failed(category)) => {
                         if let Some(attempts_by_candidate) = diagnostic_attempts.as_mut() {
                             attempts_by_candidate[index].push(ProbeAttemptEvidence {
@@ -4684,8 +4740,7 @@ async fn validate_clients_with_target_pool_inner(
         })
         .collect::<Vec<_>>();
 
-    if let (Some(candidate_configs), Some(evidence)) =
-        (candidate_configs, diagnostics.as_deref_mut())
+    if let (Some(candidate_configs), Some(evidence)) = (candidate_configs, diagnostics)
     {
         for index in 0..count.min(candidate_configs.len()) {
             let passed = metrics[index].is_some();
@@ -4940,6 +4995,7 @@ async fn check_batch(
                     }
                     Err(
                         ProbeError::Failed(_)
+                        | ProbeError::FailedWithBytes { .. }
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown,
                     ) => {}
@@ -6374,6 +6430,29 @@ async fn check_batch_targets(
                                 .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                         }
                     }
+                    Err(ProbeError::FailedWithBytes {
+                        category,
+                        bytes_transferred: partial_bytes,
+                    }) => {
+                        probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                            attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
+                            target: target_identity,
+                            reconnect: reconnect_attempt,
+                            passed: false,
+                            failure_category: Some(category),
+                            latency_ms: None,
+                            bytes_transferred: partial_bytes as u64,
+                            duration_ms: request_duration_ms,
+                        });
+                        bytes_transferred[entry_index] =
+                            bytes_transferred[entry_index].saturating_add(partial_bytes as u64);
+                        if reconnect_attempt {
+                            reconnect_bytes_transferred[entry_index] = partial_bytes as u64;
+                            reconnect_failure_categories[entry_index].get_or_insert(category);
+                        }
+                        failure_categories[entry_index].get_or_insert(category);
+                        late_streak[entry_index] = 0;
+                    }
                     Err(ProbeError::Failed(category)) => {
                         probe_attempts[entry_index].push(ProbeAttemptEvidence {
                             attempt_index: u32::try_from(attempts[entry_index]).unwrap_or(u32::MAX),
@@ -6531,6 +6610,24 @@ async fn check_batch_targets(
                                     throughputs[entry_index]
                                         .push(sample.bytes as f64 * 8.0 / sample.latency_ms);
                                 }
+                            }
+                            Err(ProbeError::FailedWithBytes {
+                                category,
+                                bytes_transferred: partial_bytes,
+                            }) => {
+                                probe_attempts[entry_index].push(ProbeAttemptEvidence {
+                                    attempt_index: u32::try_from(attempt_index).unwrap_or(u32::MAX),
+                                    target: target_identity,
+                                    reconnect: false,
+                                    passed: false,
+                                    failure_category: Some(category),
+                                    latency_ms: None,
+                                    bytes_transferred: partial_bytes as u64,
+                                    duration_ms: request_duration_ms,
+                                });
+                                bytes_transferred[entry_index] = bytes_transferred[entry_index]
+                                    .saturating_add(partial_bytes as u64);
+                                failure_categories[entry_index].get_or_insert(category);
                             }
                             Err(ProbeError::Failed(category)) => {
                                 probe_attempts[entry_index].push(ProbeAttemptEvidence {
@@ -6945,6 +7042,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incomplete_probe_preserves_partial_body_byte_count() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            loop {
+                let bytes_read = socket.read(&mut buffer).await.unwrap();
+                assert!(bytes_read > 0);
+                request.extend_from_slice(&buffer[..bytes_read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            socket.write_all(&vec![b'x'; 64_000]).await.unwrap();
+        });
+
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let url = Url::parse(&format!("http://{address}/partial")).unwrap();
+        let policy = ValidationPolicy::new(2_000.0, 1, 1, 1).with_minimum_body_bytes(100_000);
+
+        let result = probe_request_with_validation_policy(&client, url, policy).await;
+        server.await.unwrap();
+
+        assert_eq!(
+            result,
+            Err(ProbeError::FailedWithBytes {
+                category: FailureCategory::MeasurementIncomplete,
+                bytes_transferred: 64_000,
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn probe_measurements_capture_bytes_and_bounded_latency_over_repeated_http_requests() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -7051,7 +7195,7 @@ mod tests {
 
         let metrics = validate_clients_with_target_pool_detailed(
             &[client],
-            &[target.clone()],
+            std::slice::from_ref(&target),
             1,
             policy,
             &candidates,
