@@ -183,6 +183,28 @@ struct SearchRequest {
     sort: &'static str,
 }
 
+#[derive(Default)]
+struct SearchLensCounters {
+    requests: usize,
+    eligible_results: usize,
+    unique_repositories: HashSet<String>,
+    incremental_repositories: usize,
+}
+
+fn record_search_lens_result(
+    counters: &mut [SearchLensCounters],
+    globally_seen: &mut HashSet<String>,
+    query_set: usize,
+    repository: &str,
+) {
+    let lens = &mut counters[query_set];
+    lens.eligible_results = lens.eligible_results.saturating_add(1);
+    lens.unique_repositories.insert(repository.to_string());
+    if globally_seen.insert(repository.to_string()) {
+        lens.incremental_repositories = lens.incremental_repositories.saturating_add(1);
+    }
+}
+
 fn search_schedule_for_run(run_number: Option<u64>, now: u64) -> Vec<SearchRequest> {
     let run = run_number.unwrap_or(now / 3_600);
     let start_lens = search_query_set_for_run(Some(run), now);
@@ -2742,6 +2764,10 @@ async fn search_repositories(
         .collect::<Vec<_>>()
         .join(",");
     let mut search_requests_made = 0usize;
+    let mut lens_counters = (0..SEARCH_QUERY_SET_NAMES.len())
+        .map(|_| SearchLensCounters::default())
+        .collect::<Vec<_>>();
+    let mut globally_seen_repositories = HashSet::new();
     let mut search_rate_remaining = None;
     let mut search_rate_reset = None;
     let mut stopped_for_rate_limit = false;
@@ -2779,6 +2805,7 @@ async fn search_repositories(
         )
         .await;
         search_requests_made += 1;
+        lens_counters[request.query_set].requests += 1;
 
         let query = SEARCH_QUERY_SETS[request.query_set][request.query_index];
         let search_query = build_search_query(query, request.query_set, unix_now());
@@ -2924,6 +2951,12 @@ async fn search_repositories(
                     .unwrap_or_default();
 
                 let key = name.to_string();
+                record_search_lens_result(
+                    &mut lens_counters,
+                    &mut globally_seen_repositories,
+                    request.query_set,
+                    &key,
+                );
                 if let Some(repository) = repos_by_name.get_mut(&key) {
                     repository.search_hits = repository.search_hits.saturating_add(1);
                     repository.best_search_rank = repository
@@ -2954,6 +2987,26 @@ async fn search_repositories(
             );
             break;
         }
+    }
+
+    for (index, lens_name) in SEARCH_QUERY_SET_NAMES.iter().enumerate() {
+        let lens = &lens_counters[index];
+        let unique = lens.unique_repositories.len();
+        println!(
+            "[INFO] [Discovery] Search lens yield | Lens {} | Requests {} | Eligible results {} | Unique repositories {} | Incremental repositories {} | Same-lens repeats {} | Cross-lens overlap {} | Incremental repositories per request {:.2}",
+            lens_name,
+            lens.requests,
+            lens.eligible_results,
+            unique,
+            lens.incremental_repositories,
+            lens.eligible_results.saturating_sub(unique),
+            unique.saturating_sub(lens.incremental_repositories),
+            if lens.requests == 0 {
+                0.0
+            } else {
+                lens.incremental_repositories as f64 / lens.requests as f64
+            }
+        );
     }
 
     let mut repos = repos_by_name.into_values().collect::<Vec<_>>();
@@ -3929,6 +3982,45 @@ mod tests {
         assert_eq!(search_sort_for_run(None, 0), "updated");
         assert_eq!(search_sort_for_run(None, 3_600), "stars");
         assert_eq!(search_sort_for_run(None, 7_200), "updated");
+    }
+
+    #[test]
+    fn search_lens_yield_separates_same_lens_repeats_from_cross_lens_overlap() {
+        let mut counters = (0..SEARCH_QUERY_SET_NAMES.len())
+            .map(|_| super::SearchLensCounters::default())
+            .collect::<Vec<_>>();
+        let mut globally_seen = HashSet::new();
+
+        for (lens, repository) in [
+            (0, "owner/a"),
+            (0, "owner/b"),
+            (0, "owner/a"),
+            (1, "owner/b"),
+            (1, "owner/c"),
+        ] {
+            super::record_search_lens_result(
+                &mut counters,
+                &mut globally_seen,
+                lens,
+                repository,
+            );
+        }
+
+        assert_eq!(counters[0].eligible_results, 3);
+        assert_eq!(counters[0].unique_repositories.len(), 2);
+        assert_eq!(counters[0].incremental_repositories, 2);
+        assert_eq!(
+            counters[0].eligible_results - counters[0].unique_repositories.len(),
+            1
+        );
+
+        assert_eq!(counters[1].eligible_results, 2);
+        assert_eq!(counters[1].unique_repositories.len(), 2);
+        assert_eq!(counters[1].incremental_repositories, 1);
+        assert_eq!(
+            counters[1].unique_repositories.len() - counters[1].incremental_repositories,
+            1
+        );
     }
 
     #[test]

@@ -347,3 +347,243 @@ jobs:
         with:
           path: target
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
+
+  phase3-source-discovery-benchmark:
+    if: github.ref == 'refs/heads/test' && github.event_name == 'push' && contains(github.event.head_commit.message, '[phase3-discovery-benchmark]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+
+      - name: Restore Rust registry cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      - name: Build source discovery binary
+        run: cargo build --release --locked --bin discover_sources
+
+      - name: Run five discovery rounds without publishing
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scratch_dir="${RUNNER_TEMP}/phase3-discovery-seed"
+          mkdir -p "$scratch_dir"
+          cp subscriptions/source-registry.json "$scratch_dir/source-registry.json"
+          source_file_present=false
+          if [[ -f sources.txt ]]; then
+            cp sources.txt "$scratch_dir/sources.txt"
+            source_file_present=true
+          fi
+          probes_file_present=false
+          if [[ -f subscriptions/.stale-source-probes.txt ]]; then
+            cp subscriptions/.stale-source-probes.txt "$scratch_dir/stale-source-probes.txt"
+            probes_file_present=true
+          fi
+          restore_generated_files() {
+            cp "$scratch_dir/source-registry.json" subscriptions/source-registry.json
+            if [[ "$source_file_present" == true ]]; then
+              cp "$scratch_dir/sources.txt" sources.txt
+            else
+              rm -f sources.txt
+            fi
+            if [[ "$probes_file_present" == true ]]; then
+              cp "$scratch_dir/stale-source-probes.txt" subscriptions/.stale-source-probes.txt
+            else
+              rm -f subscriptions/.stale-source-probes.txt
+            fi
+          }
+          trap restore_generated_files EXIT
+          log_file="${RUNNER_TEMP}/phase3-source-discovery.log"
+          summary_file="${RUNNER_TEMP}/phase3-source-discovery-summary.json"
+          : > "$log_file"
+          for offset in 0 1 2 3 4; do
+            run_number=$((GITHUB_RUN_NUMBER + offset))
+            printf '[BENCHMARK] ROUND_BEGIN run=%s\n' "$run_number" | tee -a "$log_file"
+            GITHUB_RUN_NUMBER="$run_number" PROXYRIFT_LOG_MODE=compact ./target/release/discover_sources 2>&1 | tee -a "$log_file"
+            printf '[BENCHMARK] ROUND_END run=%s\n' "$run_number" | tee -a "$log_file"
+            if [[ "$offset" -lt 4 ]]; then
+              sleep 65
+            fi
+          done
+          python3 - "$log_file" "$summary_file" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          log_text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          rounds = []
+          current = None
+          patterns = {
+              "search": re.compile(
+                  r"Repository search complete \\| Lenses ([^|]+) \\| Requests (\\d+) \\| Repositories discovered (\\d+) \\| Multi-query repos (\\d+) \\| Search rate remaining ([^|]+) \\| Stopped for rate limit (true|false)"
+              ),
+              "lens": re.compile(
+                  r"Search lens yield \\| Lens ([^|]+) \\| Requests (\\d+) \\| Eligible results (\\d+) \\| Unique repositories (\\d+) \\| Incremental repositories (\\d+) \\| Same-lens repeats (\\d+) \\| Cross-lens overlap (\\d+) \\| Incremental repositories per request ([0-9.]+)"
+              ),
+              "candidates": re.compile(
+                  r"Candidate yield \\| Unique: (\\d+) \\| README: (\\d+) \\| Tree: (\\d+) \\| Origin repositories: (\\d+) \\| Source repositories: (\\d+)"
+              ),
+              "freshness": re.compile(
+                  r"Source freshness \\| Active: (\\d+) \\| Stale-content probes: (\\d+) \\| Stale cutoff: (\\d+) seconds"
+              ),
+              "pool": re.compile(
+                  r"Source-pool decisions \\| Registry before: (\\d+) \\| Known refresh candidates: (\\d+) \\| Registry after pruning: (\\d+) \\| Active selection: (\\d+) of (\\d+) cap"
+              ),
+              "selection": re.compile(
+                  r"Source selection evidence \\| Scored: (\\d+) \\| Unknown: (\\d+) \\| Mean samples: ([0-9.]+) \\| Productive retained: (\\d+) \\| Manual overrides: (\\d+) \\| Families: ([^|]*) \\| Quarantine reasons: (.*)"
+              ),
+          }
+
+          for line in log_text.splitlines():
+              begin = re.search(r"\\[BENCHMARK\\] ROUND_BEGIN run=(\\d+)", line)
+              if begin:
+                  current = {
+                      "run_number": int(begin.group(1)),
+                      "lens_yield": {},
+                  }
+                  rounds.append(current)
+                  continue
+              if current is None:
+                  continue
+              match = patterns["search"].search(line)
+              if match:
+                  current["search"] = {
+                      "lens_schedule": match.group(1).strip(),
+                      "requests": int(match.group(2)),
+                      "repositories_discovered": int(match.group(3)),
+                      "multi_query_repositories": int(match.group(4)),
+                      "search_rate_remaining": match.group(5).strip(),
+                      "stopped_for_rate_limit": match.group(6) == "true",
+                  }
+              match = patterns["lens"].search(line)
+              if match:
+                  current["lens_yield"][match.group(1).strip()] = {
+                      "requests": int(match.group(2)),
+                      "eligible_results": int(match.group(3)),
+                      "unique_repositories": int(match.group(4)),
+                      "incremental_repositories": int(match.group(5)),
+                      "same_lens_repeats": int(match.group(6)),
+                      "cross_lens_overlap": int(match.group(7)),
+                      "incremental_repositories_per_request": float(match.group(8)),
+                  }
+              match = patterns["candidates"].search(line)
+              if match:
+                  current["candidate_yield"] = {
+                      "unique_candidates": int(match.group(1)),
+                      "readme_candidates": int(match.group(2)),
+                      "tree_candidates": int(match.group(3)),
+                      "origin_repositories": int(match.group(4)),
+                      "source_repositories": int(match.group(5)),
+                  }
+              match = patterns["freshness"].search(line)
+              if match:
+                  current["source_freshness"] = {
+                      "active": int(match.group(1)),
+                      "stale_content_probes": int(match.group(2)),
+                      "stale_cutoff_seconds": int(match.group(3)),
+                  }
+              match = patterns["pool"].search(line)
+              if match:
+                  current["source_pool"] = {
+                      "registry_before": int(match.group(1)),
+                      "known_refresh_candidates": int(match.group(2)),
+                      "registry_after_pruning": int(match.group(3)),
+                      "active_selection": int(match.group(4)),
+                      "active_cap": int(match.group(5)),
+                  }
+              match = patterns["selection"].search(line)
+              if match:
+                  current["selection_evidence"] = {
+                      "scored_sources": int(match.group(1)),
+                      "unknown_sources": int(match.group(2)),
+                      "mean_evidence_samples": float(match.group(3)),
+                      "productive_retained": int(match.group(4)),
+                      "manual_overrides": int(match.group(5)),
+                      "families": match.group(6).strip(),
+                      "quarantine_reasons": match.group(7).strip(),
+                  }
+
+          if len(rounds) != 5:
+              raise SystemExit(f"expected five discovery rounds, found {len(rounds)}")
+
+          lens_totals = {}
+          for round_data in rounds:
+              search = round_data.get("search")
+              lens_yield = round_data["lens_yield"]
+              if search is None or len(lens_yield) != 5:
+                  raise SystemExit(f"incomplete discovery metrics for run {round_data['run_number']}")
+              if search["requests"] != 16 or search["stopped_for_rate_limit"]:
+                  raise SystemExit(f"incomplete search budget for run {round_data['run_number']}")
+              if sum(item["incremental_repositories"] for item in lens_yield.values()) != search["repositories_discovered"]:
+                  raise SystemExit(f"lens attribution does not reconcile for run {round_data['run_number']}")
+              counts = [item["requests"] for item in lens_yield.values()]
+              if sum(counts) != 16 or any(count not in (3, 4) for count in counts):
+                  raise SystemExit(f"unbalanced lens coverage for run {round_data['run_number']}")
+              for lens_name, metrics in lens_yield.items():
+                  total = lens_totals.setdefault(
+                      lens_name,
+                      {
+                          "requests": 0,
+                          "eligible_results": 0,
+                          "unique_repositories": 0,
+                          "incremental_repositories": 0,
+                          "same_lens_repeats": 0,
+                          "cross_lens_overlap": 0,
+                      },
+                  )
+                  for field in total:
+                      total[field] += metrics[field]
+
+          for total in lens_totals.values():
+              total["incremental_repositories_per_request"] = round(
+                  total["incremental_repositories"] / max(total["requests"], 1), 3
+              )
+
+          report = {
+              "benchmark": "phase3_discovery_only",
+              "mode": "read_only_no_publication",
+              "round_count": len(rounds),
+              "search_requests_per_round": 16,
+              "lens_totals": lens_totals,
+              "rounds": rounds,
+              "limitations": [
+                  "This job runs source discovery only; it does not collect configs, run Light validation, or publish subscriptions.",
+                  "Per-lens incremental yield is unique repositories first observed by that lens within the run.",
+                  "Candidate, README, and tree yields are run-level totals; live usable-config yield requires the separate Light validation pipeline.",
+              ],
+          }
+          Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+          print("PHASE3_DISCOVERY_SUMMARY " + json.dumps(report, separators=(",", ":")))
+          PY
+          cat "$summary_file"
+          restore_generated_files
+          trap - EXIT
+          git diff --check
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+
+      - name: Upload Phase 3 discovery benchmark
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phase3-discovery-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/phase3-source-discovery.log
+            ${{ runner.temp }}/phase3-source-discovery-summary.json
+          if-no-files-found: warn
+          retention-days: 7
