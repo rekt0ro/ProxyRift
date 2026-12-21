@@ -15,6 +15,7 @@ use proxyrift::observation_v2::{
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once_detailed as validate_singbox_target_once_detailed,
+    validate_candidates_with_target_pool_once_with_minimum_body_detailed as validate_singbox_target_pool_once_with_minimum_body_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_singbox_targets_strict_detailed,
 };
@@ -22,6 +23,7 @@ use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
+    validate_candidates_with_ordered_target_pool_once_with_minimum_body_detailed as validate_xray_target_pool_once_with_minimum_body_detailed,
     validate_candidates_with_target_once_detailed as validate_xray_target_once_detailed,
     validate_candidates_with_target_pool_once_with_sustained_stream,
     validate_candidates_with_targets_strict_detailed as validate_xray_targets_strict_detailed,
@@ -1337,6 +1339,7 @@ async fn write_observation_v2_and_adapt_rows(
     final_attempts: &HashMap<String, usize>,
     global_metadata: &HashMap<String, ProxyMetrics>,
     precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
+    stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
@@ -1608,6 +1611,27 @@ async fn write_observation_v2_and_adapt_rows(
         };
         records.push(stability_record);
 
+        if let Some(evidence) = stability_observation_evidence.get(config) {
+            if append_light_probe_attempt_observations(
+                &store,
+                &mut records,
+                config,
+                source_identity,
+                &run_id,
+                observed_at,
+                backend,
+                evidence,
+                ObservationStage::Stability1MiB,
+                Some(ProbeProfile::Stability1MiB),
+                probe_vantage.as_ref(),
+            )
+            .is_err()
+            {
+                println!("[WARN] [Observation V2] Could not normalize per-attempt Light stability evidence; retaining the existing training path.");
+                return None;
+            }
+        }
+
         let stream_metrics = stream_verified.get(config);
         let stream_was_tested = stream_tested.contains(config);
         let stream_stage = classify_light_stage(
@@ -1855,6 +1879,7 @@ async fn persist_light_result(
         final_attempts,
         global_metadata,
         precheck_observation_evidence,
+        stability_observation_evidence,
         strict_observation_evidence,
         precheck_tested,
         precheck_reused,
@@ -2813,9 +2838,15 @@ async fn validate_light_transfer_stability_batch(
     singbox: &str,
     candidates: &[String],
     workers: usize,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<
+    (
+        HashMap<String, ProxyMetrics>,
+        HashMap<String, CandidateValidationEvidence>,
+    ),
+    String,
+> {
     if candidates.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     }
 
     let mut singbox_candidates = Vec::new();
@@ -2839,7 +2870,7 @@ async fn validate_light_transfer_stability_batch(
         if singbox_validation_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_singbox_target_pool_once_with_minimum_body(
+            validate_singbox_target_pool_once_with_minimum_body_detailed(
                 singbox,
                 &singbox_validation_candidates,
                 LIGHT_TRANSFER_STABILITY_TARGETS,
@@ -2857,7 +2888,7 @@ async fn validate_light_transfer_stability_batch(
         if xray_candidates.is_empty() {
             Ok(HashMap::new())
         } else {
-            validate_candidates_with_ordered_target_pool_once_with_minimum_body(
+            validate_xray_target_pool_once_with_minimum_body_detailed(
                 xray,
                 &xray_candidates,
                 LIGHT_TRANSFER_STABILITY_TARGETS,
@@ -2873,8 +2904,13 @@ async fn validate_light_transfer_stability_batch(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let singbox_metadata = singbox_result?;
-    let mut xray_metadata = xray_result?;
+    let singbox_evidence = singbox_result?;
+    let xray_evidence = xray_result?;
+    let mut singbox_metadata = light_metadata_from_validation_evidence(&singbox_evidence);
+    let mut xray_metadata = light_metadata_from_validation_evidence(&xray_evidence);
+    let mut observation_evidence = HashMap::new();
+    merge_light_validation_evidence(&mut observation_evidence, singbox_evidence)?;
+    merge_light_validation_evidence(&mut observation_evidence, xray_evidence)?;
 
     let fallback_retry = fallback_candidates
         .into_iter()
@@ -2882,7 +2918,7 @@ async fn validate_light_transfer_stability_batch(
         .collect::<Vec<_>>();
 
     if !fallback_retry.is_empty() {
-        let fallback_xray = validate_candidates_with_ordered_target_pool_once_with_minimum_body(
+        let fallback_xray = validate_xray_target_pool_once_with_minimum_body_detailed(
             xray,
             &fallback_retry,
             LIGHT_TRANSFER_STABILITY_TARGETS,
@@ -2894,10 +2930,14 @@ async fn validate_light_transfer_stability_batch(
             LIGHT_TRANSFER_MINIMUM_TARGETS,
         )
         .await?;
-        xray_metadata.extend(fallback_xray);
+        xray_metadata.extend(light_metadata_from_validation_evidence(&fallback_xray));
+        merge_light_validation_evidence(&mut observation_evidence, fallback_xray)?;
     }
 
-    Ok(singbox_qualified_metadata(xray_metadata, singbox_metadata))
+    Ok((
+        singbox_qualified_metadata(xray_metadata, singbox_metadata),
+        observation_evidence,
+    ))
 }
 
 const FINAL_TRANSFER_RATE_LIMIT_TOLERANCE_PERCENT: u64 = 25;
@@ -3270,13 +3310,17 @@ async fn fill_transfer_stability_gate(
         }
 
         let batch_started = Instant::now();
-        let metadata = validate_light_transfer_stability_batch(
+        let (metadata, batch_evidence) = validate_light_transfer_stability_batch(
             xray,
             singbox,
             &batch,
             STABILITY_TRANSFER_WORKERS,
         )
         .await?;
+        merge_light_validation_evidence(
+            &mut stability_observation_evidence,
+            batch_evidence,
+        )?;
         let batch_elapsed_ms = batch_started.elapsed().as_millis();
         let batch_passed = metadata.len();
         let passed_configs = metadata.keys().cloned().collect::<Vec<_>>();
@@ -5419,6 +5463,7 @@ async fn main() -> Result<(), String> {
     let mut global_positions = HashMap::<String, usize>::new();
     let mut global_metadata = HashMap::<String, ProxyMetrics>::new();
     let mut precheck_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
+    let mut stability_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
     let mut precheck_tested = HashSet::<String>::new();
     let mut precheck_reused = HashSet::<String>::new();
     let mut final_verified = Vec::<String>::new();
@@ -6254,6 +6299,7 @@ async fn main() -> Result<(), String> {
         &final_metadata,
         &global_metadata,
         &precheck_observation_evidence,
+        &stability_observation_evidence,
         &strict_observation_evidence,
         &precheck_tested,
         &precheck_reused,
@@ -8803,9 +8849,64 @@ mod tests {
         )
         .unwrap();
 
+        let stability_attempt_config =
+            "socks5://stability-user:stability-password@stability-proxy-secret.invalid:1080?token=stability-token";
+        let stability_attempt_evidence = CandidateValidationEvidence {
+            metrics: None,
+            passed: true,
+            failure_category: None,
+            attempts: 2,
+            successes: 1,
+            bytes_transferred: 1_048_576,
+            duration_ms: 3_500.0,
+            reconnect_attempted: false,
+            reconnect_metrics: None,
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 0,
+            reconnect_duration_ms: 0.0,
+            probe_attempts: vec![
+                ProbeAttemptEvidence {
+                    attempt_index: 1,
+                    target: "https://stability-pass-secret.invalid/1MiB?key=raw-stability-pass-token".to_string(),
+                    reconnect: false,
+                    passed: true,
+                    failure_category: None,
+                    latency_ms: Some(1_500.0),
+                    bytes_transferred: 1_048_576,
+                    duration_ms: 1_500.0,
+                },
+                ProbeAttemptEvidence {
+                    attempt_index: 2,
+                    target: "https://stability-fail-secret.invalid/1MiB?key=raw-stability-fail-token".to_string(),
+                    reconnect: false,
+                    passed: false,
+                    failure_category: Some(FailureCategory::MeasurementIncomplete),
+                    latency_ms: None,
+                    bytes_transferred: 64_000,
+                    duration_ms: 2_000.0,
+                },
+            ],
+        };
+        let mut stability_attempt_records = Vec::new();
+        super::append_light_probe_attempt_observations(
+            &store,
+            &mut stability_attempt_records,
+            stability_attempt_config,
+            Some(&source_identity),
+            run_id,
+            now,
+            super::ObservationBackend::SingBox,
+            &stability_attempt_evidence,
+            ObservationStage::Stability1MiB,
+            Some(ProbeProfile::Stability1MiB),
+            None,
+        )
+        .unwrap();
+
         let mut all_records = records.clone();
         all_records.extend(attempt_records);
         all_records.extend(precheck_attempt_records);
+        all_records.extend(stability_attempt_records);
         all_records.extend([
             unknown,
             not_tested,
@@ -8814,10 +8915,10 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 17);
+        assert_eq!(store.append(all_records, now).unwrap(), 19);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 17);
+        assert_eq!(stored.len(), 19);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
         let precheck_record = stored
             .iter()
@@ -8969,6 +9070,54 @@ mod tests {
                     .key()
                     .target_fingerprint(
                         "https://precheck-pass-secret.invalid/probe?key=raw-precheck-pass-token"
+                    )
+                    .unwrap()
+            )
+        );
+
+        let stability_fingerprint = store
+            .key()
+            .candidate_fingerprint(stability_attempt_config);
+        let stability_attempt_records = stored
+            .iter()
+            .filter(|record| {
+                record.candidate_fingerprint == stability_fingerprint && record.attempt_index > 0
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(stability_attempt_records.len(), 2);
+        let stability_pass = stability_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 1)
+            .unwrap();
+        assert_eq!(stability_pass.stage, ObservationStage::Stability1MiB);
+        assert_eq!(
+            stability_pass.probe_profile,
+            Some(ProbeProfile::Stability1MiB)
+        );
+        assert_eq!(stability_pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(stability_pass.bytes_transferred, Some(1_048_576));
+        let stability_fail = stability_attempt_records
+            .iter()
+            .find(|record| record.attempt_index == 2)
+            .unwrap();
+        assert_eq!(stability_fail.stage, ObservationStage::Stability1MiB);
+        assert_eq!(
+            stability_fail.probe_profile,
+            Some(ProbeProfile::Stability1MiB)
+        );
+        assert_eq!(stability_fail.outcome, ObservationOutcome::Unknown);
+        assert_eq!(
+            stability_fail.failure_category,
+            Some(FailureCategory::MeasurementIncomplete)
+        );
+        assert_eq!(stability_fail.bytes_transferred, Some(64_000));
+        assert_eq!(
+            stability_pass.target_fingerprint,
+            Some(
+                store
+                    .key()
+                    .target_fingerprint(
+                        "https://stability-pass-secret.invalid/1MiB?key=raw-stability-pass-token"
                     )
                     .unwrap()
             )
@@ -9160,6 +9309,14 @@ mod tests {
             "raw-precheck-pass-token",
             "precheck-fail-secret.invalid",
             "raw-precheck-fail-token",
+            "stability-user",
+            "stability-password",
+            "stability-token",
+            "stability-proxy-secret.invalid",
+            "stability-pass-secret.invalid",
+            "raw-stability-pass-token",
+            "stability-fail-secret.invalid",
+            "raw-stability-fail-token",
         ] {
             assert!(!serialized.contains(secret));
             assert!(!store_contents.contains(secret));
@@ -9191,6 +9348,11 @@ mod tests {
                 "raw-precheck-pass-token",
                 "precheck-fail-secret.invalid",
                 "raw-precheck-fail-token",
+                "stability-proxy-secret.invalid",
+                "stability-pass-secret.invalid",
+                "raw-stability-pass-token",
+                "stability-fail-secret.invalid",
+                "raw-stability-fail-token",
             ] {
                 assert!(!artifact_contents.contains(secret));
             }

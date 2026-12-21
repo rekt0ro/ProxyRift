@@ -5374,6 +5374,84 @@ pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body
 }
 
 #[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body_detailed(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+    max_latency_ms: f64,
+    minimum_body_bytes: usize,
+    minimum_successful_targets: usize,
+) -> Result<HashMap<String, CandidateValidationEvidence>, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    let mut evidence = HashMap::with_capacity(candidates.len());
+    let metrics = validate_candidates_targets_inner_with_diagnostics(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_minimum_body_bytes(minimum_body_bytes)
+            .with_ordered_target_pool(),
+        Some(&mut evidence),
+    )
+    .await?;
+
+    for ((config, metrics)) in metrics {
+        let entry = evidence
+            .entry(config)
+            .or_insert(CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: metrics.attempts,
+                successes: metrics.successes,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
+            });
+        entry.metrics.get_or_insert_with(|| metrics.clone());
+        entry.passed = true;
+        entry.failure_category = None;
+    }
+
+    for config in candidates {
+        evidence
+            .entry(config.clone())
+            .or_insert(CandidateValidationEvidence {
+                metrics: None,
+                passed: false,
+                failure_category: Some(FailureCategory::Unknown),
+                attempts: 0,
+                successes: 0,
+                bytes_transferred: 0,
+                duration_ms: 0.0,
+                reconnect_attempted: false,
+                reconnect_metrics: None,
+                reconnect_failure_category: None,
+                reconnect_bytes_transferred: 0,
+                reconnect_duration_ms: 0.0,
+                probe_attempts: Vec::new(),
+            });
+    }
+
+    Ok(evidence)
+
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn validate_candidates_with_targets_once_with_sustained_stream(
     binary: &str,
     candidates: &[String],
