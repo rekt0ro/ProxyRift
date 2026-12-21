@@ -5888,7 +5888,7 @@ mod transport_observation_tests {
             HttpHandshakeObservation {
                 outcome: ObservationOutcome::TargetUnavailable,
                 target_health: TargetHealth::Unavailable,
-                failure_category: Some(FailureCategory::TargetRateLimited),
+                failure_category: Some(FailureCategory::TargetUnavailable),
             }
         );
         assert_eq!(
