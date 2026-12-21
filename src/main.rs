@@ -1787,7 +1787,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
-    let mut light_eligible_http_keys = http_latency_by_key.keys().cloned().collect::<HashSet<_>>();
+    let light_eligible_http_keys = http_latency_by_key.keys().cloned().collect::<HashSet<_>>();
     let mut downstream_not_tested_events = Vec::new();
     let mut observation_candidate_configs =
         compatibility_rejections.keys().cloned().collect::<Vec<_>>();
