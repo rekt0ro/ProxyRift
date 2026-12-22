@@ -2419,6 +2419,56 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_fingerprint_is_keyed_and_never_serializes_the_host() {
+        let first = test_key(&"e".repeat(48));
+        let second = test_key(&"f".repeat(48));
+        let config_a = "vless://user:password@NODE.example:443?security=tls";
+        let config_b = "trojan://secret@node.example:8443";
+        let config_c = "vless://user@other.example:443?security=tls";
+        let fingerprint = first.endpoint_fingerprint(config_a).unwrap();
+        assert_eq!(fingerprint, first.endpoint_fingerprint(config_b).unwrap());
+        assert_ne!(fingerprint, first.endpoint_fingerprint(config_c).unwrap());
+        assert_ne!(fingerprint, second.endpoint_fingerprint(config_a).unwrap());
+
+        let record = first.create_record(test_input(config_a, 1_800_000_000)).unwrap();
+        let serialized = serde_json::to_string(&record).unwrap();
+        assert_eq!(record.endpoint_fingerprint.as_deref(), Some(fingerprint.as_str()));
+        for private_value in ["NODE.example", "node.example", "user", "password"] {
+            assert!(!serialized.contains(private_value));
+        }
+        first.verify_record(&record).unwrap();
+    }
+
+    #[test]
+    fn observation_store_attaches_only_valid_candidate_speed_prior_scores() {
+        use std::collections::HashMap;
+
+        let base_path = temp_path("speed-prior-score");
+        let key = test_key(&"s".repeat(48));
+        let config = "socks5://private-user:private-password@private-node.example:1080";
+        let candidate = key.candidate_fingerprint(config);
+        let mut store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        store
+            .set_speed_prior_scores(HashMap::from([(candidate, 0.73)]))
+            .unwrap();
+
+        let record = store
+            .create_record(test_input(config, 1_800_000_000))
+            .unwrap();
+        assert_eq!(record.speed_prior_score, Some(0.73));
+        store.key().verify_record(&record).unwrap();
+        let serialized = serde_json::to_string(&record).unwrap();
+        for private_value in ["private-user", "private-password", "private-node.example"] {
+            assert!(!serialized.contains(private_value));
+        }
+
+        let mut invalid = record.clone();
+        invalid.speed_prior_score = Some(1.01);
+        assert!(invalid.validate().is_err());
+        cleanup_store(store.path());
+    }
+
+    #[test]
     fn provenance_is_hashed_or_versioned_without_serializing_raw_identities() {
         let config = "socks5://node.example:1080";
         let source = "https://source.example/subscription?token=source-secret";
@@ -2461,7 +2511,7 @@ mod tests {
 
     #[test]
     fn observation_ids_remain_compatible_when_provenance_is_absent() {
-        let config = "socks5://node.example:1080";
+        let config = "unparseable-local-config";
         let key = test_key(&"l".repeat(48));
         let record = key
             .create_record(test_input(config, 1_800_000_000))
@@ -2973,6 +3023,8 @@ mod tests {
         for field in [
             "source_fingerprint",
             "target_fingerprint",
+            "endpoint_fingerprint",
+            "speed_prior_score",
             "pipeline_version",
             "validator_version",
             "model_version",
