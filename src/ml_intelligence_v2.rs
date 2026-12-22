@@ -24,7 +24,7 @@ const PROTOCOLS: &[&str] = &[
 ];
 const BACKENDS: &[&str] = &["sing_box", "xray", "fallback", "unknown"];
 const TRANSPORTS: &[&str] = &[
-    "tcp", "websocket", "grpc", "xhttp", "http_upgrade", "http2", "quic",
+    "tcp", "web_socket", "grpc", "xhttp", "http_upgrade", "http2", "quic",
     "wireguard", "other", "unknown",
 ];
 const SECURITIES: &[&str] = &["none", "tls", "reality", "xtls", "other", "unknown"];
@@ -596,10 +596,12 @@ pub struct ClassifierTaskReport {
     pub holdout_metrics: Option<ClassificationMetrics>,
     pub global_prior_metrics: Option<ClassificationMetrics>,
     pub protocol_prior_metrics: Option<ClassificationMetrics>,
+    pub source_prior_metrics: Option<ClassificationMetrics>,
     pub source_disjoint_holdout_metrics: Option<ClassificationMetrics>,
     pub target_disjoint_holdout_metrics: Option<ClassificationMetrics>,
     pub subgroup_metrics: Vec<SubgroupMetrics>,
     pub beats_protocol_prior: Option<bool>,
+    pub beats_source_prior: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -815,6 +817,29 @@ fn baseline_probabilities(samples: &[Sample], train: &[Sample], by_protocol: boo
         .collect()
 }
 
+fn source_prior_probabilities(samples: &[Sample], train: &[Sample]) -> Vec<f64> {
+    let global = global_prior(train);
+    let mut counts = HashMap::<String, (usize, usize)>::new();
+    for sample in train {
+        let Some(source) = &sample.source else { continue };
+        let entry = counts.entry(source.clone()).or_default();
+        entry.1 += 1;
+        if sample.label { entry.0 += 1; }
+    }
+    let priors = counts
+        .into_iter()
+        .map(|(source, (positives, total))| {
+            (source, (positives as f64 + 10.0 * global) / (total as f64 + 10.0))
+        })
+        .collect::<HashMap<_, _>>();
+    samples
+        .iter()
+        .map(|sample| {
+            sample.source.as_ref().and_then(|source| priors.get(source)).copied().unwrap_or(global)
+        })
+        .collect()
+}
+
 fn top_feature_weights(weights: &[f64], names: &[String], limit: usize) -> Vec<FeatureWeight> {
     let mut values = weights
         .iter()
@@ -897,10 +922,12 @@ fn classifier_report(
             holdout_metrics: None,
             global_prior_metrics: None,
             protocol_prior_metrics: None,
+            source_prior_metrics: None,
             source_disjoint_holdout_metrics: None,
             target_disjoint_holdout_metrics: None,
             subgroup_metrics: Vec::new(),
             beats_protocol_prior: None,
+            beats_source_prior: None,
         };
     }
 
@@ -917,6 +944,10 @@ fn classifier_report(
         &test_labels,
         &baseline_probabilities(&split.test, &split.train, true),
     );
+    let source_prior_metrics = classification_metrics(
+        &test_labels,
+        &source_prior_probabilities(&split.test, &split.train),
+    );
     let source_probabilities = model_probabilities(&split.source_disjoint_test, &model, &calibration);
     let source_labels = split.source_disjoint_test.iter().map(|sample| sample.label).collect::<Vec<_>>();
     let source_disjoint_holdout_metrics = classification_metrics(&source_labels, &source_probabilities);
@@ -927,6 +958,12 @@ fn classifier_report(
     let beats_protocol_prior = holdout_metrics
         .as_ref()
         .zip(protocol_prior_metrics.as_ref())
+        .map(|(model, baseline)| {
+            model.brier_score < baseline.brier_score && model.log_loss < baseline.log_loss
+        });
+    let beats_source_prior = holdout_metrics
+        .as_ref()
+        .zip(source_prior_metrics.as_ref())
         .map(|(model, baseline)| {
             model.brier_score < baseline.brier_score && model.log_loss < baseline.log_loss
         });
@@ -962,10 +999,12 @@ fn classifier_report(
         holdout_metrics,
         global_prior_metrics,
         protocol_prior_metrics,
+        source_prior_metrics,
         source_disjoint_holdout_metrics,
         target_disjoint_holdout_metrics,
         subgroup_metrics,
         beats_protocol_prior,
+        beats_source_prior,
     }
 }
 
@@ -978,6 +1017,8 @@ pub struct RegressionMetrics {
     pub global_mean_baseline_rmse: f64,
     pub protocol_mean_baseline_mae: f64,
     pub protocol_mean_baseline_rmse: f64,
+    pub source_mean_baseline_mae: f64,
+    pub source_mean_baseline_rmse: f64,
     pub model_top_10_percent_lift: Option<f64>,
     pub protocol_prior_top_10_percent_lift: Option<f64>,
 }
@@ -1014,6 +1055,7 @@ pub struct RegressionTaskReport {
     pub source_disjoint_holdout_metrics: Option<RegressionMetrics>,
     pub target_disjoint_holdout_metrics: Option<RegressionMetrics>,
     pub beats_protocol_prior: Option<bool>,
+    pub beats_source_prior: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -1143,14 +1185,24 @@ fn regression_metrics(
     if samples.is_empty() { return None; }
     let global_mean = mean(training.iter().map(|sample| sample.value));
     let mut protocol_means = HashMap::<String, (f64, usize)>::new();
+    let mut source_means = HashMap::<String, (f64, usize)>::new();
     for sample in training {
         let entry = protocol_means.entry(sample.protocol.clone()).or_default();
         entry.0 += sample.value;
         entry.1 += 1;
+        if let Some(source) = &sample.source {
+            let entry = source_means.entry(source.clone()).or_default();
+            entry.0 += sample.value;
+            entry.1 += 1;
+        }
     }
     let protocol_means = protocol_means
         .into_iter()
         .map(|(protocol, (sum, count))| (protocol, sum / count.max(1) as f64))
+        .collect::<HashMap<_, _>>();
+    let source_means = source_means
+        .into_iter()
+        .map(|(source, (sum, count))| (source, sum / count.max(1) as f64))
         .collect::<HashMap<_, _>>();
 
     let mut model_predictions = Vec::with_capacity(samples.len());
@@ -1161,19 +1213,28 @@ fn regression_metrics(
     let mut global_squared_error = 0.0;
     let mut protocol_absolute_error = 0.0;
     let mut protocol_squared_error = 0.0;
+    let mut source_absolute_error = 0.0;
+    let mut source_squared_error = 0.0;
     for sample in samples {
         let predicted_log = model.predict_log(&sample.features).clamp(-20.0, 20.0);
         let predicted = predicted_log.exp_m1().max(0.0);
         let protocol_prediction = protocol_means.get(&sample.protocol).copied().unwrap_or(global_mean);
+        let source_prediction = sample.source.as_ref()
+            .and_then(|source| source_means.get(source))
+            .copied()
+            .unwrap_or(global_mean);
         let error = predicted - sample.value;
         let global_error = global_mean - sample.value;
         let protocol_error = protocol_prediction - sample.value;
+        let source_error = source_prediction - sample.value;
         absolute_error += error.abs();
         squared_error += error.powi(2);
         global_absolute_error += global_error.abs();
         global_squared_error += global_error.powi(2);
         protocol_absolute_error += protocol_error.abs();
         protocol_squared_error += protocol_error.powi(2);
+        source_absolute_error += source_error.abs();
+        source_squared_error += source_error.powi(2);
         model_predictions.push((predicted, sample.value));
         protocol_predictions.push((protocol_prediction, sample.value));
     }
@@ -1185,6 +1246,8 @@ fn regression_metrics(
         global_mean_baseline_rmse: (global_squared_error / samples.len() as f64).sqrt(),
         protocol_mean_baseline_mae: protocol_absolute_error / samples.len() as f64,
         protocol_mean_baseline_rmse: (protocol_squared_error / samples.len() as f64).sqrt(),
+        source_mean_baseline_mae: source_absolute_error / samples.len() as f64,
+        source_mean_baseline_rmse: (source_squared_error / samples.len() as f64).sqrt(),
         model_top_10_percent_lift: if rank_high_is_good {
             top_group_mean(&model_predictions, true)
         } else {
@@ -1234,6 +1297,7 @@ fn regressor_report(
             source_disjoint_holdout_metrics: None,
             target_disjoint_holdout_metrics: None,
             beats_protocol_prior: None,
+            beats_source_prior: None,
         };
     }
     let training = split.train.iter().chain(split.calibration.iter()).cloned().collect::<Vec<_>>();
@@ -1254,6 +1318,10 @@ fn regressor_report(
     let beats_protocol_prior = metrics.as_ref().map(|metrics| {
         metrics.mae < metrics.protocol_mean_baseline_mae
             && metrics.rmse < metrics.protocol_mean_baseline_rmse
+    });
+    let beats_source_prior = metrics.as_ref().map(|metrics| {
+        metrics.mae < metrics.source_mean_baseline_mae
+            && metrics.rmse < metrics.source_mean_baseline_rmse
     });
     let names = feature_names();
     let model_artifact = RegressorModelArtifact {
@@ -1285,6 +1353,7 @@ fn regressor_report(
         source_disjoint_holdout_metrics,
         target_disjoint_holdout_metrics,
         beats_protocol_prior,
+        beats_source_prior,
     }
 }
 
@@ -1452,7 +1521,7 @@ mod tests {
         now: u64,
         metric_value: Option<f64>,
     ) -> ObservationRecord {
-        let high = index % 2 == 0;
+        let high = index.is_multiple_of(2);
         let transport = if high { "ws" } else { "tcp" };
         let config = format!("vless://user@node-{index}.example:443?type={transport}&security=tls");
         let source = format!("source-{index}");
@@ -1600,7 +1669,7 @@ mod tests {
                 key,
                 index,
                 stage,
-                index % 2 == 0,
+                index.is_multiple_of(2),
                 EvidenceKind::DirectProbe,
                 now,
                 None,
@@ -1624,6 +1693,11 @@ mod tests {
         assert_eq!(features.len(), feature_names().len());
         assert_eq!(features.iter().filter(|value| **value == 1.0).count(), 7);
         assert_eq!(features.len(), 53);
+        let transport_index = feature_names()
+            .iter()
+            .position(|name| name == "transport=web_socket")
+            .unwrap();
+        assert_eq!(features[transport_index], 1.0);
         let mut changed_outcome = record.clone();
         changed_outcome.outcome = ObservationOutcome::Fail;
         changed_outcome.throughput_kbps = Some(99_999.0);
@@ -1671,7 +1745,7 @@ mod tests {
                 true,
                 EvidenceKind::DirectProbe,
                 now,
-                Some(if index % 2 == 0 { 18_000.0 } else { 4_000.0 }),
+                Some(if index.is_multiple_of(2) { 18_000.0 } else { 4_000.0 }),
             ))
             .collect::<Vec<_>>();
         let report = evaluate(&records, now + 300 * 60, None);
