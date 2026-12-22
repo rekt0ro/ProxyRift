@@ -283,6 +283,9 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
+      - name: Build subscription encoder for consumer-contract fixtures
+        run: cargo build --release --bin encode_subscriptions
+
       - name: Verify eight consumer-contract golden fixtures
         run: python3 scripts/update/verify_consumer_contract_fixtures.py
 
@@ -413,6 +416,8 @@ jobs:
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
+
+      - name: Build source discovery binary
         if: steps.core-api-budget.outputs.allowed == 'true'
         run: cargo build --release --locked --bin discover_sources
 
