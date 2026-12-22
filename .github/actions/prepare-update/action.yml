@@ -13,6 +13,10 @@ inputs:
   runner_arch:
     description: "Architecture label for the runner cache keys."
     required: true
+  save_caches:
+    description: "Whether to persist installed or restored build caches."
+    required: false
+    default: "true"
 outputs:
   rust_toolchain_key:
     description: "Exact Rust toolchain cache key."
@@ -186,35 +190,35 @@ runs:
         bash scripts/update/build_rust_binaries.sh
 
     - name: "Save Xray binary cache"
-      if: steps.xray-cache-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.xray-cache-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       with:
         path: ~/.local/bin/xray
         key: ${{ steps.keys.outputs.xray }}
   
     - name: "Save sing-box binary cache"
-      if: steps.singbox-cache-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.singbox-cache-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       with:
         path: ~/.local/bin/sing-box
         key: ${{ steps.keys.outputs.singbox }}
 
     - name: "Save Mihomo binary cache"
-      if: steps.mihomo-cache-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.mihomo-cache-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       with:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
   
     - name: "Save Rust toolchain cache"
-      if: steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       with:
         path: ~/.rustup/toolchains
         key: ${{ steps.keys.outputs.rust-toolchain }}
   
     - name: "Save Rust registry cache"
-      if: steps.cargo-registry-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.cargo-registry-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       continue-on-error: true
       with:
@@ -224,7 +228,7 @@ runs:
         key: ${{ steps.keys.outputs.registry }}
   
     - name: "Save Rust build cache"
-      if: steps.cargo-build-restore.outputs.cache-hit != 'true'
+      if: inputs.save_caches == 'true' && steps.cargo-build-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0
       continue-on-error: true
       with:
