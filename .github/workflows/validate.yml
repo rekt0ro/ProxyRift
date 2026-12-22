@@ -327,6 +327,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Smoke-test ML Intelligence V2 no-data fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          PROXYRIFT_TMP_DIR="$temp_dir" env -u PROXYRIFT_OBSERVATION_HMAC_KEY cargo run --release --bin ml_intelligence_v2
+          python3 - "$temp_dir/ml-intelligence-v2-report.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert report["input_status"] == "hmac_key_unavailable"
+          assert report["mode"] == "shadow_only"
+          assert report["phase4_acceptance_status"] == "not_accepted_requires_representative_live_evidence"
+          assert len(report["classifiers"]) == 3
+          assert len(report["regressors"]) == 3
+          assert all(task["status"] == "not_ready" for task in report["classifiers"])
+          assert all(task["status"] == "not_ready" for task in report["regressors"])
+          assert all(task["model"] is None for task in report["classifiers"])
+          assert all(task["model"] is None for task in report["regressors"])
+          PY
+
       - name: Run Clippy
         run: cargo clippy --release --all-targets -- -D warnings
 

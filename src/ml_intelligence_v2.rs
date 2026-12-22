@@ -1,0 +1,1754 @@
+use crate::observation_v2::{
+    EvidenceKind, FailureCategory, ObservationOutcome, ObservationRecord, ObservationStage,
+    TargetHealth,
+};
+use ring::digest::{digest, SHA256};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.1.0";
+pub const FEATURE_SCHEMA_VERSION: u32 = 1;
+pub const MIN_TRAIN_ROWS: usize = 80;
+pub const MIN_CALIBRATION_ROWS: usize = 30;
+pub const MIN_TEST_ROWS: usize = 40;
+pub const MIN_SUBGROUP_ROWS: usize = 20;
+const LOGISTIC_ITERATIONS: usize = 600;
+const RIDGE_ITERATIONS: usize = 800;
+const CLASSIFIER_L2: f64 = 0.02;
+const REGRESSOR_L2: f64 = 0.03;
+const NINE_MIB_BYTES: u64 = 9 * 1_048_576;
+
+const PROTOCOLS: &[&str] = &[
+    "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "tuic",
+    "socks", "http", "wireguard", "unknown",
+];
+const BACKENDS: &[&str] = &["sing_box", "xray", "fallback", "unknown"];
+const TRANSPORTS: &[&str] = &[
+    "tcp", "websocket", "grpc", "xhttp", "http_upgrade", "http2", "quic",
+    "wireguard", "other", "unknown",
+];
+const SECURITIES: &[&str] = &["none", "tls", "reality", "xtls", "other", "unknown"];
+const PORT_BUCKETS: &[&str] = &["web", "alternate_service", "other", "unknown"];
+const PROBE_PROFILES: &[&str] = &[
+    "transport_tcp_connect", "transport_quic_handshake", "transport_wireguard_handshake",
+    "http_handshake_204", "http_fallback_204", "light_precheck", "stability_1_mib",
+    "sustained_stream_9_mib", "reconnect", "unknown",
+];
+const TARGET_PROFILES: &[&str] = &[
+    "none", "http_handshake_primary", "http_handshake_fallback",
+    "light_precheck_primary", "light_precheck_fallback", "transfer_stability_pool",
+    "sustained_stream_target_pool", "unknown",
+];
+
+fn feature_specs() -> [(&'static str, &'static [&'static str]); 7] {
+    [
+        ("protocol", PROTOCOLS),
+        ("backend", BACKENDS),
+        ("transport", TRANSPORTS),
+        ("security", SECURITIES),
+        ("port_bucket", PORT_BUCKETS),
+        ("probe_profile", PROBE_PROFILES),
+        ("target_profile", TARGET_PROFILES),
+    ]
+}
+
+fn enum_name<T: Serialize>(value: &T) -> Option<String> {
+    serde_json::to_value(value)
+        .ok()?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn binary(value: bool) -> f64 {
+    if value { 1.0 } else { 0.0 }
+}
+
+fn append_one_hot(value: Option<&str>, categories: &[&str], output: &mut Vec<f64>) {
+    let selected = value
+        .filter(|value| categories.contains(value))
+        .unwrap_or("unknown");
+    output.extend(categories.iter().map(|category| binary(selected == *category)));
+}
+
+fn feature_vector(record: &ObservationRecord) -> Vec<f64> {
+    let mut output = Vec::new();
+    append_one_hot(enum_name(&record.protocol).as_deref(), PROTOCOLS, &mut output);
+    append_one_hot(record.backend.as_ref().and_then(enum_name).as_deref(), BACKENDS, &mut output);
+    append_one_hot(
+        record.transport_profile.as_ref().and_then(enum_name).as_deref(),
+        TRANSPORTS,
+        &mut output,
+    );
+    append_one_hot(
+        record.security_profile.as_ref().and_then(enum_name).as_deref(),
+        SECURITIES,
+        &mut output,
+    );
+    append_one_hot(
+        record.port_bucket.as_ref().and_then(enum_name).as_deref(),
+        PORT_BUCKETS,
+        &mut output,
+    );
+    append_one_hot(
+        record.probe_profile.as_ref().and_then(enum_name).as_deref(),
+        PROBE_PROFILES,
+        &mut output,
+    );
+    append_one_hot(
+        enum_name(&record.target_profile).as_deref(),
+        TARGET_PROFILES,
+        &mut output,
+    );
+    output
+}
+
+fn feature_names() -> Vec<String> {
+    feature_specs()
+        .into_iter()
+        .flat_map(|(name, categories)| {
+            categories.iter().map(move |category| format!("{name}={category}"))
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct Sample {
+    candidate: String,
+    source: Option<String>,
+    target: Option<String>,
+    run_id: Option<String>,
+    observed_at: u64,
+    features: Vec<f64>,
+    label: bool,
+    protocol: String,
+    backend: String,
+    transport: String,
+    country: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RegressionSample {
+    candidate: String,
+    source: Option<String>,
+    target: Option<String>,
+    run_id: Option<String>,
+    observed_at: u64,
+    features: Vec<f64>,
+    value: f64,
+    target_log: f64,
+    protocol: String,
+}
+
+trait GroupedRow: Clone {
+    fn candidate(&self) -> &str;
+    fn source(&self) -> Option<&str>;
+    fn target(&self) -> Option<&str>;
+    fn run_id(&self) -> Option<&str>;
+    fn observed_at(&self) -> u64;
+}
+
+impl GroupedRow for Sample {
+    fn candidate(&self) -> &str { &self.candidate }
+    fn source(&self) -> Option<&str> { self.source.as_deref() }
+    fn target(&self) -> Option<&str> { self.target.as_deref() }
+    fn run_id(&self) -> Option<&str> { self.run_id.as_deref() }
+    fn observed_at(&self) -> u64 { self.observed_at }
+}
+
+impl GroupedRow for RegressionSample {
+    fn candidate(&self) -> &str { &self.candidate }
+    fn source(&self) -> Option<&str> { self.source.as_deref() }
+    fn target(&self) -> Option<&str> { self.target.as_deref() }
+    fn run_id(&self) -> Option<&str> { self.run_id.as_deref() }
+    fn observed_at(&self) -> u64 { self.observed_at }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DatasetAudit {
+    pub stage_records: usize,
+    pub accepted_samples: usize,
+    pub positive_samples: usize,
+    pub negative_samples: usize,
+    pub unique_candidates: usize,
+    pub unique_sources: usize,
+    pub unique_runs: usize,
+    pub excluded: BTreeMap<String, usize>,
+}
+
+impl DatasetAudit {
+    fn exclude(&mut self, reason: &str) {
+        *self.excluded.entry(reason.to_string()).or_default() += 1;
+    }
+
+    fn finish(&mut self, candidates: &HashSet<String>, sources: &HashSet<String>, runs: &HashSet<String>) {
+        self.accepted_samples = self.positive_samples + self.negative_samples;
+        self.unique_candidates = candidates.len();
+        self.unique_sources = sources.len();
+        self.unique_runs = runs.len();
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SplitSummary {
+    pub train_rows: usize,
+    pub calibration_rows: usize,
+    pub test_rows: usize,
+    pub train_candidates: usize,
+    pub calibration_candidates: usize,
+    pub test_candidates: usize,
+    pub candidate_groups_disjoint: bool,
+    pub source_disjoint_test_rows: usize,
+    pub source_overlapping_or_missing_test_rows: usize,
+    pub target_disjoint_test_rows: usize,
+    pub target_overlapping_or_missing_test_rows: usize,
+    pub cross_partition_run_rows_excluded: usize,
+    pub run_groups_disjoint: bool,
+    pub train_sources: usize,
+    pub calibration_sources: usize,
+    pub test_sources: usize,
+    pub train_runs: usize,
+    pub calibration_runs: usize,
+    pub test_runs: usize,
+    pub train_start: Option<u64>,
+    pub train_end: Option<u64>,
+    pub calibration_start: Option<u64>,
+    pub calibration_end: Option<u64>,
+    pub test_start: Option<u64>,
+    pub test_end: Option<u64>,
+}
+
+struct Split<T> {
+    train: Vec<T>,
+    calibration: Vec<T>,
+    test: Vec<T>,
+    source_disjoint_test: Vec<T>,
+    target_disjoint_test: Vec<T>,
+    summary: SplitSummary,
+}
+
+fn unique_candidates<T: GroupedRow>(rows: &[T]) -> usize {
+    rows.iter().map(|row| row.candidate()).collect::<HashSet<_>>().len()
+}
+
+fn unique_sources<T: GroupedRow>(rows: &[T]) -> usize {
+    rows.iter().filter_map(|row| row.source()).collect::<HashSet<_>>().len()
+}
+
+fn unique_runs<T: GroupedRow>(rows: &[T]) -> usize {
+    rows.iter().filter_map(|row| row.run_id()).collect::<HashSet<_>>().len()
+}
+
+fn time_bound<T: GroupedRow>(rows: &[T], percent: usize) -> Option<u64> {
+    let mut times = rows.iter().map(|row| row.observed_at()).collect::<Vec<_>>();
+    times.sort_unstable();
+    times.dedup();
+    if times.len() < 5 {
+        return None;
+    }
+    let index = (times.len() - 1).saturating_mul(percent) / 100;
+    times.get(index).copied()
+}
+
+fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
+    let empty = || Split {
+        train: Vec::new(),
+        calibration: Vec::new(),
+        test: Vec::new(),
+        source_disjoint_test: Vec::new(),
+        target_disjoint_test: Vec::new(),
+        summary: SplitSummary::default(),
+    };
+    let Some(train_cutoff) = time_bound(rows, 60) else { return empty() };
+    let Some(calibration_cutoff) = time_bound(rows, 80) else { return empty() };
+    if calibration_cutoff <= train_cutoff {
+        return empty();
+    }
+
+    let mut first_seen = HashMap::<String, u64>::new();
+    for row in rows {
+        first_seen
+            .entry(row.candidate().to_string())
+            .and_modify(|time| *time = (*time).min(row.observed_at()))
+            .or_insert(row.observed_at());
+    }
+
+    let mut train = Vec::new();
+    let mut calibration = Vec::new();
+    let mut test = Vec::new();
+    for row in rows {
+        let Some(first) = first_seen.get(row.candidate()).copied() else { continue };
+        if first <= train_cutoff && row.observed_at() <= train_cutoff {
+            train.push(row.clone());
+        } else if first > train_cutoff
+            && first <= calibration_cutoff
+            && row.observed_at() <= calibration_cutoff
+        {
+            calibration.push(row.clone());
+        } else if first > calibration_cutoff && row.observed_at() > calibration_cutoff {
+            test.push(row.clone());
+        }
+    }
+
+    let mut run_partitions = HashMap::<String, HashSet<u8>>::new();
+    for row in &train {
+        if let Some(run) = row.run_id() {
+            run_partitions.entry(run.to_string()).or_default().insert(0);
+        }
+    }
+    for row in &calibration {
+        if let Some(run) = row.run_id() {
+            run_partitions.entry(run.to_string()).or_default().insert(1);
+        }
+    }
+    for row in &test {
+        if let Some(run) = row.run_id() {
+            run_partitions.entry(run.to_string()).or_default().insert(2);
+        }
+    }
+    let overlapping_runs = run_partitions
+        .iter()
+        .filter(|(_, partitions)| partitions.len() > 1)
+        .map(|(run, _)| run.clone())
+        .collect::<HashSet<_>>();
+    let cross_partition_run_rows_excluded = train
+        .iter()
+        .chain(calibration.iter())
+        .chain(test.iter())
+        .filter(|row| row.run_id().is_some_and(|run| overlapping_runs.contains(run)))
+        .count();
+    train.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
+    calibration.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
+    test.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
+
+    let known_training_sources = train
+        .iter()
+        .chain(calibration.iter())
+        .filter_map(|row| row.source())
+        .collect::<HashSet<_>>();
+    let source_disjoint_test = test
+        .iter()
+        .filter(|row| row.source().is_some_and(|source| !known_training_sources.contains(source)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let known_training_targets = train
+        .iter()
+        .chain(calibration.iter())
+        .filter_map(|row| row.target())
+        .collect::<HashSet<_>>();
+    let target_disjoint_test = test
+        .iter()
+        .filter(|row| row.target().is_some_and(|target| !known_training_targets.contains(target)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let train_candidate_ids = train.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
+    let calibration_candidate_ids = calibration.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
+    let test_candidate_ids = test.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
+    let candidate_groups_disjoint = train_candidate_ids.is_disjoint(&calibration_candidate_ids)
+        && train_candidate_ids.is_disjoint(&test_candidate_ids)
+        && calibration_candidate_ids.is_disjoint(&test_candidate_ids);
+
+    let summary = SplitSummary {
+        train_rows: train.len(),
+        calibration_rows: calibration.len(),
+        test_rows: test.len(),
+        train_candidates: unique_candidates(&train),
+        calibration_candidates: unique_candidates(&calibration),
+        test_candidates: unique_candidates(&test),
+        candidate_groups_disjoint,
+        source_disjoint_test_rows: source_disjoint_test.len(),
+        source_overlapping_or_missing_test_rows: test.len().saturating_sub(source_disjoint_test.len()),
+        target_disjoint_test_rows: target_disjoint_test.len(),
+        target_overlapping_or_missing_test_rows: test.len().saturating_sub(target_disjoint_test.len()),
+        cross_partition_run_rows_excluded,
+        run_groups_disjoint: true,
+        train_sources: unique_sources(&train),
+        calibration_sources: unique_sources(&calibration),
+        test_sources: unique_sources(&test),
+        train_runs: unique_runs(&train),
+        calibration_runs: unique_runs(&calibration),
+        test_runs: unique_runs(&test),
+        train_start: train.iter().map(|row| row.observed_at()).min(),
+        train_end: train.iter().map(|row| row.observed_at()).max(),
+        calibration_start: calibration.iter().map(|row| row.observed_at()).min(),
+        calibration_end: calibration.iter().map(|row| row.observed_at()).max(),
+        test_start: test.iter().map(|row| row.observed_at()).min(),
+        test_end: test.iter().map(|row| row.observed_at()).max(),
+    };
+    Split { train, calibration, test, source_disjoint_test, target_disjoint_test, summary }
+}
+
+fn is_local_rejection(category: FailureCategory) -> bool {
+    matches!(
+        category,
+        FailureCategory::MalformedConfig
+            | FailureCategory::UnsupportedProtocol
+            | FailureCategory::ConsumerIncompatible
+            | FailureCategory::SelectionPolicyRejected
+    )
+}
+
+fn is_candidate_failure(category: FailureCategory) -> bool {
+    matches!(
+        category,
+        FailureCategory::MalformedConfig
+            | FailureCategory::UnsupportedProtocol
+            | FailureCategory::ConsumerIncompatible
+            | FailureCategory::SelectionPolicyRejected
+            | FailureCategory::HardValidationFailed
+            | FailureCategory::DnsFailure
+            | FailureCategory::ConnectionRefused
+            | FailureCategory::ConnectionTimeout
+            | FailureCategory::ProxyConnection
+            | FailureCategory::ProxyTimeout
+            | FailureCategory::TlsFailure
+            | FailureCategory::AuthenticationFailure
+            | FailureCategory::ProtocolMismatch
+            | FailureCategory::UpstreamBlocked
+            | FailureCategory::ProxyReset
+            | FailureCategory::MalformedResponse
+            | FailureCategory::MeasurementIncomplete
+    )
+}
+
+fn eligible_failure(record: &ObservationRecord) -> bool {
+    let Some(category) = record.failure_category else { return false };
+    if !is_candidate_failure(category) || record.successes != 0 {
+        return false;
+    }
+    if is_local_rejection(category) {
+        return record.target_health == TargetHealth::NotEvaluated;
+    }
+    if category == FailureCategory::ConnectionRefused
+        && record.stage == ObservationStage::TransportReachability
+    {
+        return record.target_health == TargetHealth::NotEvaluated;
+    }
+    record.target_health == TargetHealth::Healthy
+}
+
+fn classify_observation(record: &ObservationRecord) -> Result<bool, &'static str> {
+    if record.evidence_kind != Some(EvidenceKind::DirectProbe) {
+        return Err("non_direct_or_unspecified_evidence");
+    }
+    if record.attempt_index != 0 {
+        return Err("attempt_level_rows_excluded_from_stage_labels");
+    }
+    match record.outcome {
+        ObservationOutcome::Pass => {
+            if record.successes == 0
+                || record.failure_category.is_some()
+                || !matches!(record.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+            {
+                return Err("invalid_pass_semantics");
+            }
+            if record.stage == ObservationStage::SustainedStream9MiB
+                && record.bytes_transferred.is_none_or(|bytes| bytes < NINE_MIB_BYTES)
+            {
+                return Err("incomplete_sustained_stream_pass");
+            }
+            Ok(true)
+        }
+        ObservationOutcome::Fail => {
+            if eligible_failure(record) {
+                Ok(false)
+            } else {
+                Err("ambiguous_or_non_candidate_failure")
+            }
+        }
+        ObservationOutcome::NotTested => Err("not_tested"),
+        ObservationOutcome::Unknown => Err("unknown"),
+        ObservationOutcome::TargetUnavailable => Err("target_unavailable"),
+    }
+}
+
+fn protocol_name(record: &ObservationRecord) -> String {
+    enum_name(&record.protocol).unwrap_or_else(|| "unknown".to_string())
+}
+
+fn backend_name(record: &ObservationRecord) -> String {
+    record.backend.as_ref().and_then(enum_name).unwrap_or_else(|| "unknown".to_string())
+}
+
+fn transport_name(record: &ObservationRecord) -> String {
+    record.transport_profile.as_ref().and_then(enum_name).unwrap_or_else(|| "unknown".to_string())
+}
+
+fn build_classifier_samples(
+    records: &[ObservationRecord],
+    stage: ObservationStage,
+    now: u64,
+) -> (Vec<Sample>, DatasetAudit) {
+    let mut samples = Vec::new();
+    let mut audit = DatasetAudit::default();
+    let mut candidates = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut runs = HashSet::new();
+
+    for record in records.iter().filter(|record| record.stage == stage) {
+        audit.stage_records += 1;
+        if record.observed_at > now {
+            audit.exclude("future_timestamp");
+            continue;
+        }
+        let label = match classify_observation(record) {
+            Ok(label) => label,
+            Err(reason) => {
+                audit.exclude(reason);
+                continue;
+            }
+        };
+        candidates.insert(record.candidate_fingerprint.clone());
+        if let Some(source) = &record.source_fingerprint { sources.insert(source.clone()); }
+        if let Some(run) = &record.run_id { runs.insert(run.clone()); }
+        if label {
+            audit.positive_samples += 1;
+        } else {
+            audit.negative_samples += 1;
+        }
+        samples.push(Sample {
+            candidate: record.candidate_fingerprint.clone(),
+            source: record.source_fingerprint.clone(),
+            target: record.target_fingerprint.clone(),
+            run_id: record.run_id.clone(),
+            observed_at: record.observed_at,
+            features: feature_vector(record),
+            label,
+            protocol: protocol_name(record),
+            backend: backend_name(record),
+            transport: transport_name(record),
+            country: record.probe_vantage.as_ref().and_then(|vantage| vantage.country_code.clone()),
+        });
+    }
+    audit.finish(&candidates, &sources, &runs);
+    (samples, audit)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClassificationMetrics {
+    pub samples: usize,
+    pub positives: usize,
+    pub negatives: usize,
+    pub brier_score: f64,
+    pub log_loss: f64,
+    pub expected_calibration_error: f64,
+    pub accuracy: f64,
+    pub precision: f64,
+    pub recall: f64,
+    pub f1: f64,
+    pub precision_lower_95: f64,
+    pub recall_lower_95: f64,
+    pub precision_recall_auc: f64,
+    pub precision_at_top_10_percent: f64,
+    pub true_positive: usize,
+    pub false_positive: usize,
+    pub true_negative: usize,
+    pub false_negative: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeatureWeight {
+    pub feature: String,
+    pub weight: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlattCalibration {
+    pub slope: f64,
+    pub intercept: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClassifierModelArtifact {
+    pub model_version: String,
+    pub task: String,
+    pub feature_schema_version: u32,
+    pub feature_names: Vec<String>,
+    pub weights: Vec<f64>,
+    pub intercept: f64,
+    pub calibration: PlattCalibration,
+    pub training_rows: usize,
+    pub training_positives: usize,
+    pub training_negatives: usize,
+    pub training_start: Option<u64>,
+    pub training_end: Option<u64>,
+    pub optimizer: String,
+    pub l2: f64,
+    pub dataset_fingerprint: String,
+    pub top_feature_weights: Vec<FeatureWeight>,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubgroupMetrics {
+    pub dimension: String,
+    pub group: String,
+    pub metrics: ClassificationMetrics,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClassifierTaskReport {
+    pub task: String,
+    pub stage: String,
+    pub status: String,
+    pub dataset: DatasetAudit,
+    pub split: SplitSummary,
+    pub model: Option<ClassifierModelArtifact>,
+    pub holdout_metrics: Option<ClassificationMetrics>,
+    pub global_prior_metrics: Option<ClassificationMetrics>,
+    pub protocol_prior_metrics: Option<ClassificationMetrics>,
+    pub source_disjoint_holdout_metrics: Option<ClassificationMetrics>,
+    pub target_disjoint_holdout_metrics: Option<ClassificationMetrics>,
+    pub subgroup_metrics: Vec<SubgroupMetrics>,
+    pub beats_protocol_prior: Option<bool>,
+}
+
+#[derive(Clone)]
+struct LogisticModel {
+    weights: Vec<f64>,
+    intercept: f64,
+}
+
+impl LogisticModel {
+    fn logit(&self, features: &[f64]) -> f64 {
+        self.intercept + dot(&self.weights, features)
+    }
+
+    fn probability(&self, features: &[f64], calibration: &PlattCalibration) -> f64 {
+        sigmoid(calibration.slope * self.logit(features) + calibration.intercept)
+    }
+}
+
+fn dot(left: &[f64], right: &[f64]) -> f64 {
+    left.iter().zip(right).map(|(a, b)| a * b).sum()
+}
+
+fn sigmoid(value: f64) -> f64 {
+    if value >= 0.0 {
+        1.0 / (1.0 + (-value).exp())
+    } else {
+        let exponential = value.exp();
+        exponential / (1.0 + exponential)
+    }
+}
+
+fn fit_logistic(samples: &[Sample]) -> LogisticModel {
+    let feature_count = samples.first().map_or(0, |sample| sample.features.len());
+    let positives = samples.iter().filter(|sample| sample.label).count();
+    let negatives = samples.len().saturating_sub(positives);
+    let mut model = LogisticModel {
+        weights: vec![0.0; feature_count],
+        intercept: ((positives as f64 + 1.0) / (negatives as f64 + 1.0)).ln(),
+    };
+    for _ in 0..LOGISTIC_ITERATIONS {
+        let mut bias_gradient = 0.0;
+        let mut gradients = vec![0.0; feature_count];
+        for sample in samples {
+            let error = sigmoid(model.logit(&sample.features)) - binary(sample.label);
+            bias_gradient += error;
+            for (index, value) in sample.features.iter().enumerate() {
+                gradients[index] += error * value;
+            }
+        }
+        let count = samples.len().max(1) as f64;
+        model.intercept -= 0.08 * bias_gradient / count;
+        for (weight, gradient) in model.weights.iter_mut().zip(gradients) {
+            *weight -= 0.08 * (gradient / count + CLASSIFIER_L2 * *weight);
+        }
+    }
+    model
+}
+
+fn fit_calibration(samples: &[Sample], model: &LogisticModel) -> PlattCalibration {
+    let mut slope = 1.0_f64;
+    let mut intercept = 0.0_f64;
+    for _ in 0..500 {
+        let mut slope_gradient = 0.0;
+        let mut intercept_gradient = 0.0;
+        for sample in samples {
+            let logit = model.logit(&sample.features);
+            let error = sigmoid(slope * logit + intercept) - binary(sample.label);
+            slope_gradient += error * logit;
+            intercept_gradient += error;
+        }
+        let count = samples.len().max(1) as f64;
+        slope -= 0.02 * (slope_gradient / count + 0.001 * (slope - 1.0));
+        slope = slope.clamp(0.0, 20.0);
+        intercept -= 0.02 * intercept_gradient / count;
+    }
+    PlattCalibration { slope, intercept }
+}
+
+fn wilson_lower(successes: usize, total: usize) -> f64 {
+    if total == 0 { return 0.0; }
+    let z = 1.96_f64;
+    let n = total as f64;
+    let p = successes as f64 / n;
+    let z2 = z * z;
+    let center = p + z2 / (2.0 * n);
+    let margin = z * ((p * (1.0 - p) / n) + z2 / (4.0 * n * n)).sqrt();
+    ((center - margin) / (1.0 + z2 / n)).clamp(0.0, 1.0)
+}
+
+fn classification_metrics(labels: &[bool], probabilities: &[f64]) -> Option<ClassificationMetrics> {
+    if labels.is_empty() || labels.len() != probabilities.len() { return None; }
+    let positives = labels.iter().filter(|label| **label).count();
+    let negatives = labels.len() - positives;
+    if positives == 0 || negatives == 0 { return None; }
+
+    let mut brier = 0.0;
+    let mut log_loss = 0.0;
+    let mut true_positive = 0;
+    let mut false_positive = 0;
+    let mut true_negative = 0;
+    let mut false_negative = 0;
+    let mut bins = vec![(0.0, 0.0, 0_usize); 10];
+    let mut ranked = Vec::with_capacity(labels.len());
+
+    for (label, probability) in labels.iter().zip(probabilities) {
+        let probability = probability.clamp(1e-12, 1.0 - 1e-12);
+        let target = binary(*label);
+        brier += (probability - target).powi(2);
+        log_loss -= target * probability.ln() + (1.0 - target) * (1.0 - probability).ln();
+        let predicted = probability >= 0.5;
+        match (*label, predicted) {
+            (true, true) => true_positive += 1,
+            (false, true) => false_positive += 1,
+            (false, false) => true_negative += 1,
+            (true, false) => false_negative += 1,
+        }
+        let bin = ((probability * 10.0).floor() as usize).min(9);
+        bins[bin].0 += probability;
+        bins[bin].1 += target;
+        bins[bin].2 += 1;
+        ranked.push((probability, *label));
+    }
+
+    let precision = true_positive as f64 / (true_positive + false_positive).max(1) as f64;
+    let recall = true_positive as f64 / positives as f64;
+    let f1 = if precision + recall > 0.0 {
+        2.0 * precision * recall / (precision + recall)
+    } else {
+        0.0
+    };
+    let expected_calibration_error = bins
+        .iter()
+        .filter(|(_, _, count)| *count > 0)
+        .map(|(sum_probability, sum_label, count)| {
+            (*count as f64 / labels.len() as f64)
+                * (sum_probability / *count as f64 - sum_label / *count as f64).abs()
+        })
+        .sum();
+
+    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let mut seen_positive = 0_usize;
+    let mut precision_sum = 0.0;
+    for (rank, (_, label)) in ranked.iter().enumerate() {
+        if *label {
+            seen_positive += 1;
+            precision_sum += seen_positive as f64 / (rank + 1) as f64;
+        }
+    }
+    let precision_recall_auc = precision_sum / positives as f64;
+    let top_count = ((labels.len() as f64 * 0.10).ceil() as usize).max(1);
+    let top_positive = ranked.iter().take(top_count).filter(|(_, label)| *label).count();
+
+    Some(ClassificationMetrics {
+        samples: labels.len(),
+        positives,
+        negatives,
+        brier_score: brier / labels.len() as f64,
+        log_loss: log_loss / labels.len() as f64,
+        expected_calibration_error,
+        accuracy: (true_positive + true_negative) as f64 / labels.len() as f64,
+        precision,
+        recall,
+        f1,
+        precision_lower_95: wilson_lower(true_positive, true_positive + false_positive),
+        recall_lower_95: wilson_lower(true_positive, positives),
+        precision_recall_auc,
+        precision_at_top_10_percent: top_positive as f64 / top_count as f64,
+        true_positive,
+        false_positive,
+        true_negative,
+        false_negative,
+    })
+}
+
+fn global_prior(samples: &[Sample]) -> f64 {
+    let positives = samples.iter().filter(|sample| sample.label).count();
+    (positives as f64 + 1.0) / (samples.len() as f64 + 2.0)
+}
+
+fn protocol_priors(samples: &[Sample]) -> HashMap<String, f64> {
+    let global = global_prior(samples);
+    let mut counts = HashMap::<String, (usize, usize)>::new();
+    for sample in samples {
+        let entry = counts.entry(sample.protocol.clone()).or_default();
+        entry.1 += 1;
+        if sample.label { entry.0 += 1; }
+    }
+    counts
+        .into_iter()
+        .map(|(protocol, (positives, total))| {
+            (protocol, (positives as f64 + 10.0 * global) / (total as f64 + 10.0))
+        })
+        .collect()
+}
+
+fn model_probabilities(
+    samples: &[Sample],
+    model: &LogisticModel,
+    calibration: &PlattCalibration,
+) -> Vec<f64> {
+    samples.iter().map(|sample| model.probability(&sample.features, calibration)).collect()
+}
+
+fn baseline_probabilities(samples: &[Sample], train: &[Sample], by_protocol: bool) -> Vec<f64> {
+    let global = global_prior(train);
+    let protocol = protocol_priors(train);
+    samples
+        .iter()
+        .map(|sample| {
+            if by_protocol { protocol.get(&sample.protocol).copied().unwrap_or(global) }
+            else { global }
+        })
+        .collect()
+}
+
+fn top_feature_weights(weights: &[f64], names: &[String], limit: usize) -> Vec<FeatureWeight> {
+    let mut values = weights
+        .iter()
+        .zip(names)
+        .map(|(weight, name)| FeatureWeight { feature: name.clone(), weight: *weight })
+        .collect::<Vec<_>>();
+    values.sort_by(|left, right| right.weight.abs().total_cmp(&left.weight.abs()));
+    values.truncate(limit);
+    values
+}
+
+fn subgroup_reports(samples: &[Sample], probabilities: &[f64]) -> Vec<SubgroupMetrics> {
+    let mut groups = BTreeMap::<(String, String), Vec<usize>>::new();
+    for (index, sample) in samples.iter().enumerate() {
+        for (dimension, value) in [
+            ("protocol", Some(sample.protocol.as_str())),
+            ("backend", Some(sample.backend.as_str())),
+            ("transport", Some(sample.transport.as_str())),
+            ("country", sample.country.as_deref()),
+        ] {
+            if let Some(value) = value {
+                groups.entry((dimension.to_string(), value.to_string())).or_default().push(index);
+            }
+        }
+    }
+    let mut output = Vec::new();
+    for ((dimension, group), indices) in groups {
+        if indices.len() < MIN_SUBGROUP_ROWS { continue; }
+        let labels = indices.iter().map(|index| samples[*index].label).collect::<Vec<_>>();
+        let probabilities = indices.iter().map(|index| probabilities[*index]).collect::<Vec<_>>();
+        if let Some(metrics) = classification_metrics(&labels, &probabilities) {
+            output.push(SubgroupMetrics { dimension, group, metrics });
+        }
+    }
+    output
+}
+
+fn class_counts(samples: &[Sample]) -> (usize, usize) {
+    let positives = samples.iter().filter(|sample| sample.label).count();
+    (positives, samples.len().saturating_sub(positives))
+}
+
+fn ready_for_classifier(split: &Split<Sample>) -> bool {
+    let (train_positive, train_negative) = class_counts(&split.train);
+    let (cal_positive, cal_negative) = class_counts(&split.calibration);
+    let (test_positive, test_negative) = class_counts(&split.test);
+    split.summary.candidate_groups_disjoint
+        && split.train.len() >= MIN_TRAIN_ROWS
+        && train_positive >= 20
+        && train_negative >= 20
+        && split.summary.train_candidates >= 30
+        && split.summary.calibration_rows >= MIN_CALIBRATION_ROWS
+        && cal_positive >= 8
+        && cal_negative >= 8
+        && split.summary.calibration_candidates >= 15
+        && split.summary.test_rows >= MIN_TEST_ROWS
+        && test_positive >= 10
+        && test_negative >= 10
+        && split.summary.test_candidates >= 20
+}
+
+fn classifier_report(
+    records: &[ObservationRecord],
+    stage: ObservationStage,
+    task: &str,
+    now: u64,
+    dataset_fingerprint: &str,
+) -> ClassifierTaskReport {
+    let (samples, dataset) = build_classifier_samples(records, stage, now);
+    let split = split_rows(&samples);
+    let split_summary = split.summary.clone();
+    if !ready_for_classifier(&split) {
+        return ClassifierTaskReport {
+            task: task.to_string(),
+            stage: enum_name(&stage).unwrap_or_default(),
+            status: "not_ready".to_string(),
+            dataset,
+            split: split_summary,
+            model: None,
+            holdout_metrics: None,
+            global_prior_metrics: None,
+            protocol_prior_metrics: None,
+            source_disjoint_holdout_metrics: None,
+            target_disjoint_holdout_metrics: None,
+            subgroup_metrics: Vec::new(),
+            beats_protocol_prior: None,
+        };
+    }
+
+    let model = fit_logistic(&split.train);
+    let calibration = fit_calibration(&split.calibration, &model);
+    let test_probabilities = model_probabilities(&split.test, &model, &calibration);
+    let test_labels = split.test.iter().map(|sample| sample.label).collect::<Vec<_>>();
+    let holdout_metrics = classification_metrics(&test_labels, &test_probabilities);
+    let global_prior_metrics = classification_metrics(
+        &test_labels,
+        &baseline_probabilities(&split.test, &split.train, false),
+    );
+    let protocol_prior_metrics = classification_metrics(
+        &test_labels,
+        &baseline_probabilities(&split.test, &split.train, true),
+    );
+    let source_probabilities = model_probabilities(&split.source_disjoint_test, &model, &calibration);
+    let source_labels = split.source_disjoint_test.iter().map(|sample| sample.label).collect::<Vec<_>>();
+    let source_disjoint_holdout_metrics = classification_metrics(&source_labels, &source_probabilities);
+    let target_probabilities = model_probabilities(&split.target_disjoint_test, &model, &calibration);
+    let target_labels = split.target_disjoint_test.iter().map(|sample| sample.label).collect::<Vec<_>>();
+    let target_disjoint_holdout_metrics = classification_metrics(&target_labels, &target_probabilities);
+    let subgroup_metrics = subgroup_reports(&split.test, &test_probabilities);
+    let beats_protocol_prior = holdout_metrics
+        .as_ref()
+        .zip(protocol_prior_metrics.as_ref())
+        .map(|(model, baseline)| {
+            model.brier_score < baseline.brier_score && model.log_loss < baseline.log_loss
+        });
+    let names = feature_names();
+    let (train_positive, train_negative) = class_counts(&split.train);
+    let model_artifact = ClassifierModelArtifact {
+        model_version: MODEL_VERSION.to_string(),
+        task: task.to_string(),
+        feature_schema_version: FEATURE_SCHEMA_VERSION,
+        feature_names: names.clone(),
+        weights: model.weights.clone(),
+        intercept: model.intercept,
+        calibration,
+        training_rows: split.train.len(),
+        training_positives: train_positive,
+        training_negatives: train_negative,
+        training_start: split.summary.train_start,
+        training_end: split.summary.train_end,
+        optimizer: format!("batch_logistic_gradient_descent_{LOGISTIC_ITERATIONS}_iterations"),
+        l2: CLASSIFIER_L2,
+        dataset_fingerprint: dataset_fingerprint.to_string(),
+        top_feature_weights: top_feature_weights(&model.weights, &names, 12),
+        mode: "shadow_only".to_string(),
+    };
+
+    ClassifierTaskReport {
+        task: task.to_string(),
+        stage: enum_name(&stage).unwrap_or_default(),
+        status: "shadow_ready".to_string(),
+        dataset,
+        split: split_summary,
+        model: Some(model_artifact),
+        holdout_metrics,
+        global_prior_metrics,
+        protocol_prior_metrics,
+        source_disjoint_holdout_metrics,
+        target_disjoint_holdout_metrics,
+        subgroup_metrics,
+        beats_protocol_prior,
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegressionMetrics {
+    pub samples: usize,
+    pub mae: f64,
+    pub rmse: f64,
+    pub global_mean_baseline_mae: f64,
+    pub global_mean_baseline_rmse: f64,
+    pub protocol_mean_baseline_mae: f64,
+    pub protocol_mean_baseline_rmse: f64,
+    pub model_top_10_percent_lift: Option<f64>,
+    pub protocol_prior_top_10_percent_lift: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegressorModelArtifact {
+    pub model_version: String,
+    pub task: String,
+    pub target_transform: String,
+    pub feature_schema_version: u32,
+    pub feature_names: Vec<String>,
+    pub weights: Vec<f64>,
+    pub intercept: f64,
+    pub training_rows: usize,
+    pub training_start: Option<u64>,
+    pub training_end: Option<u64>,
+    pub optimizer: String,
+    pub l2: f64,
+    pub dataset_fingerprint: String,
+    pub top_feature_weights: Vec<FeatureWeight>,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegressionTaskReport {
+    pub task: String,
+    pub status: String,
+    pub dataset: DatasetAudit,
+    pub split: SplitSummary,
+    pub model: Option<RegressorModelArtifact>,
+    pub holdout_metrics: Option<RegressionMetrics>,
+    pub source_disjoint_holdout_rows: usize,
+    pub target_disjoint_holdout_rows: usize,
+    pub source_disjoint_holdout_metrics: Option<RegressionMetrics>,
+    pub target_disjoint_holdout_metrics: Option<RegressionMetrics>,
+    pub beats_protocol_prior: Option<bool>,
+}
+
+#[derive(Clone)]
+struct RidgeModel {
+    weights: Vec<f64>,
+    intercept: f64,
+}
+
+impl RidgeModel {
+    fn predict_log(&self, features: &[f64]) -> f64 {
+        self.intercept + dot(&self.weights, features)
+    }
+}
+
+fn fit_ridge(samples: &[RegressionSample]) -> RidgeModel {
+    let feature_count = samples.first().map_or(0, |sample| sample.features.len());
+    let mean = samples.iter().map(|sample| sample.target_log).sum::<f64>()
+        / samples.len().max(1) as f64;
+    let mut model = RidgeModel { weights: vec![0.0; feature_count], intercept: mean };
+    for _ in 0..RIDGE_ITERATIONS {
+        let mut bias_gradient = 0.0;
+        let mut gradients = vec![0.0; feature_count];
+        for sample in samples {
+            let error = model.predict_log(&sample.features) - sample.target_log;
+            bias_gradient += error;
+            for (index, value) in sample.features.iter().enumerate() {
+                gradients[index] += error * value;
+            }
+        }
+        let count = samples.len().max(1) as f64;
+        model.intercept -= 0.04 * bias_gradient / count;
+        for (weight, gradient) in model.weights.iter_mut().zip(gradients) {
+            *weight -= 0.04 * (gradient / count + REGRESSOR_L2 * *weight);
+        }
+    }
+    model
+}
+
+fn build_regression_samples(
+    records: &[ObservationRecord],
+    metric: &str,
+    now: u64,
+) -> (Vec<RegressionSample>, DatasetAudit) {
+    let mut samples = Vec::new();
+    let mut audit = DatasetAudit::default();
+    let mut candidates = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut runs = HashSet::new();
+
+    for record in records
+        .iter()
+        .filter(|record| record.stage == ObservationStage::SustainedStream9MiB)
+    {
+        audit.stage_records += 1;
+        if record.observed_at > now {
+            audit.exclude("future_timestamp");
+            continue;
+        }
+        if record.evidence_kind != Some(EvidenceKind::DirectProbe) {
+            audit.exclude("non_direct_or_unspecified_evidence");
+            continue;
+        }
+        if record.attempt_index != 0 {
+            audit.exclude("attempt_level_rows_excluded_from_regression");
+            continue;
+        }
+        if record.outcome != ObservationOutcome::Pass
+            || record.target_health != TargetHealth::Healthy
+            || record.failure_category.is_some()
+            || record.bytes_transferred.is_none_or(|bytes| bytes < NINE_MIB_BYTES)
+        {
+            audit.exclude("not_a_measured_usable_stream");
+            continue;
+        }
+        let value = match metric {
+            "throughput_kbps" => record.throughput_kbps.filter(|value| value.is_finite() && *value > 0.0),
+            "median_latency_ms" => record.median_latency_ms.filter(|value| value.is_finite() && *value > 0.0),
+            "jitter_ms" => record.jitter_ms.filter(|value| value.is_finite() && *value >= 0.0),
+            _ => None,
+        };
+        let Some(value) = value else {
+            audit.exclude("missing_or_invalid_measurement");
+            continue;
+        };
+        candidates.insert(record.candidate_fingerprint.clone());
+        if let Some(source) = &record.source_fingerprint { sources.insert(source.clone()); }
+        if let Some(run) = &record.run_id { runs.insert(run.clone()); }
+        audit.positive_samples += 1;
+        samples.push(RegressionSample {
+            candidate: record.candidate_fingerprint.clone(),
+            source: record.source_fingerprint.clone(),
+            target: record.target_fingerprint.clone(),
+            run_id: record.run_id.clone(),
+            observed_at: record.observed_at,
+            features: feature_vector(record),
+            value,
+            target_log: value.ln_1p(),
+            protocol: protocol_name(record),
+        });
+    }
+    audit.finish(&candidates, &sources, &runs);
+    (samples, audit)
+}
+
+fn ready_for_regression(split: &Split<RegressionSample>) -> bool {
+    let training_rows = split.train.len() + split.calibration.len();
+    let training_candidates = split.summary.train_candidates + split.summary.calibration_candidates;
+    training_rows >= MIN_TRAIN_ROWS
+        && training_candidates >= 30
+        && split.summary.test_rows >= MIN_TEST_ROWS
+        && split.summary.test_candidates >= 20
+        && split.summary.candidate_groups_disjoint
+        && split.summary.run_groups_disjoint
+}
+
+fn mean(values: impl Iterator<Item = f64>) -> f64 {
+    let collected = values.collect::<Vec<_>>();
+    collected.iter().sum::<f64>() / collected.len().max(1) as f64
+}
+
+fn regression_metrics(
+    samples: &[RegressionSample],
+    model: &RidgeModel,
+    training: &[RegressionSample],
+    rank_high_is_good: bool,
+) -> Option<RegressionMetrics> {
+    if samples.is_empty() { return None; }
+    let global_mean = mean(training.iter().map(|sample| sample.value));
+    let mut protocol_means = HashMap::<String, (f64, usize)>::new();
+    for sample in training {
+        let entry = protocol_means.entry(sample.protocol.clone()).or_default();
+        entry.0 += sample.value;
+        entry.1 += 1;
+    }
+    let protocol_means = protocol_means
+        .into_iter()
+        .map(|(protocol, (sum, count))| (protocol, sum / count.max(1) as f64))
+        .collect::<HashMap<_, _>>();
+
+    let mut model_predictions = Vec::with_capacity(samples.len());
+    let mut protocol_predictions = Vec::with_capacity(samples.len());
+    let mut absolute_error = 0.0;
+    let mut squared_error = 0.0;
+    let mut global_absolute_error = 0.0;
+    let mut global_squared_error = 0.0;
+    let mut protocol_absolute_error = 0.0;
+    let mut protocol_squared_error = 0.0;
+    for sample in samples {
+        let predicted_log = model.predict_log(&sample.features).clamp(-20.0, 20.0);
+        let predicted = predicted_log.exp_m1().max(0.0);
+        let protocol_prediction = protocol_means.get(&sample.protocol).copied().unwrap_or(global_mean);
+        let error = predicted - sample.value;
+        let global_error = global_mean - sample.value;
+        let protocol_error = protocol_prediction - sample.value;
+        absolute_error += error.abs();
+        squared_error += error.powi(2);
+        global_absolute_error += global_error.abs();
+        global_squared_error += global_error.powi(2);
+        protocol_absolute_error += protocol_error.abs();
+        protocol_squared_error += protocol_error.powi(2);
+        model_predictions.push((predicted, sample.value));
+        protocol_predictions.push((protocol_prediction, sample.value));
+    }
+    Some(RegressionMetrics {
+        samples: samples.len(),
+        mae: absolute_error / samples.len() as f64,
+        rmse: (squared_error / samples.len() as f64).sqrt(),
+        global_mean_baseline_mae: global_absolute_error / samples.len() as f64,
+        global_mean_baseline_rmse: (global_squared_error / samples.len() as f64).sqrt(),
+        protocol_mean_baseline_mae: protocol_absolute_error / samples.len() as f64,
+        protocol_mean_baseline_rmse: (protocol_squared_error / samples.len() as f64).sqrt(),
+        model_top_10_percent_lift: if rank_high_is_good {
+            top_group_mean(&model_predictions, true)
+        } else {
+            None
+        },
+        protocol_prior_top_10_percent_lift: if rank_high_is_good {
+            top_group_mean(&protocol_predictions, true)
+        } else {
+            None
+        },
+    })
+}
+
+fn top_group_mean(values: &[(f64, f64)], high_is_good: bool) -> Option<f64> {
+    if values.is_empty() { return None; }
+    let mut sorted = values.to_vec();
+    if high_is_good {
+        sorted.sort_by(|left, right| right.0.total_cmp(&left.0));
+    } else {
+        sorted.sort_by(|left, right| left.0.total_cmp(&right.0));
+    }
+    let count = ((sorted.len() as f64 * 0.10).ceil() as usize).max(1);
+    let top_mean = mean(sorted.iter().take(count).map(|(_, actual)| *actual));
+    let overall_mean = mean(sorted.iter().map(|(_, actual)| *actual));
+    (overall_mean > 0.0).then_some(top_mean / overall_mean)
+}
+
+fn regressor_report(
+    records: &[ObservationRecord],
+    metric: &str,
+    now: u64,
+    dataset_fingerprint: &str,
+) -> RegressionTaskReport {
+    let (samples, dataset) = build_regression_samples(records, metric, now);
+    let split = split_rows(&samples);
+    let split_summary = split.summary.clone();
+    if !ready_for_regression(&split) {
+        return RegressionTaskReport {
+            task: metric.to_string(),
+            status: "not_ready".to_string(),
+            dataset,
+            split: split_summary,
+            model: None,
+            holdout_metrics: None,
+            source_disjoint_holdout_rows: split.source_disjoint_test.len(),
+            target_disjoint_holdout_rows: split.target_disjoint_test.len(),
+            source_disjoint_holdout_metrics: None,
+            target_disjoint_holdout_metrics: None,
+            beats_protocol_prior: None,
+        };
+    }
+    let training = split.train.iter().chain(split.calibration.iter()).cloned().collect::<Vec<_>>();
+    let model = fit_ridge(&training);
+    let metrics = regression_metrics(&split.test, &model, &training, metric == "throughput_kbps");
+    let source_disjoint_holdout_metrics = regression_metrics(
+        &split.source_disjoint_test,
+        &model,
+        &training,
+        metric == "throughput_kbps",
+    );
+    let target_disjoint_holdout_metrics = regression_metrics(
+        &split.target_disjoint_test,
+        &model,
+        &training,
+        metric == "throughput_kbps",
+    );
+    let beats_protocol_prior = metrics.as_ref().map(|metrics| {
+        metrics.mae < metrics.protocol_mean_baseline_mae
+            && metrics.rmse < metrics.protocol_mean_baseline_rmse
+    });
+    let names = feature_names();
+    let model_artifact = RegressorModelArtifact {
+        model_version: MODEL_VERSION.to_string(),
+        task: metric.to_string(),
+        target_transform: "natural_log_1p".to_string(),
+        feature_schema_version: FEATURE_SCHEMA_VERSION,
+        feature_names: names.clone(),
+        weights: model.weights.clone(),
+        intercept: model.intercept,
+        training_rows: training.len(),
+        training_start: training.iter().map(|sample| sample.observed_at).min(),
+        training_end: training.iter().map(|sample| sample.observed_at).max(),
+        optimizer: format!("batch_ridge_gradient_descent_{RIDGE_ITERATIONS}_iterations"),
+        l2: REGRESSOR_L2,
+        dataset_fingerprint: dataset_fingerprint.to_string(),
+        top_feature_weights: top_feature_weights(&model.weights, &names, 12),
+        mode: "shadow_only".to_string(),
+    };
+    RegressionTaskReport {
+        task: metric.to_string(),
+        status: "shadow_ready".to_string(),
+        dataset,
+        split: split_summary,
+        model: Some(model_artifact),
+        holdout_metrics: metrics,
+        source_disjoint_holdout_rows: split.source_disjoint_test.len(),
+        target_disjoint_holdout_rows: split.target_disjoint_test.len(),
+        source_disjoint_holdout_metrics,
+        target_disjoint_holdout_metrics,
+        beats_protocol_prior,
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeferredTaskStatus {
+    pub status: String,
+    pub label_definition: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VantageCoverage {
+    pub opt_in_records: usize,
+    pub distinct_countries: usize,
+    pub distinct_regions: usize,
+    pub distinct_network_types: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EvaluationReport {
+    pub report_schema_version: u32,
+    pub model_version: String,
+    pub feature_schema_version: u32,
+    pub mode: String,
+    pub input_status: String,
+    pub phase4_acceptance_status: String,
+    pub code_sha: Option<String>,
+    pub created_at: u64,
+    pub observation_records: usize,
+    pub direct_probe_records: usize,
+    pub non_direct_or_unspecified_records: usize,
+    pub vantage_coverage: VantageCoverage,
+    pub dataset_fingerprint: String,
+    pub classifiers: Vec<ClassifierTaskReport>,
+    pub regressors: Vec<RegressionTaskReport>,
+    pub stability: DeferredTaskStatus,
+    pub regional_model: DeferredTaskStatus,
+    pub limitations: Vec<String>,
+}
+
+fn dataset_fingerprint(records: &[ObservationRecord]) -> String {
+    let mut identifiers = records.iter().map(|record| record.observation_id.as_str()).collect::<Vec<_>>();
+    identifiers.sort_unstable();
+    let payload = identifiers.join("\n");
+    digest(&SHA256, payload.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn vantage_coverage(records: &[ObservationRecord]) -> VantageCoverage {
+    let mut countries = HashSet::new();
+    let mut regions = HashSet::new();
+    let mut network_types = HashSet::new();
+    let mut opt_in_records = 0;
+    for record in records {
+        if let Some(vantage) = &record.probe_vantage {
+            opt_in_records += 1;
+            if let Some(value) = &vantage.country_code { countries.insert(value.clone()); }
+            if let Some(value) = &vantage.region_code { regions.insert(value.clone()); }
+            if let Some(value) = &vantage.network_type {
+                if let Some(value) = enum_name(value) { network_types.insert(value); }
+            }
+        }
+    }
+    VantageCoverage {
+        opt_in_records,
+        distinct_countries: countries.len(),
+        distinct_regions: regions.len(),
+        distinct_network_types: network_types.len(),
+    }
+}
+
+pub fn evaluate(records: &[ObservationRecord], now: u64, code_sha: Option<&str>) -> EvaluationReport {
+    let fingerprint = dataset_fingerprint(records);
+    let direct_probe_records = records
+        .iter()
+        .filter(|record| record.evidence_kind == Some(EvidenceKind::DirectProbe))
+        .count();
+    let non_direct_or_unspecified_records = records.len().saturating_sub(direct_probe_records);
+
+    let classifiers = vec![
+        classifier_report(
+            records,
+            ObservationStage::TransportReachability,
+            "connectivity_probability",
+            now,
+            &fingerprint,
+        ),
+        classifier_report(
+            records,
+            ObservationStage::StrictValidation,
+            "strict_usability_probability",
+            now,
+            &fingerprint,
+        ),
+        classifier_report(
+            records,
+            ObservationStage::SustainedStream9MiB,
+            "sustained_transfer_probability",
+            now,
+            &fingerprint,
+        ),
+    ];
+    let regressors = vec![
+        regressor_report(records, "throughput_kbps", now, &fingerprint),
+        regressor_report(records, "median_latency_ms", now, &fingerprint),
+        regressor_report(records, "jitter_ms", now, &fingerprint),
+    ];
+
+    EvaluationReport {
+        report_schema_version: 1,
+        model_version: MODEL_VERSION.to_string(),
+        feature_schema_version: FEATURE_SCHEMA_VERSION,
+        mode: "shadow_only".to_string(),
+        input_status: "verified_records_supplied".to_string(),
+        phase4_acceptance_status: "not_accepted_requires_representative_live_evidence".to_string(),
+        code_sha: code_sha.map(str::to_string),
+        created_at: now,
+        observation_records: records.len(),
+        direct_probe_records,
+        non_direct_or_unspecified_records,
+        vantage_coverage: vantage_coverage(records),
+        dataset_fingerprint: fingerprint,
+        classifiers,
+        regressors,
+        stability: DeferredTaskStatus {
+            status: "deferred_no_windowed_labels".to_string(),
+            label_definition: "A direct reconnect pass 25-35 minutes after a direct sustained-stream pass for the same candidate and source, with no intervening candidate failure.".to_string(),
+            reason: "Current reconnect observations are same-run diagnostic sidecars; they do not prove a scheduled 30-minute stability outcome.".to_string(),
+        },
+        regional_model: DeferredTaskStatus {
+            status: "deferred_insufficient_opt_in_coverage".to_string(),
+            label_definition: "Predict usability only within a sufficiently sampled, independently held-out coarse region/network cohort.".to_string(),
+            reason: "Vantage metadata is optional and is excluded from predictor features; train a regional model only after privacy review and adequate independent opt-in samples.".to_string(),
+        },
+        limitations: vec![
+            "The legacy light-training dataset is success-only throughput history and is not imported as a classifier dataset.".to_string(),
+            "Only signed Observation V2 records classified as direct probes are eligible; synthetic, derived, reused, unknown, not-tested, and target-unavailable evidence is excluded.".to_string(),
+            "Candidate-group chronological holdouts are mandatory; source-disjoint metrics are reported separately where source fingerprints exist.".to_string(),
+            "The historical speed-ranking baseline is retained but cannot be matched to signed observations because the observation schema contains pseudonymous candidate IDs rather than the ranking input; a matched baseline artifact is still required.".to_string(),
+            "No model in this report changes candidate ranking, eligibility, quotas, validation, or publication.".to_string(),
+            "A shadow-ready model is not accepted until repeated holdout windows demonstrate calibrated improvement over baselines without material subgroup regressions.".to_string(),
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{evaluate, feature_names, feature_vector, MODEL_VERSION, NINE_MIB_BYTES};
+    use crate::observation_v2::{
+        Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
+        ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
+        ProbeProfile, TargetHealth, TargetProfile,
+    };
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_record(
+        key: &ObservationKey,
+        index: usize,
+        stage: ObservationStage,
+        passed: bool,
+        evidence_kind: EvidenceKind,
+        now: u64,
+        metric_value: Option<f64>,
+    ) -> ObservationRecord {
+        let high = index % 2 == 0;
+        let transport = if high { "ws" } else { "tcp" };
+        let config = format!("vless://user@node-{index}.example:443?type={transport}&security=tls");
+        let source = format!("source-{index}");
+        let target = format!("https://target-{index}.example/check");
+        let run = format!("run-{index}");
+        let (target_health, target_profile, probe_profile, failure_category) = match stage {
+            ObservationStage::TransportReachability => (
+                TargetHealth::NotEvaluated,
+                TargetProfile::None,
+                Some(ProbeProfile::TransportTcpConnect),
+                (!passed).then_some(FailureCategory::ConnectionRefused),
+            ),
+            ObservationStage::StrictValidation => (
+                TargetHealth::Healthy,
+                TargetProfile::HttpHandshakePrimary,
+                Some(ProbeProfile::HttpHandshake204),
+                (!passed).then_some(FailureCategory::HardValidationFailed),
+            ),
+            ObservationStage::SustainedStream9MiB => (
+                TargetHealth::Healthy,
+                TargetProfile::SustainedStreamTargetPool,
+                Some(ProbeProfile::SustainedStream9MiB),
+                (!passed).then_some(FailureCategory::MeasurementIncomplete),
+            ),
+            _ => unreachable!(),
+        };
+        let throughput = if stage == ObservationStage::SustainedStream9MiB && passed {
+            metric_value.or(Some(if high { 18_000.0 } else { 4_000.0 }))
+        } else {
+            None
+        };
+        let latency = if stage == ObservationStage::SustainedStream9MiB && passed {
+            Some(if high { 40.0 } else { 160.0 })
+        } else {
+            Some(50.0)
+        };
+        let jitter = if stage == ObservationStage::SustainedStream9MiB && passed {
+            Some(if high { 2.0 } else { 18.0 })
+        } else {
+            None
+        };
+        key.create_record_with_metadata(
+            ObservationInput {
+                config: &config,
+                source_identity: Some(&source),
+                target_identity: Some(&target),
+                pipeline_version: Some("2"),
+                validator_version: Some("2.5.0"),
+                model_version: None,
+                target_version: None,
+                probe_profile,
+                run_id: Some(&run),
+                observed_at: now + index as u64 * 60,
+                attempt_index: 0,
+                stage,
+                outcome: if passed { ObservationOutcome::Pass } else { ObservationOutcome::Fail },
+                target_profile,
+                target_health,
+                backend: Some(Backend::SingBox),
+                failure_category,
+                attempts: 1,
+                successes: if passed { 1 } else { 0 },
+                median_latency_ms: latency,
+                jitter_ms: jitter,
+                throughput_kbps: throughput,
+                bytes_transferred: (stage == ObservationStage::SustainedStream9MiB && passed)
+                    .then_some(NINE_MIB_BYTES),
+                duration_ms: (stage == ObservationStage::SustainedStream9MiB && passed)
+                    .then_some(3_000.0),
+            },
+            ObservationMetadata {
+                evidence_kind: Some(evidence_kind),
+                target_count: (target_health == TargetHealth::Healthy).then_some(2),
+                target_success_count: (target_health == TargetHealth::Healthy).then_some(2),
+                ..ObservationMetadata::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_outcome_record(
+        key: &ObservationKey,
+        index: usize,
+        now: u64,
+        outcome: ObservationOutcome,
+        target_health: TargetHealth,
+        failure_category: FailureCategory,
+        target_count: Option<u32>,
+        target_success_count: Option<u32>,
+    ) -> ObservationRecord {
+        let config = format!("vless://user@unknown-{index}.example:443?type=tcp");
+        let source = format!("unknown-source-{index}");
+        let target = format!("https://unknown-target-{index}.example/check");
+        let run = format!("unknown-run-{index}");
+        key.create_record_with_metadata(
+            ObservationInput {
+                config: &config,
+                source_identity: Some(&source),
+                target_identity: Some(&target),
+                pipeline_version: Some("2"),
+                validator_version: Some("2.5.0"),
+                model_version: None,
+                target_version: None,
+                probe_profile: Some(ProbeProfile::TransportTcpConnect),
+                run_id: Some(&run),
+                observed_at: now,
+                attempt_index: 0,
+                stage: ObservationStage::TransportReachability,
+                outcome,
+                target_profile: TargetProfile::None,
+                target_health,
+                backend: Some(Backend::SingBox),
+                failure_category: Some(failure_category),
+                attempts: 1,
+                successes: 0,
+                median_latency_ms: None,
+                jitter_ms: None,
+                throughput_kbps: None,
+                bytes_transferred: None,
+                duration_ms: None,
+            },
+            ObservationMetadata {
+                evidence_kind: Some(EvidenceKind::DirectProbe),
+                target_count,
+                target_success_count,
+                ..ObservationMetadata::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn test_key() -> ObservationKey {
+        ObservationKey::from_secret(&"phase-four-unit-test-key".repeat(2)).unwrap()
+    }
+
+    fn classifier_records(
+        key: &ObservationKey,
+        stage: ObservationStage,
+        count: usize,
+        now: u64,
+    ) -> Vec<ObservationRecord> {
+        (0..count)
+            .map(|index| make_record(
+                key,
+                index,
+                stage,
+                index % 2 == 0,
+                EvidenceKind::DirectProbe,
+                now,
+                None,
+            ))
+            .collect()
+    }
+
+    #[test]
+    fn feature_contract_is_fixed_and_excludes_measurement_outcomes() {
+        let key = test_key();
+        let record = make_record(
+            &key,
+            0,
+            ObservationStage::SustainedStream9MiB,
+            true,
+            EvidenceKind::DirectProbe,
+            1_800_000_000,
+            Some(10_000.0),
+        );
+        let features = feature_vector(&record);
+        assert_eq!(features.len(), feature_names().len());
+        assert_eq!(features.iter().filter(|value| **value == 1.0).count(), 7);
+        assert_eq!(features.len(), 53);
+        let mut changed_outcome = record.clone();
+        changed_outcome.outcome = ObservationOutcome::Fail;
+        changed_outcome.throughput_kbps = Some(99_999.0);
+        assert_eq!(features, feature_vector(&changed_outcome));
+    }
+
+    #[test]
+    fn classifiers_train_on_candidate_disjoint_chronological_holdouts() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let mut records = Vec::new();
+        for stage in [
+            ObservationStage::TransportReachability,
+            ObservationStage::StrictValidation,
+            ObservationStage::SustainedStream9MiB,
+        ] {
+            records.extend(classifier_records(&key, stage, 300, now));
+        }
+        let report = evaluate(&records, now + 300 * 60, Some("test-sha"));
+        assert_eq!(report.model_version, MODEL_VERSION);
+        assert_eq!(report.mode, "shadow_only");
+        assert_eq!(report.classifiers.len(), 3);
+        for task in report.classifiers {
+            assert_eq!(task.status, "shadow_ready");
+            assert!(task.split.candidate_groups_disjoint);
+            assert!(task.split.run_groups_disjoint);
+            assert!(task.model.is_some());
+            assert!(task.holdout_metrics.is_some());
+            assert_eq!(
+                task.split.train_candidates + task.split.calibration_candidates + task.split.test_candidates,
+                300
+            );
+        }
+    }
+
+    #[test]
+    fn regressors_use_only_direct_measured_usable_streams() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let records = (0..300)
+            .map(|index| make_record(
+                &key,
+                index,
+                ObservationStage::SustainedStream9MiB,
+                true,
+                EvidenceKind::DirectProbe,
+                now,
+                Some(if index % 2 == 0 { 18_000.0 } else { 4_000.0 }),
+            ))
+            .collect::<Vec<_>>();
+        let report = evaluate(&records, now + 300 * 60, None);
+        let throughput = report.regressors.iter().find(|task| task.task == "throughput_kbps").unwrap();
+        assert_eq!(throughput.status, "shadow_ready");
+        assert_eq!(throughput.dataset.accepted_samples, 300);
+        assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
+    }
+
+    #[test]
+    fn non_direct_evidence_never_becomes_a_training_label() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let direct = make_record(
+            &key,
+            0,
+            ObservationStage::TransportReachability,
+            true,
+            EvidenceKind::DirectProbe,
+            now,
+            None,
+        );
+        let synthetic = make_record(
+            &key,
+            1,
+            ObservationStage::TransportReachability,
+            true,
+            EvidenceKind::Synthetic,
+            now,
+            None,
+        );
+        let report = evaluate(&[direct, synthetic], now + 60, None);
+        let task = &report.classifiers[0];
+        assert_eq!(task.dataset.accepted_samples, 1);
+        assert_eq!(task.dataset.excluded.get("non_direct_or_unspecified_evidence"), Some(&1));
+        assert_eq!(task.status, "not_ready");
+    }
+
+    #[test]
+    fn unknown_and_target_unavailable_are_not_negative_labels() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let unknown = make_outcome_record(
+            &key,
+            0,
+            now,
+            ObservationOutcome::Unknown,
+            TargetHealth::Unknown,
+            FailureCategory::MeasurementError,
+            None,
+            None,
+        );
+        let target_unavailable = make_outcome_record(
+            &key,
+            1,
+            now + 1,
+            ObservationOutcome::TargetUnavailable,
+            TargetHealth::Unavailable,
+            FailureCategory::TargetUnavailable,
+            Some(2),
+            Some(0),
+        );
+        let report = evaluate(&[unknown, target_unavailable], now + 60, None);
+        let task = &report.classifiers[0];
+        assert_eq!(task.dataset.accepted_samples, 0);
+        assert_eq!(task.dataset.excluded.get("unknown"), Some(&1));
+        assert_eq!(task.dataset.excluded.get("target_unavailable"), Some(&1));
+    }
+
+    #[test]
+    fn shadow_models_do_not_claim_phase_four_acceptance() {
+        let report = evaluate(&[], 1_800_000_000, None);
+        assert_eq!(
+            report.phase4_acceptance_status,
+            "not_accepted_requires_representative_live_evidence"
+        );
+        assert_eq!(report.stability.status, "deferred_no_windowed_labels");
+        assert_eq!(report.regional_model.status, "deferred_insufficient_opt_in_coverage");
+    }
+}

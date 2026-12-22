@@ -1,0 +1,61 @@
+name: Phase 4 Rust format and verification
+
+on:
+  push:
+    branches:
+      - "test"
+    paths:
+      - "src/ml_intelligence_v2.rs"
+      - "src/bin/ml_intelligence_v2.rs"
+      - "src/lib.rs"
+      - ".github/workflows/phase4-rust-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase4-rust-check-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          toolchain: \${{ steps.rust-toolchain.outputs.version }}
+          components: clippy,rustfmt
+
+      - name: Format Rust workspace
+        run: cargo fmt --all
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Upload formatted Rust sources
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phase4-formatted-source-\${{ github.run_id }}
+          path: |
+            src/ml_intelligence_v2.rs
+            src/bin/ml_intelligence_v2.rs
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Run Rust tests
+        run: cargo test --release --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --release --all-targets -- -D warnings

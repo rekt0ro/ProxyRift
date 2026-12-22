@@ -2066,3 +2066,30 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 
 - Behavior-level unit coverage exercises historical exact/family blending, bounded ranking scores, structural feature compatibility, and score-report versioning and coverage. The temporary repository-wide string-scan guard is removed; it is not part of CI.
 - Ordinary CI is the final verification gate for this cleanup. Record its result against the exact completed commit; optional Phase 3 benchmarks are no longer part of verification.
+
+### 14.28 Phase 4 ML Intelligence V2 shadow implementation — 2026-12-22
+
+#### Authorization and boundary
+
+- The user's explicit instruction to start Phase 4 supersedes the earlier hold on Phase 4 planning in §14.26 for this test-branch implementation. This starts the phase as **IN PROGRESS**; it does not mark the phase accepted or satisfy a production-activation gate.
+- The separate prerequisite mentioned in §14.26 was not specified in the checked-in handoff. No production model activation, selection integration, workflow dispatch, subscription publication, PR, merge, or promotion is included in this implementation.
+- All work remains on `test`. The current `SpeedRankingScores` historical throughput prior remains available and unchanged as a separately reported baseline/fallback. No native LightGBM runtime or dependency is reintroduced.
+
+#### Shadow evaluator
+
+- Added a standalone pure-Rust `ml_intelligence_v2` evaluator and CLI. It reads only Observation V2 records through `ObservationStore::from_env(...)` and `ObservationStore::read(...)`, so HMAC verification, retention, timestamp, identity, and stage-order validation remain the gate before records reach the evaluator.
+- Added three supervised classification tasks: transport connectivity, strict validation usability, and sustained 9 MiB stream usability. Only direct-probe, stage-level records are eligible. Deterministic candidate/proxy failures against a known healthy target (or explicitly local rejection) may be negative labels. `Unknown`, `NotTested`, target outage/rate limiting, measurement error, core failure, synthetic, derived-selection, reused-precheck, and per-attempt sidecars are excluded rather than mislabeled.
+- A sustained-stream positive label requires a completed 9 MiB measurement. Throughput, median latency, and jitter regressors use only direct, healthy, measured 9 MiB stream passes.
+- The fixed 53-element feature schema uses only structural protocol/backend/transport/security/port and known probe/target profiles. It excludes outcome, failure category, candidate/source/target identifiers, timestamps, measured output metrics, and probe-vantage fields from model features.
+- Classifiers use candidate-grouped chronological train/calibration/test cohorts and remove any run ID that crosses a partition. Reports separately score source-disjoint and target-disjoint test subsets. Models use logistic regression with a separate Platt calibration cohort; regressors use regularized ridge regression on log1p targets.
+- Reports include dataset exclusions and coverage, cohort sizes/time bounds, Brier score, log loss, ECE, precision/recall/F1, Wilson lower confidence bounds, PR-AUC, precision@top-10%, confusion counts, protocol/global prior comparisons, source/target-disjoint metrics, subgroup metrics, regression MAE/RMSE, top-10 throughput lift, model version, feature schema, dataset fingerprint, and model weights.
+- Model weights are emitted only in the aggregate shadow report. No model is wired into candidate ordering, eligibility, quota, validation, or publication. Insufficient data means `not_ready` and no model artifact; it is not replaced with synthetic training data.
+
+#### Evidence limitations and remaining gates
+
+- The checked-in `subscriptions/light-training.jsonl` has 15,297 rows, 72 runs, and 4,530 candidates, but all 15,297 rows are positive for strict/transfer/stream. It is a success-only throughput-history dataset, not a balanced classifier corpus; the evaluator deliberately does not import it as supervised labels.
+- The 12 most recent successful production `Update Configs` runs inspected at kickoff had no `observation-v2` artifact. Therefore this kickoff has no representative live signed Observation V2 corpus on which to establish calibrated holdout improvement. CI-controlled fixtures are not population evidence and are not used to claim acceptance.
+- A matched speed-only model baseline is still unavailable because the current Observation V2 candidate fingerprint is intentionally pseudonymous and has no join key to the historical speed-ranking input. The evaluator reports global and protocol priors; a privacy-safe matched baseline artifact is still required before acceptance.
+- Scheduled stability prediction remains deferred: the current reconnect records are same-run diagnostic sidecars, not a scheduled 25–35 minute follow-up outcome. Regional predictors remain deferred pending opt-in coverage and privacy review; regional metadata is not a feature.
+- Phase 4 acceptance still requires representative positive and negative signed observations, repeated chronological/candidate/run/source/target holdouts, calibrated improvements against the matched speed-only and protocol/global baselines, adequate independent sample counts, no material subgroup regression, a valid stability label window, and a reviewed activation/fallback policy. Until those gates are evidenced, this remains a shadow-only research path.
+- The normal CI gains a no-data CLI smoke test. The Phase 4 evaluator is not invoked by the production Update Configs workflow and no production run is dispatched by this addendum.
