@@ -152,8 +152,8 @@ fn feature_vector(record: &ObservationRecord) -> Vec<f64> {
         TARGET_PROFILES,
         &mut output,
     );
-    output.push(record.speed_prior_score.unwrap_or(0.0));
-    output.push(binary(record.speed_prior_score.is_some()));
+    output.push(record.speed_prior_score.unwrap_or(0.5));
+    output.push(binary(record.speed_prior_available.unwrap_or(false)));
     output
 }
 
@@ -2079,6 +2079,8 @@ mod tests {
                 evidence_kind: Some(evidence_kind),
                 target_count: (target_health == TargetHealth::Healthy).then_some(2),
                 target_success_count: (target_health == TargetHealth::Healthy).then_some(2),
+                speed_prior_score: Some(if high { 0.8 } else { 0.2 }),
+                speed_prior_available: Some(true),
                 ..ObservationMetadata::default()
             },
         )
@@ -2176,8 +2178,10 @@ mod tests {
         );
         let features = feature_vector(&record);
         assert_eq!(features.len(), feature_names().len());
-        assert_eq!(features.iter().filter(|value| **value == 1.0).count(), 7);
-        assert_eq!(features.len(), 53);
+        assert_eq!(features.iter().filter(|value| **value == 1.0).count(), 8);
+        assert_eq!(features.len(), 55);
+        assert_eq!(features[features.len() - 2], 0.8);
+        assert_eq!(features[features.len() - 1], 1.0);
         let transport_index = feature_names()
             .iter()
             .position(|name| name == "transport=web_socket")
@@ -2207,10 +2211,15 @@ mod tests {
         assert_eq!(report.classifiers.len(), 3);
         for task in report.classifiers {
             assert_eq!(task.status, "shadow_ready");
-            assert!(task.split.candidate_groups_disjoint);
+                assert!(task.split.candidate_groups_disjoint);
             assert!(task.split.run_groups_disjoint);
             assert!(task.model.is_some());
             assert!(task.holdout_metrics.is_some());
+            assert!(task.endpoint_disjoint_holdout_metrics.is_some());
+            assert_eq!(
+                task.speed_prior_top_10_percent_metrics.as_ref().unwrap().samples,
+                task.split.test_rows
+            );
             assert_eq!(
                 task.split.train_candidates
                     + task.split.calibration_candidates
@@ -2250,6 +2259,16 @@ mod tests {
         assert_eq!(throughput.status, "shadow_ready");
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
+        assert_eq!(
+            throughput
+                .holdout_metrics
+                .as_ref()
+                .unwrap()
+                .speed_prior_top_10_percent_lift
+                .is_some(),
+            true
+        );
+        assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
     }
 
     #[test]
