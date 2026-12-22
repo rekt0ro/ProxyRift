@@ -2393,10 +2393,40 @@ pub async fn record_collection_results(
     }
 
     let root = project_root()?;
+    let summary = record_collection_results_at(&root, results, unix_now()).await?;
+    Ok(summary.changed_content)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RecoveryAttemptMetrics {
+    reversible_quarantine_checked: usize,
+    reversible_quarantine_recovered: usize,
+    reversible_quarantine_not_recovered: usize,
+    retired_sources_checked: usize,
+    retired_sources_reactivated: usize,
+    retired_sources_not_reactivated: usize,
+}
+
+struct CollectionResultsSummary {
+    changed_content: HashSet<String>,
+    recovery_attempts: RecoveryAttemptMetrics,
+}
+
+async fn record_collection_results_at(
+    root: &Path,
+    results: &[(String, CollectionOutcome, Option<String>)],
+    now: u64,
+) -> Result<CollectionResultsSummary, Box<dyn std::error::Error + Send + Sync>> {
+    if results.is_empty() {
+        return Ok(CollectionResultsSummary {
+            changed_content: HashSet::new(),
+            recovery_attempts: RecoveryAttemptMetrics::default(),
+        });
+    }
+
     let registry_path = root.join("subscriptions").join("source-registry.json");
     let sources_path = root.join("sources.txt");
     let probes_path = root.join("subscriptions").join(".stale-source-probes.txt");
-    let now = unix_now();
     let mut registry = load_registry(&registry_path, now).await?;
 
     let mut permanently_failed = HashSet::new();
@@ -2459,6 +2489,14 @@ pub async fn record_collection_results(
     let retired_sources_not_reactivated = retired_sources_checked
         .len()
         .saturating_sub(retired_sources_reactivated.len());
+    let recovery_attempts = RecoveryAttemptMetrics {
+        reversible_quarantine_checked: reversible_quarantine_checked.len(),
+        reversible_quarantine_recovered: reversible_quarantine_recovered.len(),
+        reversible_quarantine_not_recovered,
+        retired_sources_checked: retired_sources_checked.len(),
+        retired_sources_reactivated: retired_sources_reactivated.len(),
+        retired_sources_not_reactivated,
+    };
     write_registry(&registry_path, &registry).await?;
 
     if !permanently_failed.is_empty() {
@@ -2528,12 +2566,12 @@ pub async fn record_collection_results(
     );
     println!(
         "[INFO] [Discovery] Source recovery attempts | Reversible quarantine checked: {} | Recovered: {} | Not recovered: {} | Retired sources checked: {} | Reactivated: {} | Not reactivated: {}",
-        reversible_quarantine_checked.len(),
-        reversible_quarantine_recovered.len(),
-        reversible_quarantine_not_recovered,
-        retired_sources_checked.len(),
-        retired_sources_reactivated.len(),
-        retired_sources_not_reactivated
+        recovery_attempts.reversible_quarantine_checked,
+        recovery_attempts.reversible_quarantine_recovered,
+        recovery_attempts.reversible_quarantine_not_recovered,
+        recovery_attempts.retired_sources_checked,
+        recovery_attempts.retired_sources_reactivated,
+        recovery_attempts.retired_sources_not_reactivated
     );
     println!(
         "[INFO] [Discovery] Source health updated | Checked: {} | Transient failures: {} | Permanently failed this run: {} | Registry quarantined total: {}",
@@ -2546,7 +2584,10 @@ pub async fn record_collection_results(
         quarantined
     );
 
-    Ok(changed_content)
+    Ok(CollectionResultsSummary {
+        changed_content,
+        recovery_attempts,
+    })
 }
 
 fn select_new_candidates(
@@ -5908,6 +5949,138 @@ mod tests {
             Some("not_found")
         );
         assert_ne!(current.get("permanently_failed"), Some(&Value::Bool(true)));
+    }
+
+    #[tokio::test]
+    async fn collection_results_persist_recovery_and_attempt_denominators() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "proxyrift-source-recovery-{}-{unique}",
+            std::process::id()
+        ));
+        tokio::fs::create_dir_all(root.join("subscriptions"))
+            .await
+            .expect("create temporary registry directory");
+
+        let start_time = 1_000_000;
+        let retired = Candidate {
+            url: "https://raw.githubusercontent.com/example/retired/subscriptions/feed.txt"
+                .to_string(),
+            repo: "example/retired".to_string(),
+            repo_rank: 0,
+            priority: 100,
+        };
+        let reversible_recovered = Candidate {
+            url: "https://raw.githubusercontent.com/example/reversible/subscriptions/feed.txt"
+                .to_string(),
+            repo: "example/reversible".to_string(),
+            repo_rank: 1,
+            priority: 100,
+        };
+        let reversible_unrecovered = Candidate {
+            url: "https://raw.githubusercontent.com/example/unrecovered/subscriptions/feed.txt"
+                .to_string(),
+            repo: "example/unrecovered".to_string(),
+            repo_rank: 2,
+            priority: 100,
+        };
+
+        let mut registry = Registry::new(start_time);
+        for candidate in [&retired, &reversible_recovered, &reversible_unrecovered] {
+            registry.add_candidate(candidate, start_time);
+        }
+        for attempt in 0..MAX_CONSECUTIVE_NOT_FOUND {
+            registry.record_outcome(
+                &retired.url,
+                CollectionOutcome::NotFound(410),
+                start_time + attempt + 1,
+            );
+        }
+        for attempt in 0..MAX_FAILURE_STREAK {
+            registry.record_outcome(
+                &reversible_recovered.url,
+                CollectionOutcome::Failed,
+                start_time + attempt + 1,
+            );
+            registry.record_outcome(
+                &reversible_unrecovered.url,
+                CollectionOutcome::Failed,
+                start_time + attempt + 1,
+            );
+        }
+
+        let registry_path = root.join("subscriptions").join("source-registry.json");
+        super::write_registry(&registry_path, &registry)
+            .await
+            .expect("write fixture registry");
+
+        let retry_at = start_time + RETIRED_SOURCE_COOLDOWN_SECS + 100;
+        let results = vec![
+            (retired.url.clone(), CollectionOutcome::Success(1), None),
+            (
+                reversible_recovered.url.clone(),
+                CollectionOutcome::Success(1),
+                None,
+            ),
+            (
+                reversible_unrecovered.url.clone(),
+                CollectionOutcome::Failed,
+                None,
+            ),
+        ];
+        let summary = super::record_collection_results_at(&root, &results, retry_at)
+            .await
+            .expect("record collection results");
+
+        assert_eq!(summary.recovery_attempts.reversible_quarantine_checked, 2);
+        assert_eq!(summary.recovery_attempts.reversible_quarantine_recovered, 1);
+        assert_eq!(summary.recovery_attempts.reversible_quarantine_not_recovered, 1);
+        assert_eq!(summary.recovery_attempts.retired_sources_checked, 1);
+        assert_eq!(summary.recovery_attempts.retired_sources_reactivated, 1);
+        assert_eq!(summary.recovery_attempts.retired_sources_not_reactivated, 0);
+
+        let persisted = super::load_registry(&registry_path, retry_at)
+            .await
+            .expect("load persisted registry");
+        let retired_record = persisted
+            .sources()
+            .get(&retired.url)
+            .expect("retired source record");
+        assert_eq!(super::source_quarantine_reason(retired_record, retry_at), None);
+        assert_ne!(
+            retired_record.get("permanently_failed"),
+            Some(&Value::Bool(true))
+        );
+        assert!(retired_record.get("retired_at").is_none());
+
+        let recovered_record = persisted
+            .sources()
+            .get(&reversible_recovered.url)
+            .expect("recovered reversible source record");
+        assert_eq!(
+            super::source_quarantine_reason(recovered_record, retry_at),
+            None
+        );
+        assert_eq!(
+            recovered_record.get("failure_streak").and_then(Value::as_u64),
+            Some(0)
+        );
+
+        let unrecovered_record = persisted
+            .sources()
+            .get(&reversible_unrecovered.url)
+            .expect("unrecovered reversible source record");
+        assert_eq!(
+            super::source_quarantine_reason(unrecovered_record, retry_at),
+            Some("repeated_fetch_failure")
+        );
+
+        tokio::fs::remove_dir_all(&root)
+            .await
+            .expect("remove temporary registry directory");
     }
 
     #[test]
