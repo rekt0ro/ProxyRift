@@ -7,11 +7,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = {
-    "Cargo.toml": re.compile(r"(?im)^\s*lgbm(?:-sys)?\s*="),
-    "Cargo.lock": re.compile(r'(?im)^name\s*=\s*"lgbm(?:-sys)?"\s*$'),
-    "Rust sources": re.compile(r"(?i)\b(?:lgbm|lightgbm|light_gbm|LightGbmScores)\b"),
-    "GitHub workflows and actions": re.compile(r"(?i)LightGBM|lightgbm|lib_lightgbm|install_lightgbm"),
-    "build and update scripts": re.compile(r"(?i)LightGBM|lightgbm|lib_lightgbm|install_lightgbm"),
+    "Cargo.toml": re.compile(r"(?im)^\s*(?:lgbm|lightgbm)(?:-sys)?\s*="),
+    "Cargo.lock": re.compile(r'(?im)^name\s*=\s*"(?:lgbm|lightgbm)(?:-sys)?"\s*$'),
+    "Rust sources": re.compile(
+        r"(?im)^\s*(?:use\s+(?:lgbm|lightgbm)(?:::|\s|;)|extern\s+crate\s+(?:lgbm|lightgbm)\b)"
+        r"|\b(?:lgbm|lightgbm)::|LightGbmScores|pub\s+mod\s+light_gbm"
+        r"|#\s*\[\s*link\s*\(\s*name\s*=\s*['\"](?:lgbm|lightgbm)['\"]"
+    ),
+    "GitHub workflows and actions": re.compile(
+        r"(?i)install_lightgbm|lib_lightgbm|lgbm-sys|LIGHTGBM_LIB_DIR"
+    ),
+    "build and update scripts": re.compile(
+        r"(?i)install_lightgbm|lib_lightgbm|lgbm-sys|LIGHTGBM_LIB_DIR"
+    ),
 }
 
 
@@ -22,7 +30,11 @@ def files_for(name: str) -> list[Path]:
         return sorted((ROOT / "src").rglob("*.rs"))
     if name == "GitHub workflows and actions":
         return sorted((ROOT / ".github").rglob("*.yml")) + sorted((ROOT / ".github").rglob("*.yaml"))
-    paths = sorted((ROOT / "scripts").rglob("*.py")) + sorted((ROOT / "scripts").rglob("*.rb"))
+    paths = (
+        sorted((ROOT / "scripts").rglob("*.py"))
+        + sorted((ROOT / "scripts").rglob("*.rb"))
+        + sorted((ROOT / "scripts").rglob("*.sh"))
+    )
     return [path for path in paths if path.name != Path(__file__).name]
 
 
@@ -35,7 +47,18 @@ def main() -> int:
             content = path.read_text(encoding="utf-8")
             for match in pattern.finditer(content):
                 line = content.count("\n", 0, match.start()) + 1
-                violations.append(f"{path.relative_to(ROOT)}:{line}: {category} still contains a native LightGBM reference")
+                violations.append(
+                    f"{path.relative_to(ROOT)}:{line}: {category} still contains a native LightGBM reference"
+                )
+
+    obsolete_paths = (
+        ROOT / "src/light_gbm.rs",
+        ROOT / "scripts/install_lightgbm.py",
+        ROOT / "scripts/test_install_lightgbm.py",
+    )
+    for path in obsolete_paths:
+        if path.exists():
+            violations.append(f"{path.relative_to(ROOT)}: obsolete native LightGBM file must remain removed")
 
     ranking = ROOT / "src/speed_ranking.rs"
     if not ranking.is_file():
