@@ -99,7 +99,7 @@ build_script = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF
 abort "Observation-only mode must be an explicit, opt-in workflow_dispatch input" unless
   dispatch_input.include?("observation_only:") &&
     dispatch_input.include?("default: false") &&
-    observe["if"] == "${{ inputs.observation_only == true }}"
+    observe["if"] == "${{ inputs.observation_only == true && github.ref == 'refs/heads/test' }}"
 abort "Normal collection, cache cleanup and final status must be skipped in observation-only mode" unless
   collect["if"] == "${{ inputs.observation_only != true }}" &&
     update.dig("jobs", "cleanup", "if") == "${{ always() && inputs.observation_only != true }}" &&
