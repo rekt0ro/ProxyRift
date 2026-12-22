@@ -10,7 +10,6 @@ const DEFAULT_SCORE_PATH: &str = "/tmp/proxyrift/speed-ranking-scores.json";
 const MAX_SCORE: f64 = 1.0;
 const MIN_SCORE: f64 = 0.0;
 const STRUCTURAL_FEATURE_COUNT: usize = 53;
-const SPEED_HISTORY_HALF_LIFE_SECS: f64 = 24.0 * 60.0 * 60.0;
 
 const PROTOCOLS: &[&str] = &[
     "vless",
