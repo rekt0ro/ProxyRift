@@ -2250,7 +2250,7 @@ pub fn evaluate(
         stability_classifier,
         stability: DeferredTaskStatus {
             status: stability_status.to_string(),
-            label_definition: "A direct reconnect pass/fail in a different run, 25-35 minutes after a completed direct 9 MiB stream pass for the same candidate and source, with no intervening failure or ambiguous evidence.",
+            label_definition: "A direct reconnect pass/fail in a different run, 25-35 minutes after a completed direct 9 MiB stream pass for the same candidate and source, with no intervening failure or ambiguous evidence.".to_string(),
             reason: stability_reason,
         },
         regional_model: DeferredTaskStatus {
