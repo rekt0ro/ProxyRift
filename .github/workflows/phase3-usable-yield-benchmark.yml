@@ -301,8 +301,12 @@ jobs:
               summary.write("\nNo raw proxy URIs, source maps, registries, or subscription files are included in the artifact.\n")
           PY
 
-          git diff --check
-          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          git -C "$PHASE3_SCRATCH_DIR" diff --check -- . ':(exclude)sources.txt' ':(exclude)subscriptions/**'
+          unexpected_changes="$(git -C "$PHASE3_SCRATCH_DIR" status --porcelain=v1 --untracked-files=all | grep -Ev '^(.. )(sources[.]txt|subscriptions/)' || true)"
+          if [[ -n "$unexpected_changes" ]]; then
+            printf 'Unexpected scratch worktree changes:\n%s\n' "$unexpected_changes" >&2
+            exit 1
+          fi
 
       - name: Report skipped benchmark
         if: steps.core-api-budget.outputs.allowed != 'true'
