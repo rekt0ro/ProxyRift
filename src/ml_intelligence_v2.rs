@@ -874,7 +874,6 @@ pub struct ClassifierTaskReport {
     pub subgroup_metrics: Vec<SubgroupMetrics>,
     pub beats_protocol_prior: Option<bool>,
     pub beats_source_prior: Option<bool>,
-    pub beats_speed_prior_at_top_10_percent: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -1662,7 +1661,6 @@ fn classifier_report_from_samples(
         subgroup_metrics,
         beats_protocol_prior,
         beats_source_prior,
-        beats_speed_prior_at_top_10_percent,
     }
 }
 
@@ -1718,6 +1716,7 @@ pub struct RegressionTaskReport {
     pub endpoint_disjoint_holdout_metrics: Option<RegressionMetrics>,
     pub beats_protocol_prior: Option<bool>,
     pub beats_source_prior: Option<bool>,
+    pub beats_speed_prior_at_top_10_percent: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -2096,6 +2095,7 @@ fn regressor_report(
         endpoint_disjoint_holdout_metrics,
         beats_protocol_prior,
         beats_source_prior,
+        beats_speed_prior_at_top_10_percent,
     }
 }
 
