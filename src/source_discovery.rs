@@ -2114,7 +2114,8 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
 
-    let (mut repos, repository_lenses) = match search_repositories(&client, token.as_deref()).await {
+    let (mut repos, repository_lenses) = match search_repositories(&client, token.as_deref()).await
+    {
         Ok(results) => results,
         Err(error) => {
             let active = registry.active_urls(MAX_ACTIVE_SOURCES, &HashSet::new(), &HashSet::new());
@@ -2973,10 +2974,8 @@ fn raw_github_file_url(repository: &str, branch: &str, path: &str) -> String {
 async fn search_repositories(
     client: &Client,
     token: Option<&str>,
-) -> Result<
-    (Vec<Repository>, HashMap<String, Vec<String>>),
-    Box<dyn std::error::Error + Send + Sync>,
-> {
+) -> Result<(Vec<Repository>, HashMap<String, Vec<String>>), Box<dyn std::error::Error + Send + Sync>>
+{
     let mut repos_by_name = HashMap::<String, Repository>::new();
     let mut repository_lens_indices = HashMap::<String, HashSet<usize>>::new();
     let run_number = env::var("GITHUB_RUN_NUMBER")
@@ -4471,9 +4470,9 @@ mod tests {
 
     use super::{
         build_search_query, deduplicate_candidates, extract_source_urls, format_count_summary,
-        normalize_repository_search_lenses, record_repository_search_lens,
         is_self_repository, is_self_source, is_source_path, likely_source_url,
-        normalize_github_source, percent_encode_path, readme_candidates_from_raw_body,
+        normalize_github_source, normalize_repository_search_lenses, percent_encode_path,
+        readme_candidates_from_raw_body, record_repository_search_lens,
         recovered_quarantine_reason, search_query_set_for_run, search_schedule_for_run,
         search_sort_for_run, select_new_active_urls, select_new_active_urls_ranked,
         source_diversity_stats, source_manual_override, source_path_family,
@@ -4502,10 +4501,7 @@ mod tests {
             normalized["example/repo"],
             vec!["protocol".to_string(), "fresh-low-star".to_string()]
         );
-        assert_eq!(
-            normalized["example/other"],
-            vec!["persian".to_string()]
-        );
+        assert_eq!(normalized["example/other"], vec!["persian".to_string()]);
     }
 
     #[test]
@@ -4519,8 +4515,11 @@ mod tests {
         };
         registry.add_candidate(&candidate, 1);
         registry.record_search_lens_evidence(
-            &candidate.url,
-            &["sources".to_string(), "protocol".to_string(), "sources".to_string()],
+            &[
+                "sources".to_string(),
+                "protocol".to_string(),
+                "sources".to_string(),
+            ],
         );
         assert_eq!(
             registry.sources()[&candidate.url]["search_lenses_last_run"],
