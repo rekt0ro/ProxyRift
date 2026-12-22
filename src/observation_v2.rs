@@ -2022,6 +2022,8 @@ mod tests {
                     evidence_kind: Some(super::EvidenceKind::DirectProbe),
                     target_count: Some(2),
                     target_success_count: Some(2),
+                    speed_prior_score: None,
+                    speed_prior_available: None,
                 },
             )
             .unwrap();

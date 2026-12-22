@@ -421,6 +421,8 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
                     evidence_kind: event.evidence_kind,
                     target_count: event.target_count,
                     target_success_count: event.target_success_count,
+                    speed_prior_score: None,
+                    speed_prior_available: None,
                 },
             );
             match record {

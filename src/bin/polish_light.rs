@@ -1038,6 +1038,8 @@ fn create_light_observation_record_with_source_and_override(
             evidence_kind,
             target_count,
             target_success_count,
+            speed_prior_score: None,
+            speed_prior_available: None,
         },
     )
 }
@@ -1132,6 +1134,8 @@ fn create_light_probe_attempt_observation_record(
             evidence_kind: Some(EvidenceKind::DirectProbe),
             target_count: None,
             target_success_count: None,
+            speed_prior_score: None,
+            speed_prior_available: None,
         },
     )
 }

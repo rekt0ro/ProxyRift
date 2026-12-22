@@ -963,7 +963,7 @@ mod tests {
         ));
         let score = SpeedRankingScores {
             scores: HashMap::from([("candidate".to_string(), 0.75)]),
-            history_covered: HashSet::from(["candidate".to_string()]),
+            history_covered: std::collections::HashSet::from(["candidate".to_string()]),
             training_rows: 120,
             model_report: json!({
                 "ranking_strategy": "historical_speed_prior",
