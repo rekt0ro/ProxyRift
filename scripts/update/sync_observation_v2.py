@@ -163,6 +163,9 @@ def _extract_store(payload: bytes, key_id: str) -> bytes:
 
 def restore(environ: dict[str, str] | None = None, now: float | None = None) -> int:
     env = os.environ if environ is None else environ
+    if env.get("GITHUB_REF_NAME") != "main":
+        print("[INFO] [Observation V2] Restore skipped outside the main Update Configs branch.")
+        return 0
     token = env.get("GH_TOKEN", "")
     repository = env.get("GITHUB_REPOSITORY", "")
     secret = env.get("PROXYRIFT_OBSERVATION_HMAC_KEY", "")

@@ -159,6 +159,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: python3 scripts/update/sync_observation_v2.py restore

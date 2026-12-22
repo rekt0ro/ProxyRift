@@ -26,6 +26,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             "GH_TOKEN": "test-token",
             "GITHUB_REPOSITORY": "rekt0ro/ProxyRift",
             "GITHUB_RUN_ID": "500",
+            "GITHUB_REF_NAME": "main",
             "PROXYRIFT_OBSERVATION_HMAC_KEY": self.secret,
             "PROXYRIFT_TMP_DIR": str(self.root / "tmp"),
         }
@@ -133,6 +134,13 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
     def test_api_errors_do_not_block_update_collection(self) -> None:
         with patch.object(sync, "_github_json", side_effect=URLError("temporary network failure")):
             self.assertEqual(sync.restore(self.env, self.now), 0)
+        self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
+
+    def test_restore_skips_outside_main_without_listing_artifacts(self) -> None:
+        test_branch = dict(self.env, GITHUB_REF_NAME="test")
+        with patch.object(sync, "_github_json") as api:
+            self.assertEqual(sync.restore(test_branch, self.now), 0)
+        api.assert_not_called()
         self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
 
     def test_restore_skips_when_the_hmac_key_is_invalid_or_missing(self) -> None:

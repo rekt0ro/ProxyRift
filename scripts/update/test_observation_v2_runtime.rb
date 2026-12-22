@@ -34,12 +34,14 @@ actual_observation_steps = steps.select do |step|
   step.fetch("env", {}).key?("PROXYRIFT_OBSERVATION_HMAC_KEY")
 end.map { |step| step["name"] }.sort
 
-abort "Observation V2 HMAC key must be exposed to the transport collector and Light builder only" unless
+abort "Observation V2 HMAC key must be exposed to restore, transport collector and Light builder only" unless
   actual_observation_steps == expected_observation_steps
 abort "Observation V2 restore must run before the first probe" unless
   restore_observations &&
     steps.index(restore_observations) < steps.index(collect_transport) &&
     restore_observations.fetch("run", "").include?("scripts/update/sync_observation_v2.py restore")
+abort "Observation V2 restore must be restricted to the main branch" unless
+  restore_observations.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}"
 abort "Observation V2 restore must use the GitHub token only for artifact reads" unless
   restore_observations.dig("env", "GH_TOKEN") == "${{ github.token }}" &&
     restore_observations.dig("env", "GITHUB_REPOSITORY") == "${{ github.repository }}" &&
