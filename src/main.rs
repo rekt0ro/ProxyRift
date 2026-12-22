@@ -153,7 +153,8 @@ impl RuntimeObservationEvent {
             evidence_kind: if not_tested
                 || matches!(
                     stage,
-                    ObservationStage::ProtocolCompatibility | ObservationStage::CandidateEligibility
+                    ObservationStage::ProtocolCompatibility
+                        | ObservationStage::CandidateEligibility
                 )
             {
                 None

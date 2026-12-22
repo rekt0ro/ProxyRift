@@ -716,7 +716,8 @@ impl ObservationRecord {
                 || self.outcome != ObservationOutcome::Pass)
         {
             return Err(
-                "Reused precheck evidence is only valid for a successful Light precheck".to_string(),
+                "Reused precheck evidence is only valid for a successful Light precheck"
+                    .to_string(),
             );
         }
         if self
