@@ -2466,13 +2466,14 @@ mod tests {
         let candidate = key.candidate_fingerprint(config);
         let mut store = super::ObservationStore::with_key(&base_path, key).unwrap();
         store
-            .set_speed_prior_scores(HashMap::from([(candidate, 0.73)]))
+            .set_speed_prior_scores(HashMap::from([(candidate, (0.73, true))]))
             .unwrap();
 
         let record = store
             .create_record(test_input(config, 1_800_000_000))
             .unwrap();
         assert_eq!(record.speed_prior_score, Some(0.73));
+        assert_eq!(record.speed_prior_available, Some(true));
         store.key().verify_record(&record).unwrap();
         let serialized = serde_json::to_string(&record).unwrap();
         for private_value in ["private-user", "private-password", "private-node.example"] {
