@@ -6,7 +6,7 @@ use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub const MODEL_VERSION: &str = "ml-intelligence-v2.2.0";
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.3.0";
 pub const FEATURE_SCHEMA_VERSION: u32 = 2;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
@@ -1244,6 +1244,207 @@ fn ranking_utility_metrics(
     })
 }
 
+fn stability_reconnect_label(record: &ObservationRecord) -> Result<bool, &'static str> {
+    if record.evidence_kind != Some(EvidenceKind::DirectProbe) {
+        return Err("non_direct_or_unspecified_evidence");
+    }
+    if record.attempt_index != 0 {
+        return Err("attempt_level_rows_excluded_from_stability");
+    }
+    if record.run_id.is_none() {
+        return Err("missing_reconnect_run_id");
+    }
+    if record.source_fingerprint.is_none() {
+        return Err("missing_reconnect_source_identity");
+    }
+    if record.target_health != TargetHealth::Healthy {
+        return Err("reconnect_target_not_healthy");
+    }
+    match record.outcome {
+        ObservationOutcome::Pass => {
+            if record.successes > 0 && record.failure_category.is_none() {
+                Ok(true)
+            } else {
+                Err("invalid_reconnect_pass")
+            }
+        }
+        ObservationOutcome::Fail => {
+            let category = record.failure_category;
+            let deterministic_reconnect_failure = category.is_some_and(|category| {
+                matches!(
+                    category,
+                    FailureCategory::DnsFailure
+                        | FailureCategory::ConnectionRefused
+                        | FailureCategory::ConnectionTimeout
+                        | FailureCategory::ProxyConnection
+                        | FailureCategory::ProxyTimeout
+                        | FailureCategory::TlsFailure
+                        | FailureCategory::AuthenticationFailure
+                        | FailureCategory::ProtocolMismatch
+                        | FailureCategory::UpstreamBlocked
+                        | FailureCategory::ProxyReset
+                        | FailureCategory::MalformedResponse
+                )
+            });
+            if deterministic_reconnect_failure && eligible_failure(record) {
+                Ok(false)
+            } else {
+                Err("ambiguous_or_non_candidate_reconnect_failure")
+            }
+        }
+        ObservationOutcome::NotTested => Err("not_tested"),
+        ObservationOutcome::Unknown => Err("unknown"),
+        ObservationOutcome::TargetUnavailable => Err("target_unavailable"),
+    }
+}
+
+fn valid_stability_base(record: &ObservationRecord) -> bool {
+    record.stage == ObservationStage::SustainedStream9MiB
+        && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+        && record.attempt_index == 0
+        && record.run_id.is_some()
+        && record.source_fingerprint.is_some()
+        && record.outcome == ObservationOutcome::Pass
+        && record.successes > 0
+        && record.failure_category.is_none()
+        && record.target_health == TargetHealth::Healthy
+        && record
+            .bytes_transferred
+            .is_some_and(|bytes| bytes >= NINE_MIB_BYTES)
+}
+
+fn intervening_stability_disruption(
+    records: &[ObservationRecord],
+    base: &ObservationRecord,
+    reconnect: &ObservationRecord,
+) -> Option<&'static str> {
+    records
+        .iter()
+        .filter(|record| {
+            record.candidate_fingerprint == base.candidate_fingerprint
+                && record.source_fingerprint == base.source_fingerprint
+                && record.observed_at > base.observed_at
+                && record.observed_at < reconnect.observed_at
+                && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+                && record.attempt_index == 0
+                && record.run_id.is_some()
+        })
+        .find_map(|record| match record.outcome {
+            ObservationOutcome::Pass => None,
+            ObservationOutcome::Fail if eligible_failure(record) => {
+                Some("candidate_failed_before_reconnect")
+            }
+            ObservationOutcome::Fail => Some("ambiguous_intervening_failure"),
+            ObservationOutcome::NotTested
+            | ObservationOutcome::Unknown
+            | ObservationOutcome::TargetUnavailable => {
+                Some("ambiguous_intervening_evidence")
+            }
+        })
+}
+
+fn build_stability_samples(
+    records: &[ObservationRecord],
+    now: u64,
+) -> (Vec<Sample>, DatasetAudit) {
+    const MIN_DELAY_SECONDS: u64 = 25 * 60;
+    const MAX_DELAY_SECONDS: u64 = 35 * 60;
+
+    let bases = records
+        .iter()
+        .filter(|record| valid_stability_base(record) && record.observed_at <= now)
+        .collect::<Vec<_>>();
+    let mut samples = Vec::new();
+    let mut audit = DatasetAudit::default();
+    let mut candidates = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut runs = HashSet::new();
+
+    for reconnect in records
+        .iter()
+        .filter(|record| record.stage == ObservationStage::Reconnect)
+    {
+        audit.stage_records += 1;
+        if reconnect.observed_at > now {
+            audit.exclude("future_timestamp");
+            continue;
+        }
+        let label = match stability_reconnect_label(reconnect) {
+            Ok(label) => label,
+            Err(reason) => {
+                audit.exclude(reason);
+                continue;
+            }
+        };
+        let source = reconnect.source_fingerprint.as_deref().unwrap_or_default();
+        let base = bases
+            .iter()
+            .copied()
+            .filter(|base| {
+                base.candidate_fingerprint == reconnect.candidate_fingerprint
+                    && base.source_fingerprint.as_deref() == Some(source)
+                    && base.run_id != reconnect.run_id
+                    && reconnect.observed_at > base.observed_at
+                    && (MIN_DELAY_SECONDS..=MAX_DELAY_SECONDS)
+                        .contains(&(reconnect.observed_at - base.observed_at))
+            })
+            .max_by_key(|base| base.observed_at);
+        let Some(base) = base else {
+            audit.exclude("no_matching_25_35_minute_sustained_pass");
+            continue;
+        };
+        if let Some(reason) = intervening_stability_disruption(records, base, reconnect) {
+            audit.exclude(reason);
+            continue;
+        }
+
+        candidates.insert(base.candidate_fingerprint.clone());
+        sources.insert(source.to_string());
+        runs.insert(base.run_id.clone().unwrap_or_default());
+        runs.insert(reconnect.run_id.clone().unwrap_or_default());
+        if label {
+            audit.positive_samples += 1;
+        } else {
+            audit.negative_samples += 1;
+        }
+        samples.push(Sample {
+            candidate: base.candidate_fingerprint.clone(),
+            endpoint: base.endpoint_fingerprint.clone(),
+            source: base.source_fingerprint.clone(),
+            target: reconnect.target_fingerprint.clone(),
+            run_id: reconnect.run_id.clone(),
+            secondary_run_id: base.run_id.clone(),
+            observed_at: reconnect.observed_at,
+            features: feature_vector(base),
+            label,
+            protocol: protocol_name(base),
+            backend: backend_name(base),
+            transport: transport_name(base),
+            country: base
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.country_code.clone()),
+            region: base
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.region_code.clone()),
+            asn: base
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.asn.clone()),
+            network_type: base
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.network_type.as_ref())
+                .and_then(enum_name),
+            speed_prior_score: base.speed_prior_score,
+            speed_prior_available: base.speed_prior_available,
+        });
+    }
+    audit.finish(&candidates, &sources, &runs);
+    (samples, audit)
+}
+
 fn ready_for_classifier(split: &Split<Sample>) -> bool {
     let (train_positive, train_negative) = class_counts(&split.train);
     let (cal_positive, cal_negative) = class_counts(&split.calibration);
@@ -1271,6 +1472,31 @@ fn classifier_report(
     dataset_fingerprint: &str,
 ) -> ClassifierTaskReport {
     let (samples, dataset) = build_classifier_samples(records, stage, now);
+    classifier_report_from_samples(stage, task, samples, dataset, dataset_fingerprint)
+}
+
+fn stability_classifier_report(
+    records: &[ObservationRecord],
+    now: u64,
+    dataset_fingerprint: &str,
+) -> ClassifierTaskReport {
+    let (samples, dataset) = build_stability_samples(records, now);
+    classifier_report_from_samples(
+        ObservationStage::Reconnect,
+        "stability_30m_usability_probability",
+        samples,
+        dataset,
+        dataset_fingerprint,
+    )
+}
+
+fn classifier_report_from_samples(
+    stage: ObservationStage,
+    task: &str,
+    samples: Vec<Sample>,
+    dataset: DatasetAudit,
+    dataset_fingerprint: &str,
+) -> ClassifierTaskReport {
     let split = split_rows(&samples);
     let split_summary = split.summary.clone();
     if !ready_for_classifier(&split) {
@@ -1905,6 +2131,7 @@ pub struct EvaluationReport {
     pub dataset_fingerprint: String,
     pub classifiers: Vec<ClassifierTaskReport>,
     pub regressors: Vec<RegressionTaskReport>,
+    pub stability_classifier: ClassifierTaskReport,
     pub stability: DeferredTaskStatus,
     pub regional_model: DeferredTaskStatus,
     pub limitations: Vec<String>,
@@ -1993,9 +2220,19 @@ pub fn evaluate(
         regressor_report(records, "median_latency_ms", now, &fingerprint),
         regressor_report(records, "jitter_ms", now, &fingerprint),
     ];
+    let stability_classifier = stability_classifier_report(records, now, &fingerprint);
+    let stability_status = if stability_classifier.status == "shadow_ready" {
+        "windowed_labels_available_shadow_only"
+    } else {
+        "not_ready_waiting_for_25_35_minute_followups"
+    };
+    let stability_reason = format!(
+        "The stability classifier uses only direct same-candidate/same-source reconnect observations from a different run 25-35 minutes after a completed 9 MiB pass; current eligible pairs: {}.",
+        stability_classifier.dataset.accepted_samples
+    );
 
     EvaluationReport {
-        report_schema_version: 1,
+        report_schema_version: 2,
         model_version: MODEL_VERSION.to_string(),
         feature_schema_version: FEATURE_SCHEMA_VERSION,
         mode: "shadow_only".to_string(),
@@ -2010,10 +2247,11 @@ pub fn evaluate(
         dataset_fingerprint: fingerprint,
         classifiers,
         regressors,
+        stability_classifier,
         stability: DeferredTaskStatus {
-            status: "deferred_no_windowed_labels".to_string(),
-            label_definition: "A direct reconnect pass 25-35 minutes after a direct sustained-stream pass for the same candidate and source, with no intervening candidate failure.".to_string(),
-            reason: "Current reconnect observations are same-run diagnostic sidecars; they do not prove a scheduled 30-minute stability outcome.".to_string(),
+            status: stability_status.to_string(),
+            label_definition: "A direct reconnect pass/fail in a different run, 25-35 minutes after a completed direct 9 MiB stream pass for the same candidate and source, with no intervening failure or ambiguous evidence.",
+            reason: stability_reason,
         },
         regional_model: DeferredTaskStatus {
             status: "deferred_insufficient_opt_in_coverage".to_string(),
@@ -2024,7 +2262,9 @@ pub fn evaluate(
             "The legacy light-training dataset is success-only throughput history and is not imported as a classifier dataset.".to_string(),
             "Only signed Observation V2 records classified as direct probes are eligible; synthetic, derived, reused, unknown, not-tested, and target-unavailable evidence is excluded.".to_string(),
             "Candidate-group chronological holdouts are mandatory; source-disjoint metrics are reported separately where source fingerprints exist.".to_string(),
-            "The historical speed-ranking baseline is retained but cannot be matched to signed observations because the observation schema contains pseudonymous candidate IDs rather than the ranking input; a matched baseline artifact is still required.".to_string(),
+            "Historical speed-prior comparisons use the exact test candidates with confirmed candidate/family history; neutral fallback scores are never counted as history-backed comparisons.".to_string(),
+            "Endpoint-disjoint holdouts use keyed HMAC endpoint-family fingerprints; raw hosts and proxy credentials are not stored.".to_string(),
+            "The stability model requires a separate scheduled run 25-35 minutes after the base stream pass; same-run reconnect sidecars and ambiguous intervening evidence are excluded.".to_string(),
             "No model in this report changes candidate ranking, eligibility, quotas, validation, or publication.".to_string(),
             "A shadow-ready model is not accepted until repeated holdout windows demonstrate calibrated improvement over baselines without material subgroup regressions.".to_string(),
         ],
