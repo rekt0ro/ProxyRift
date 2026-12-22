@@ -280,6 +280,7 @@ pub struct ObservationMetadata {
     pub evidence_kind: Option<EvidenceKind>,
     pub target_count: Option<u32>,
     pub target_success_count: Option<u32>,
+    pub speed_prior_score: Option<f64>,
 }
 
 pub struct ObservationKey {
@@ -347,6 +348,11 @@ impl ObservationKey {
         self.fingerprint_identifier(b"target-fingerprint", target_identity, "target")
     }
 
+    pub fn endpoint_fingerprint(&self, config: &str) -> Option<String> {
+        let endpoint = endpoint_identity(config)?;
+        Some(self.sign_hex(b"endpoint-family-fingerprint", endpoint.as_bytes()))
+    }
+
     fn fingerprint_identifier(
         &self,
         domain: &[u8],
@@ -384,6 +390,7 @@ impl ObservationKey {
         include_structural_profiles: bool,
     ) -> Result<ObservationRecord, String> {
         let candidate_fingerprint = self.candidate_fingerprint(input.config);
+        let endpoint_fingerprint = self.endpoint_fingerprint(input.config);
         let source_fingerprint = input
             .source_identity
             .map(|value| self.source_fingerprint(value))
@@ -424,6 +431,7 @@ impl ObservationKey {
             key_id: self.key_id.clone(),
             observation_id: String::new(),
             candidate_fingerprint,
+            endpoint_fingerprint,
             source_fingerprint,
             target_fingerprint,
             pipeline_version,
@@ -438,6 +446,7 @@ impl ObservationKey {
             port_bucket,
             target_count: metadata.target_count,
             target_success_count: metadata.target_success_count,
+            speed_prior_score: metadata.speed_prior_score,
             run_id,
             observed_at: input.observed_at,
             attempt_index: input.attempt_index,
@@ -496,6 +505,8 @@ pub struct ObservationRecord {
     pub key_id: String,
     pub observation_id: String,
     pub candidate_fingerprint: String,
+    #[serde(default)]
+    pub endpoint_fingerprint: Option<String>,
     pub source_fingerprint: Option<String>,
     pub target_fingerprint: Option<String>,
     pub pipeline_version: Option<String>,
@@ -517,6 +528,8 @@ pub struct ObservationRecord {
     pub target_count: Option<u32>,
     #[serde(default)]
     pub target_success_count: Option<u32>,
+    #[serde(default)]
+    pub speed_prior_score: Option<f64>,
     pub run_id: Option<String>,
     pub observed_at: u64,
     pub attempt_index: u32,
@@ -589,6 +602,11 @@ impl ObservationRecord {
                 append_optional_str(&mut identity, vantage.software_version.as_deref());
             }
         }
+        if self.endpoint_fingerprint.is_some() || self.speed_prior_score.is_some() {
+            append_component(&mut identity, b"observation_metadata_v2");
+            append_optional_str(&mut identity, self.endpoint_fingerprint.as_deref());
+            append_optional_f64(&mut identity, self.speed_prior_score);
+        }
         append_component(
             &mut identity,
             self.run_id.as_deref().unwrap_or("").as_bytes(),
@@ -625,6 +643,10 @@ impl ObservationRecord {
         if !is_hex(&self.key_id, 16)
             || !is_hex(&self.observation_id, 64)
             || !is_hex(&self.candidate_fingerprint, 64)
+            || self
+                .endpoint_fingerprint
+                .as_deref()
+                .is_some_and(|value| !is_hex(value, 64))
             || self
                 .source_fingerprint
                 .as_deref()
@@ -680,6 +702,12 @@ impl ObservationRecord {
             return Err(
                 "Derived selection evidence is only valid for publication eligibility".to_string(),
             );
+        }
+        if self
+            .speed_prior_score
+            .is_some_and(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
+        {
+            return Err("Observation speed-prior score must be finite and between 0 and 1".to_string());
         }
         for (name, value) in [
             ("median latency", self.median_latency_ms),
@@ -1093,6 +1121,37 @@ impl TargetProfile {
     }
 }
 
+fn endpoint_identity(config: &str) -> Option<String> {
+    let cleaned = config.split('#').next()?.trim();
+    let (scheme, rest) = cleaned.split_once("://")?;
+    let host = if scheme.eq_ignore_ascii_case("vmess") {
+        let encoded = rest.split('?').next()?.trim();
+        let mut padded = encoded.to_string();
+        while !padded.len().is_multiple_of(4) {
+            padded.push('=');
+        }
+        let decoded = STANDARD
+            .decode(encoded)
+            .or_else(|_| URL_SAFE.decode(encoded))
+            .or_else(|_| URL_SAFE_NO_PAD.decode(encoded))
+            .or_else(|_| STANDARD.decode(&padded))
+            .or_else(|_| URL_SAFE.decode(&padded))
+            .or_else(|_| URL_SAFE_NO_PAD.decode(&padded))
+            .ok()?;
+        let value = serde_json::from_slice::<serde_json::Value>(&decoded).ok()?;
+        ["add", "address", "server", "host"]
+            .iter()
+            .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))?
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+    } else {
+        let url = url::Url::parse(cleaned).ok()?;
+        url.host_str()?.trim_end_matches('.').to_ascii_lowercase()
+    };
+    (!host.is_empty()).then_some(host)
+}
+
 pub fn structural_profile_from_config(
     config: &str,
 ) -> (
@@ -1418,6 +1477,7 @@ pub fn key_scoped_store_path(
 pub struct ObservationStore {
     key: ObservationKey,
     path: PathBuf,
+    speed_prior_scores: HashMap<String, f64>,
 }
 
 impl ObservationStore {
@@ -1430,11 +1490,43 @@ impl ObservationStore {
 
     pub fn with_key(base_path: &Path, key: ObservationKey) -> Result<Self, String> {
         let path = key_scoped_store_path(base_path, &key)?;
-        Ok(Self { key, path })
+        Ok(Self {
+            key,
+            path,
+            speed_prior_scores: HashMap::new(),
+        })
+    }
+
+    pub fn set_speed_prior_scores(
+        &mut self,
+        scores: HashMap<String, f64>,
+    ) -> Result<(), String> {
+        if scores.iter().any(|(fingerprint, score)| {
+            !is_hex(fingerprint, 64)
+                || !score.is_finite()
+                || !(0.0..=1.0).contains(score)
+        }) {
+            return Err("Speed-prior score map contains an invalid fingerprint or score".to_string());
+        }
+        self.speed_prior_scores = scores;
+        Ok(())
+    }
+
+    fn metadata_for_candidate(
+        &self,
+        candidate_fingerprint: &str,
+        mut metadata: ObservationMetadata,
+    ) -> ObservationMetadata {
+        if metadata.speed_prior_score.is_none() {
+            metadata.speed_prior_score = self.speed_prior_scores.get(candidate_fingerprint).copied();
+        }
+        metadata
     }
 
     pub fn create_record(&self, input: ObservationInput<'_>) -> Result<ObservationRecord, String> {
-        self.key.create_record(input)
+        let fingerprint = self.key.candidate_fingerprint(input.config);
+        let metadata = self.metadata_for_candidate(&fingerprint, ObservationMetadata::default());
+        self.key.create_record_internal(input, metadata, false)
     }
 
     pub fn create_record_with_metadata(
@@ -1442,7 +1534,9 @@ impl ObservationStore {
         input: ObservationInput<'_>,
         metadata: ObservationMetadata,
     ) -> Result<ObservationRecord, String> {
-        self.key.create_record_with_metadata(input, metadata)
+        let fingerprint = self.key.candidate_fingerprint(input.config);
+        let metadata = self.metadata_for_candidate(&fingerprint, metadata);
+        self.key.create_record_internal(input, metadata, true)
     }
 
     pub fn append(
