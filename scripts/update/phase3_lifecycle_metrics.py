@@ -9,7 +9,7 @@ _PATTERNS = {
         r"Source freshness \| Active: (\d+) \| Stale-content probes: (\d+) \| Stale cutoff: (\d+) seconds"
     ),
     "repository_search": re.compile(
-        r"Repositories searched \| (\d+) New sources \| (\d+) Active sources \| (\d+) Proven core \| (\d+) Exploratory \| (\d+) Registry pruned"
+        r"(\d+) Repositories searched \| (\d+) New sources \| (\d+) Active sources \| (\d+) Proven core \| (\d+) Exploratory \| (\d+) Registry pruned"
     ),
     "source_pool": re.compile(
         r"Source-pool decisions \| Registry before: (\d+) \| Known refresh candidates: (\d+) \| Registry after pruning: (\d+) \| Active selection: (\d+) of (\d+) cap"
