@@ -1411,7 +1411,9 @@ fn recovered_quarantine_reason(
     }
 
     let previous_reason = source_quarantine_reason(previous, now)?;
-    source_quarantine_reason(current, now).is_none().then_some(previous_reason)
+    source_quarantine_reason(current, now)
+        .is_none()
+        .then_some(previous_reason)
 }
 
 fn source_quality_quarantined(record: &Value) -> bool {
@@ -4381,16 +4383,17 @@ mod tests {
         build_search_query, deduplicate_candidates, extract_source_urls, format_count_summary,
         is_self_repository, is_self_source, is_source_path, likely_source_url,
         normalize_github_source, percent_encode_path, readme_candidates_from_raw_body,
-        search_query_set_for_run, search_schedule_for_run, search_sort_for_run,
-        select_new_active_urls, select_new_active_urls_ranked, source_diversity_stats,
-        recovered_quarantine_reason, source_manual_override, source_path_family, source_quarantine_reason,
-        source_repository_from_raw_url, source_retention_tier, source_selection_score,
-        source_yield_stats, unix_days_to_ymd, unix_now, validate_no_self_sources,
-        wilson_lower_bound, Candidate, CollectionOutcome, Registry, Repository, Value,
-        MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND, MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK,
-        MAX_FAILURE_STREAK, MAX_GITHUB_SEARCH_REQUESTS_PER_RUN, MAX_KNOWN_REFRESH_SOURCES,
-        MAX_LOW_QUALITY_STREAK, MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS,
-        SEARCH_QUERIES_PER_SET, SEARCH_QUERY_SET_NAMES,
+        recovered_quarantine_reason, search_query_set_for_run, search_schedule_for_run,
+        search_sort_for_run, select_new_active_urls, select_new_active_urls_ranked,
+        source_diversity_stats, source_manual_override, source_path_family,
+        source_quarantine_reason, source_repository_from_raw_url, source_retention_tier,
+        source_selection_score, source_yield_stats, unix_days_to_ymd, unix_now,
+        validate_no_self_sources, wilson_lower_bound, Candidate, CollectionOutcome, Registry,
+        Repository, Value, MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND,
+        MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK, MAX_FAILURE_STREAK,
+        MAX_GITHUB_SEARCH_REQUESTS_PER_RUN, MAX_KNOWN_REFRESH_SOURCES, MAX_LOW_QUALITY_STREAK,
+        MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS, SEARCH_QUERIES_PER_SET,
+        SEARCH_QUERY_SET_NAMES,
     };
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::collections::{HashMap, HashSet};
