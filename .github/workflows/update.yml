@@ -152,6 +152,17 @@ jobs:
               context: "Update Configs"
             });
 
+      - name: Restore prior signed Observation V2 history
+        id: restore_observation_v2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: python3 scripts/update/sync_observation_v2.py restore
+
       - name: "Collect & transport-test configs"
         id: collect_transport
         env:

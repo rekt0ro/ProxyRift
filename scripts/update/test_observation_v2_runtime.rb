@@ -5,6 +5,9 @@ require "yaml"
 update = YAML.load_file(".github/workflows/update.yml")
 collect = update.fetch("jobs").fetch("collect")
 steps = collect.fetch("steps")
+restore_observations = steps.find do |step|
+  step["name"] == "Restore prior signed Observation V2 history"
+end
 collect_transport = steps.find do |step|
   step["name"] == "Collect & transport-test configs"
 end
@@ -23,6 +26,7 @@ observation_env = {
   "PROXYRIFT_OBSERVATION_PROBE_VERSION" => "${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}"
 }
 expected_observation_steps = [
+  "Restore prior signed Observation V2 history",
   "Collect & transport-test configs",
   "Build Light subscription"
 ].sort
@@ -32,6 +36,17 @@ end.map { |step| step["name"] }.sort
 
 abort "Observation V2 HMAC key must be exposed to the transport collector and Light builder only" unless
   actual_observation_steps == expected_observation_steps
+abort "Observation V2 restore must run before the first probe" unless
+  restore_observations &&
+    steps.index(restore_observations) < steps.index(collect_transport) &&
+    restore_observations.fetch("run", "").include?("scripts/update/sync_observation_v2.py restore")
+abort "Observation V2 restore must use the GitHub token only for artifact reads" unless
+  restore_observations.dig("env", "GH_TOKEN") == "${{ github.token }}" &&
+    restore_observations.dig("env", "GITHUB_REPOSITORY") == "${{ github.repository }}" &&
+    restore_observations.dig("env", "GITHUB_RUN_ID") == "${{ github.run_id }}" &&
+    restore_observations.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
+    restore_observations.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift" &&
+    restore_observations["continue-on-error"] == true
 abort "Transport collector must run the expected binary" unless
   collect_transport &&
     collect_transport.fetch("run", "").include?("./target/release/ProxyRift")
