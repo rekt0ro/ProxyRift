@@ -5511,8 +5511,7 @@ async fn main() -> Result<(), String> {
         .and_then(Value::as_str)
         .unwrap_or("neutral_default");
     let ranking_label = match ranking_strategy {
-        "historical_speed_prior" => "speed model",
-        "historical_speed_prior" => "recent speed estimates",
+        "historical_speed_prior" => "historical speed prior",
         _ => "neutral ranking",
     };
     if candidates.is_empty() {
