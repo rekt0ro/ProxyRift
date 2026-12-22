@@ -2013,3 +2013,35 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - Phase 0, Phase 1, and Phase 2 remain accepted under the later superseding entries; this update does not reopen them.
 - All changes remain on test. The production snapshot is read-only benchmark input; no production Update Configs dispatch, subscription publication, PR, merge, or main-branch change is authorized or performed.
 - No local Git worktree is mounted in this environment; GitHub branch/ref state and the exact changed-file set were inspected before mutation.
+
+
+### 14.25 Phase 3 selection-floor clarification and instrumented run 59 — 2026-12-22
+
+#### Selection target versus acceptance floor
+
+- The Light benchmark's `selection_target: 200` / `LIGHT_SELECTION_LIMIT=200` is a benchmark target/cap for reporting headroom. It is **not** a Phase 3 acceptance gate and is not a requirement that every run select 200 configs.
+- The existing Light minimum-viability / publication floor is **50 selected configs**. A read-only E2E run selecting more than 50 is above the required floor. Do not mark Phase 3 failed, hold acceptance open, or schedule extra runs solely because the run selected fewer than 200.
+- The selection count remains a diagnostic metric and must always be reported with the target and actual value. Keep hard validation, existing quality rules, and all quotas unchanged; do not lower gates or inflate output to chase 200.
+- This clarification supersedes any earlier interpretation in §14.21, §14.23, or §14.24 that treated missing 200 as a Phase 3 acceptance failure. The historical per-run counts and shortfalls remain factual measurements, not acceptance failures.
+- Phase 3 acceptance is governed by the master Phase 3 gate: protocol/source diversity is not materially lost; proven sources remain protected from timestamp-only eviction; unknown data does not become an artificial positive score; API quota and runner cost remain bounded and observable; and source ranking improves unique usable yield **or provides a justified exploration benefit**. The multi-run source-lifecycle evidence requested in §14.23–§14.24 remains necessary. The 50 floor is necessary for minimum viability but does not, by itself, waive those source-intelligence criteria.
+
+#### Instrumented E2E run 59
+
+- Signed implementation SHA: `7db649c66c0c576d6876ce6c46e827ce927d67be`.
+- Read-only E2E workflow run [`51046534493`](https://github.com/rekt0ro/ProxyRift/actions/runs/51046534493) completed successfully and uploaded aggregate-only artifact `phase3-usable-yield-51046534493-1`. Production source-state input was `main` SHA `8382c18d03082f1589b29dc512623bd3e06093f6`, registry age 1,553 seconds, 10,000 records.
+- Funnel: 294 active sources; 2,000 HTTP-eligible collected configs; 4,656 Light candidates; 4,261 HTTP-prevalidated; 253 sustained tests, 242 passes (95.65%); **171 selected**, above the required 50 floor. The 200 figure is shown only as the diagnostic target; the 29 difference is not an acceptance failure.
+- Attribution: 223 mapped source URLs; 0 candidates without attribution; 162 sources with sustained tests; 176.0 fractional sustained-pass credits; 15 exclusive passes; 1,703 shared pass-source occurrences; 149.0 fractional selected-config credits.
+- Source lifecycle: 100 stale probes, 73 content changes/reactivations; 210 changed fingerprints; 394 sources checked; 74 new sources; 74 registry records pruned while the registry remained at 10,000; 88 proven-core sources; 168 scored / 126 unknown active sources; 149 productive retained sources; 70 distinct repositories across 294 active sources.
+- Active-source age mix: 213 under 7 days, 38 in 7–30 days, 43 over 30 days. Transport evidence: 168 acceptable, 126 unmeasured. Search-lens evidence: 165/294 active sources had coverage. The registry reported 736 quarantined sources (718 repeated-empty, 5 low-quality shown in the selection diagnostic; the remaining aggregate categories are retained in the artifact).
+- Recovery counters: reversible quarantine `checked=0, recovered=0, not_recovered=0`; retired sources `checked=0, reactivated=0, not_reactivated=0`. These are zero-denominator observations: no recovery attempt was selected in this run. They are not evidence of a failed recovery, and they do not prove live recovery behavior. The cooldown/recovery regression test remains required CI evidence.
+- The E2E workflow succeeded, but CI run [`51046534496`](https://github.com/rekt0ro/ProxyRift/actions/runs/51046534496) for the same SHA failed to compile the new retirement-recovery test because two selector functions were missing from its `use super` imports. The import fix is now included in the following commit; it does not change production behavior.
+- The first retry on the corrected import block failed in E2E setup because rustfmt required the import list to be reflowed. No source collection or Light validation was run in that failed attempt; it contributes no E2E observation.
+
+#### Remaining Phase 3 work and run policy
+
+- Keep run 59 as the second instrumented lifecycle observation after run 49; obtain at least one further comparable successful E2E run on the corrected, signed instrumentation tree. Do not count setup failures as observations.
+- Use the next successful E2E report to confirm source freshness/content-change behavior, pruning, source/repository diversity, transport outcomes, sustained-pass rates, and selected output remains above the 50 minimum. Treat recovery denominators as unavailable when no recovery candidate was checked; validate recovery mechanics with CI regression tests and do not invent nonzero live attempts.
+- Complete the separate five-round discovery benchmark on the corrected tree and compare per-lens incremental repositories/request with the prior valid production-seeded window. Discovery counts are not usable-config counts.
+- Do not require 200 selected configs. Do not relax hard validation, lower the 50 minimum, increase quotas, or modify the production Update Configs path. Phase 4 remains blocked only until the actual Phase 3 source-intelligence acceptance criteria above are evidenced and verified.
+- All implementation and handoff updates remain on `test`; `main` remains `8382c18d03082f1589b29dc512623bd3e06093f6`. No PR, merge, promotion, production Update Configs dispatch, or publication was initiated.
+
