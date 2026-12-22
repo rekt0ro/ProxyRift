@@ -260,6 +260,9 @@ impl GroupedRow for RegressionSample {
     fn run_id(&self) -> Option<&str> {
         self.run_id.as_deref()
     }
+    fn secondary_run_id(&self) -> Option<&str> {
+        self.secondary_run_id.as_deref()
+    }
     fn observed_at(&self) -> u64 {
         self.observed_at
     }
