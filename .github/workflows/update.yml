@@ -52,7 +52,7 @@ jobs:
       - name: Start Update Configs status
         id: update-check
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
@@ -68,7 +68,7 @@ jobs:
 
       - name: "Checkout source"
         id: checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 16
           show-progress: false
@@ -76,7 +76,7 @@ jobs:
       - name: Update status after checkout
         if: always() && steps.checkout.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.checkout.outcome }}
@@ -108,7 +108,7 @@ jobs:
       - name: Update status after preparation
         if: always() && steps.prepare.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.prepare.outcome }}
@@ -140,7 +140,7 @@ jobs:
       - name: Update status after source discovery
         if: always() && steps.discovery.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.discovery.outcome }}
@@ -194,7 +194,7 @@ jobs:
       - name: Update status after config collection
         if: always() && steps.collect_transport.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.collect_transport.outcome }}
@@ -233,7 +233,7 @@ jobs:
       - name: Update status after Light subscription
         if: always() && steps.build_light.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.build_light.outcome }}
@@ -263,7 +263,7 @@ jobs:
       - name: Update status after subscription generation
         if: always() && steps.generate_base64.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.generate_base64.outcome }}
@@ -293,7 +293,7 @@ jobs:
       - name: Update status after output validation
         if: always() && steps.prepare_outputs.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.prepare_outputs.outcome }}
@@ -323,7 +323,7 @@ jobs:
       - name: Update status after publishing
         if: always() && steps.publish.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.publish.outcome }}
@@ -356,7 +356,7 @@ jobs:
       - name: Update status after Light state persistence
         if: always() && steps.persist_light_state.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           STEP_OUTCOME: ${{ steps.persist_light_state.outcome }}
@@ -391,7 +391,7 @@ jobs:
         id: latest-main-status
         if: always() && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
           LATEST_MAIN_SHA: ${{ steps.latest-main.outputs.sha }}
@@ -443,7 +443,7 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 16
           show-progress: false
@@ -557,7 +557,7 @@ jobs:
 
       - name: Archive signed Observation V2 history
         if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: observation-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
@@ -566,7 +566,7 @@ jobs:
 
       - name: Archive aggregate ML Intelligence V2 report
         if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/proxyrift/ml-intelligence-v2-report.json
@@ -584,7 +584,7 @@ jobs:
 
     steps:
       - name: "Checkout source"
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
           show-progress: false
@@ -624,7 +624,7 @@ jobs:
       - name: Complete Update Configs status
         if: always() && needs.collect.outputs.update_status_shas != ''
         continue-on-error: true
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHAS: ${{ needs.collect.outputs.update_status_shas }}
           COLLECT_RESULT: ${{ needs.collect.result }}

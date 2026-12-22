@@ -19,7 +19,7 @@ job_condition = workflow.dig("jobs", "sign", "if")
 abort "Signing workflow must skip Dependabot branches because their events cannot access Actions secrets or write tokens" unless
   job_condition == "${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}"
 
-checkout = steps.find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+checkout = steps.find { |step| step["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" }
 expected_checkout_token = "${{ secrets.CORE_PIN_UPDATE_TOKEN }}"
 abort "All non-Dependabot branches must use the owner token so signing does not create approval-required PR CI runs" unless
   checkout &&

@@ -25,7 +25,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           show-progress: false
 
@@ -41,7 +41,7 @@ jobs:
           fi
 
       - name: Set up pinned Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version-file: .python-version
 
@@ -194,7 +194,7 @@ jobs:
 
       - name: Create or update core-pin pull request
         id: cpr
-        uses: peter-evans/create-pull-request@v8.1.4
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03
         with:
           token: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
           base: main

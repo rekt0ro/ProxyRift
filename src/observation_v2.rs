@@ -1259,15 +1259,17 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
         HashMap::<(String, Option<String>, Option<String>, u32), Vec<&ObservationRecord>>::new();
     for record in records {
         record.validate()?;
-        groups
-            .entry((
-                record.candidate_fingerprint.clone(),
-                record.source_fingerprint.clone(),
-                record.run_id.clone(),
-                record.attempt_index,
-            ))
-            .or_default()
-            .push(record);
+        if record.attempt_index == 0 {
+            groups
+                .entry((
+                    record.candidate_fingerprint.clone(),
+                    record.source_fingerprint.clone(),
+                    record.run_id.clone(),
+                    record.attempt_index,
+                ))
+                .or_default()
+                .push(record);
+        }
     }
 
     for observations in groups.values_mut() {
@@ -2414,6 +2416,66 @@ mod tests {
         regressed_input.target_profile = TargetProfile::None;
         let regressed = key.create_record(regressed_input).unwrap();
         assert!(super::validate_stage_transitions(&[handshake, regressed]).is_err());
+    }
+
+    #[test]
+    fn stage_local_probe_attempts_do_not_share_transition_state() {
+        let key = test_key(&"p".repeat(48));
+        let config = "socks5://node.example:1080";
+        let now = 1_800_000_000;
+
+        let mut stability_attempt_input = test_input(config, now);
+        stability_attempt_input.attempt_index = 1;
+        stability_attempt_input.stage = ObservationStage::Stability1MiB;
+        stability_attempt_input.target_profile = TargetProfile::TransferStabilityPool;
+        stability_attempt_input.probe_profile = Some(ProbeProfile::Stability1MiB);
+        stability_attempt_input.outcome = ObservationOutcome::Unknown;
+        stability_attempt_input.target_health = TargetHealth::Unknown;
+        stability_attempt_input.failure_category = Some(FailureCategory::MeasurementIncomplete);
+        stability_attempt_input.successes = 0;
+        stability_attempt_input.median_latency_ms = None;
+        stability_attempt_input.jitter_ms = None;
+        stability_attempt_input.target_identity =
+            Some("https://stability-attempt.invalid/1MiB");
+        let stability_attempt = key.create_record(stability_attempt_input).unwrap();
+
+        let mut stream_attempt_input = test_input(config, now + 1);
+        stream_attempt_input.attempt_index = 1;
+        stream_attempt_input.stage = ObservationStage::SustainedStream9MiB;
+        stream_attempt_input.target_profile = TargetProfile::SustainedStreamTargetPool;
+        stream_attempt_input.probe_profile = Some(ProbeProfile::SustainedStream9MiB);
+        stream_attempt_input.target_identity = Some("https://stream-attempt.invalid/9MiB");
+        stream_attempt_input.throughput_kbps = Some(42_000.0);
+        stream_attempt_input.bytes_transferred = Some(9 * 1_048_576);
+        stream_attempt_input.duration_ms = Some(1_800.0);
+        let stream_attempt = key.create_record(stream_attempt_input).unwrap();
+
+        assert!(
+            super::validate_stage_transitions(&[stability_attempt, stream_attempt]).is_ok()
+        );
+
+        let mut blocked_summary_input = test_input(config, now + 2);
+        blocked_summary_input.stage = ObservationStage::Stability1MiB;
+        blocked_summary_input.target_profile = TargetProfile::TransferStabilityPool;
+        blocked_summary_input.probe_profile = Some(ProbeProfile::Stability1MiB);
+        blocked_summary_input.outcome = ObservationOutcome::Unknown;
+        blocked_summary_input.target_health = TargetHealth::Unknown;
+        blocked_summary_input.failure_category = Some(FailureCategory::MeasurementIncomplete);
+        blocked_summary_input.successes = 0;
+        blocked_summary_input.median_latency_ms = None;
+        blocked_summary_input.jitter_ms = None;
+        let blocked_summary = key.create_record(blocked_summary_input).unwrap();
+
+        let mut later_summary_input = test_input(config, now + 3);
+        later_summary_input.stage = ObservationStage::SustainedStream9MiB;
+        later_summary_input.target_profile = TargetProfile::SustainedStreamTargetPool;
+        later_summary_input.probe_profile = Some(ProbeProfile::SustainedStream9MiB);
+        later_summary_input.throughput_kbps = Some(42_000.0);
+        later_summary_input.bytes_transferred = Some(9 * 1_048_576);
+        later_summary_input.duration_ms = Some(1_800.0);
+        let later_summary = key.create_record(later_summary_input).unwrap();
+
+        assert!(super::validate_stage_transitions(&[blocked_summary, later_summary]).is_err());
     }
 
     #[test]

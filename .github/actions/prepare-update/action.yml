@@ -72,7 +72,7 @@ runs:
 
     - name: "Restore Rust toolchain cache"
       id: rust-toolchain-cache-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.rustup/toolchains
         key: ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-rust-toolchain-${{ steps.rust-toolchain.outputs.version }}
@@ -126,7 +126,7 @@ runs:
         bash scripts/update/compute_cache_keys.sh
     - name: "Restore Rust registry cache"
       id: cargo-registry-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           ~/.cargo/registry
@@ -137,7 +137,7 @@ runs:
   
     - name: "Restore Rust build cache"
       id: cargo-build-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: target
         key: ${{ steps.keys.outputs.build }}
@@ -147,7 +147,7 @@ runs:
     - name: "Restore legacy x64 Rust build cache"
       id: cargo-build-legacy-restore
       if: inputs.runner_arch == 'X64' && steps.cargo-build-restore.outputs.cache-matched-key == ''
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: target
         key: ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ inputs.lock_hash }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -156,21 +156,21 @@ runs:
   
     - name: "Restore Xray binary cache"
       id: xray-cache-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/xray
         key: ${{ steps.keys.outputs.xray }}
   
     - name: "Restore sing-box binary cache"
       id: singbox-cache-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/sing-box
         key: ${{ steps.keys.outputs.singbox }}
   
     - name: "Restore Mihomo binary cache"
       id: mihomo-cache-restore
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
@@ -207,35 +207,35 @@ runs:
 
     - name: "Save Xray binary cache"
       if: inputs.save_caches == 'true' && steps.xray-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/xray
         key: ${{ steps.keys.outputs.xray }}
   
     - name: "Save sing-box binary cache"
       if: inputs.save_caches == 'true' && steps.singbox-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/sing-box
         key: ${{ steps.keys.outputs.singbox }}
 
     - name: "Save Mihomo binary cache"
       if: inputs.save_caches == 'true' && steps.mihomo-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
   
     - name: "Save Rust toolchain cache"
       if: inputs.save_caches == 'true' && steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.rustup/toolchains
         key: ${{ steps.keys.outputs.rust-toolchain }}
   
     - name: "Save Rust registry cache"
       if: inputs.save_caches == 'true' && steps.cargo-registry-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: |
@@ -245,13 +245,13 @@ runs:
   
     - name: "Save Rust build cache"
       if: inputs.save_caches == 'true' && steps.cargo-build-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
       with:
         path: target
         key: ${{ steps.keys.outputs.build }}
     - name: "Set up Ruby"
-      uses: ruby/setup-ruby@v1.349.0
+      uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
     - name: "Verify Ruby version and dependency lock"
       shell: bash
       run: |
@@ -262,7 +262,7 @@ runs:
         test -s Cargo.lock
 
     - name: "Set up Python"
-      uses: actions/setup-python@v7.1.0
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
         python-version-file: .python-version
 

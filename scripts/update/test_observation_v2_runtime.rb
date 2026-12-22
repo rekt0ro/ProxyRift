@@ -70,7 +70,7 @@ upload = finalize.fetch("runs").fetch("steps").find do |step|
 end
 
 abort "Observation V2 artifact must use the pinned upload-artifact action" unless
-  upload && upload["uses"] == "actions/upload-artifact@v7.0.2"
+  upload && upload["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 abort "Observation V2 artifact must include only the key-scoped JSONL record, not its lock file" unless
   upload.dig("with", "path") == "/tmp/proxyrift/observations-v2.jsonl." + "[0-9a-f]" * 16
 abort "Observation V2 artifact must be optional when no HMAC key is provisioned" unless
@@ -135,7 +135,7 @@ abort "Observation-only mode must not encode, prepare or publish subscriptions o
 abort "Observation-only mode must restore but not persist build caches" unless
   prepare_action.dig("inputs", "save_caches", "default") == "true" &&
     observe_prepare.dig("with", "save_caches") == "false" &&
-    prepare_action.fetch("runs").fetch("steps").select { |step| step.dig("uses").to_s == "actions/cache/save@v6.1.0" }.all? do |step|
+    prepare_action.fetch("runs").fetch("steps").select { |step| step.dig("uses").to_s == "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" }.all? do |step|
       step.fetch("if", "").include?("inputs.save_caches == 'true'")
     end
 abort "Observation-only mode must require the ML Intelligence V2 CLI in the build" unless
