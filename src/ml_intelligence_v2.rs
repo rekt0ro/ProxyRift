@@ -6,8 +6,9 @@ use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub const MODEL_VERSION: &str = "ml-intelligence-v2.3.0";
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.4.0";
 pub const FEATURE_SCHEMA_VERSION: u32 = 2;
+pub const REPORT_SCHEMA_VERSION: u32 = 3;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
 pub const MIN_TEST_ROWS: usize = 40;
@@ -180,6 +181,7 @@ struct Sample {
     run_id: Option<String>,
     secondary_run_id: Option<String>,
     observed_at: u64,
+    label_observed_at: u64,
     features: Vec<f64>,
     label: bool,
     protocol: String,
@@ -202,6 +204,7 @@ struct RegressionSample {
     run_id: Option<String>,
     secondary_run_id: Option<String>,
     observed_at: u64,
+    label_observed_at: u64,
     features: Vec<f64>,
     value: f64,
     target_log: f64,
@@ -218,6 +221,7 @@ trait GroupedRow: Clone {
     fn run_id(&self) -> Option<&str>;
     fn secondary_run_id(&self) -> Option<&str>;
     fn observed_at(&self) -> u64;
+    fn label_observed_at(&self) -> u64;
 }
 
 impl GroupedRow for Sample {
@@ -242,6 +246,9 @@ impl GroupedRow for Sample {
     fn observed_at(&self) -> u64 {
         self.observed_at
     }
+    fn label_observed_at(&self) -> u64 {
+        self.label_observed_at
+    }
 }
 
 impl GroupedRow for RegressionSample {
@@ -265,6 +272,9 @@ impl GroupedRow for RegressionSample {
     }
     fn observed_at(&self) -> u64 {
         self.observed_at
+    }
+    fn label_observed_at(&self) -> u64 {
+        self.label_observed_at
     }
 }
 
@@ -314,6 +324,8 @@ pub struct SplitSummary {
     pub endpoint_disjoint_test_rows: usize,
     pub endpoint_overlapping_or_missing_test_rows: usize,
     pub cross_partition_run_rows_excluded: usize,
+    #[serde(default)]
+    pub label_maturity_rows_excluded: usize,
     pub run_groups_disjoint: bool,
     pub train_sources: usize,
     pub calibration_sources: usize,
@@ -488,6 +500,23 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
             .all(|run| !overlapping_runs.contains(run))
     });
 
+    let calibration_prediction_start = calibration
+        .iter()
+        .map(|row| row.observed_at())
+        .min();
+    let test_prediction_start = test.iter().map(|row| row.observed_at()).min();
+    let mut label_maturity_rows_excluded = 0;
+    if let Some(prediction_start) = calibration_prediction_start {
+        let before = train.len();
+        train.retain(|row| row.label_observed_at() < prediction_start);
+        label_maturity_rows_excluded += before.saturating_sub(train.len());
+    }
+    if let Some(prediction_start) = test_prediction_start {
+        let before = calibration.len();
+        calibration.retain(|row| row.label_observed_at() < prediction_start);
+        label_maturity_rows_excluded += before.saturating_sub(calibration.len());
+    }
+
     train = latest_per_candidate(train);
     calibration = latest_per_candidate(calibration);
     test = latest_per_candidate(test);
@@ -568,6 +597,7 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
             .len()
             .saturating_sub(endpoint_disjoint_test.len()),
         cross_partition_run_rows_excluded,
+        label_maturity_rows_excluded,
         run_groups_disjoint: true,
         train_sources: unique_sources(&train),
         calibration_sources: unique_sources(&calibration),
@@ -752,6 +782,7 @@ fn build_classifier_samples(
             run_id: record.run_id.clone(),
             secondary_run_id: None,
             observed_at: record.observed_at,
+            label_observed_at: record.observed_at,
             features: feature_vector(record),
             label,
             protocol: protocol_name(record),
@@ -1405,7 +1436,8 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
             target: reconnect.target_fingerprint.clone(),
             run_id: reconnect.run_id.clone(),
             secondary_run_id: base.run_id.clone(),
-            observed_at: reconnect.observed_at,
+            observed_at: base.observed_at,
+            label_observed_at: reconnect.observed_at,
             features: feature_vector(base),
             label,
             protocol: protocol_name(base),
@@ -1823,6 +1855,7 @@ fn build_regression_samples(
             run_id: record.run_id.clone(),
             secondary_run_id: None,
             observed_at: record.observed_at,
+            label_observed_at: record.observed_at,
             features: feature_vector(record),
             value,
             target_log: value.ln_1p(),
@@ -2223,7 +2256,7 @@ pub fn evaluate(
     );
 
     EvaluationReport {
-        report_schema_version: 2,
+        report_schema_version: REPORT_SCHEMA_VERSION,
         model_version: MODEL_VERSION.to_string(),
         feature_schema_version: FEATURE_SCHEMA_VERSION,
         mode: "shadow_only".to_string(),
@@ -2255,7 +2288,8 @@ pub fn evaluate(
             "Candidate-group chronological holdouts are mandatory; source-disjoint metrics are reported separately where source fingerprints exist.".to_string(),
             "Historical speed-prior comparisons use the exact test candidates with confirmed candidate/family history; neutral fallback scores are never counted as history-backed comparisons.".to_string(),
             "Endpoint-disjoint holdouts use keyed HMAC endpoint-family fingerprints; raw hosts and proxy credentials are not stored.".to_string(),
-            "The stability model requires a separate scheduled run 25-35 minutes after the base stream pass; same-run reconnect sidecars and ambiguous intervening evidence are excluded.".to_string(),
+            "Stability holdouts use the base stream timestamp as prediction time; train and calibration labels are excluded unless the delayed reconnect outcome was available before the next cohort's first prediction.".to_string(),
+            "A stability label requires a separate direct reconnect run 25-35 minutes after the base stream pass; same-run reconnect sidecars and ambiguous intervening evidence are excluded.".to_string(),
             "No model in this report changes candidate ranking, eligibility, quotas, validation, or publication.".to_string(),
             "A shadow-ready model is not accepted until repeated holdout windows demonstrate calibrated improvement over baselines without material subgroup regressions.".to_string(),
         ],
@@ -2685,6 +2719,67 @@ mod tests {
                 .excluded
                 .get("no_matching_25_35_minute_sustained_pass"),
             Some(&1)
+        );
+    }
+
+    #[test]
+    fn delayed_stability_holdouts_use_prediction_time_and_matured_labels() {
+        let key = test_key();
+        let base_time = 1_800_000_000;
+        let mut records = Vec::new();
+        for index in 0..300 {
+            let passed = index.is_multiple_of(2);
+            records.push(make_stability_record(
+                &key,
+                index,
+                ObservationStage::SustainedStream9MiB,
+                &format!("stability-base-run-{index}"),
+                base_time + index as u64 * 60,
+                true,
+                None,
+            ));
+            records.push(make_stability_record(
+                &key,
+                index,
+                ObservationStage::Reconnect,
+                &format!("stability-reconnect-run-{index}"),
+                base_time + index as u64 * 60 + 30 * 60,
+                passed,
+                (!passed).then_some(FailureCategory::ConnectionTimeout),
+            ));
+        }
+
+        let now = base_time + 299 * 60 + 30 * 60;
+        let (samples, audit) = super::build_stability_samples(&records, now);
+        assert_eq!(samples.len(), 300);
+        assert_eq!(samples[0].observed_at, base_time);
+        assert_eq!(samples[0].label_observed_at, base_time + 30 * 60);
+
+        let split = super::split_rows(&samples);
+        assert_eq!(split.summary.train_rows, 150);
+        assert_eq!(split.summary.calibration_rows, 30);
+        assert_eq!(split.summary.test_rows, 60);
+        assert_eq!(split.summary.label_maturity_rows_excluded, 60);
+        let calibration_start = split.summary.calibration_start.unwrap();
+        let test_start = split.summary.test_start.unwrap();
+        assert!(split
+            .train
+            .iter()
+            .all(|sample| sample.label_observed_at < calibration_start));
+        assert!(split
+            .calibration
+            .iter()
+            .all(|sample| sample.label_observed_at < test_start));
+        assert_eq!(audit.accepted_samples, 300);
+
+        let report = super::evaluate(&records, now, None);
+        assert_eq!(report.stability_classifier.status, "shadow_ready");
+        assert_eq!(
+            report
+                .stability_classifier
+                .split
+                .label_maturity_rows_excluded,
+            60
         );
     }
 
