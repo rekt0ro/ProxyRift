@@ -40,7 +40,7 @@ abort "Observation V2 restore must run before the first probe" unless
   restore_observations &&
     steps.index(restore_observations) < steps.index(collect_transport) &&
     restore_observations.fetch("run", "").include?("scripts/update/sync_observation_v2.py restore")
-abort "Observation V2 restore must be restricted to the main branch" unless
+abort "Observation V2 restore must be restricted to the allowlisted main/test branches" unless
   restore_observations.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}"
 abort "Observation V2 restore must use the GitHub token only for artifact reads" unless
   restore_observations.dig("env", "GH_TOKEN") == "${{ github.token }}" &&
