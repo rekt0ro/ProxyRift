@@ -19,6 +19,12 @@ end
 abort "The discovery benchmark must wait for successful CI validation" unless
   discovery["needs"] == "validate"
 
+discovery_guard = discovery.fetch("if", "").to_s
+abort "Five-round discovery benchmark must require its explicit opt-in marker on test" unless
+  discovery_guard.include?("github.ref == 'refs/heads/test'") &&
+    discovery_guard.include?("github.event_name == 'workflow_dispatch'") &&
+    discovery_guard.include?("[phase3-discovery-benchmark]")
+
 validate_steps = discovery.fetch("steps")
 e2e_steps = usable_yield.fetch("steps")
 validate_preflight = validate_steps.find { |step| step["name"] == "Preflight GitHub Core API budget" }
