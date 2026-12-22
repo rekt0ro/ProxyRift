@@ -77,4 +77,56 @@ abort "Observation V2 artifact must be optional when no HMAC key is provisioned"
 abort "Observation V2 artifact retention must stay bounded to seven days" unless
   upload.dig("with", "retention-days").to_s == "7"
 
+
+observe = update.fetch("jobs").fetch("observe")
+observe_steps = observe.fetch("steps")
+observe_restore = observe_steps.find do |step|
+  step["name"] == "Restore prior signed Observation V2 history"
+end
+observe_collector = observe_steps.find do |step|
+  step["name"] == "Collect and transport-test configs"
+end
+observe_light = observe_steps.find do |step|
+  step["name"] == "Build Light validation measurements"
+end
+observe_evaluator = observe_steps.find do |step|
+  step["name"] == "Evaluate ML Intelligence V2 in shadow mode"
+end
+dispatch_input = File.read(".github/workflows/update.yml", encoding: "UTF-8")
+
+abort "Observation-only mode must be an explicit, opt-in workflow_dispatch input" unless
+  dispatch_input.include?("observation_only:") &&
+    dispatch_input.include?("default: false") &&
+    observe["if"] == "${{ inputs.observation_only == true }}"
+abort "Normal collection, cache cleanup and final status must be skipped in observation-only mode" unless
+  collect["if"] == "${{ inputs.observation_only != true }}" &&
+    workflow.dig("jobs", "cleanup", "if") == "${{ always() && inputs.observation_only != true }}" &&
+    update_status["if"] == "${{ always() && inputs.observation_only != true }}"
+abort "Observation-only mode must not have repository write or status permissions" unless
+  observe.dig("permissions", "contents") == "read" &&
+    observe.dig("permissions", "actions") == "write" &&
+    !observe.dig("permissions").key?("statuses")
+abort "Observation-only mode must restore only same-branch signed history before probing" unless
+  observe_restore &&
+    observe_restore.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}" &&
+    observe_restore["continue-on-error"] == true &&
+    observe_steps.index(observe_restore) < observe_steps.index(observe_collector)
+abort "Observation-only mode must use the signed Observation V2 key for collection, Light validation and evaluation" unless
+  [observe_restore, observe_collector, observe_light, observe_evaluator].all? do |step|
+    step && step.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}"
+  end
+abort "Observation-only mode must not encode, prepare or publish subscriptions or persist Light state" if
+  observe_steps.any? do |step|
+    [step["name"], step["run"]].compact.any? do |value|
+      value.include?("encode_subscriptions") ||
+        value.include?("prepare_published_outputs.py") ||
+        value.include?("publish_generated_changes.py") ||
+        value.include?("publish_light_state.py")
+    end
+  end
+abort "Observation-only mode must archive the signed store and aggregate shadow report" unless
+  observe_steps.any? { |step| step.dig("with", "name") == "observation-v2-${{ github.run_id }}-${{ github.run_attempt }}" } &&
+    observe_steps.any? { |step| step.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" } &&
+    observe_steps.all? { |step| !step.dig("with", "name").to_s.start_with?("light-validation-report-") }
+
 puts "Observation V2 runtime wiring is valid."
