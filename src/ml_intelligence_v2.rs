@@ -1601,7 +1601,7 @@ fn classifier_report_from_samples(
         .enumerate()
         .filter_map(|(index, sample)| {
             (sample.speed_prior_available == Some(true))
-                .then(|| sample.speed_prior_score)
+                .then_some(sample.speed_prior_score)
                 .flatten()
                 .map(|score| (sample.label, test_probabilities[index], score))
         })
@@ -2657,14 +2657,13 @@ mod tests {
         assert_eq!(throughput.status, "shadow_ready");
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
-        assert_eq!(
+        assert!(
             throughput
                 .holdout_metrics
                 .as_ref()
                 .unwrap()
                 .speed_prior_top_10_percent_lift
-                .is_some(),
-            true
+                .is_some()
         );
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
     }
