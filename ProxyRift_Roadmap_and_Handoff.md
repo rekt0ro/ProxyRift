@@ -2045,3 +2045,34 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - Do not require 200 selected configs. Do not relax hard validation, lower the 50 minimum, increase quotas, or modify the production Update Configs path. Phase 4 remains blocked only until the actual Phase 3 source-intelligence acceptance criteria above are evidenced and verified.
 - All implementation and handoff updates remain on `test`; `main` remains `8382c18d03082f1589b29dc512623bd3e06093f6`. No PR, merge, promotion, production Update Configs dispatch, or publication was initiated.
 
+
+
+### 14.26 Phase 3 acceptance closeout — 2026-12-22
+
+#### Decision and scope
+
+- **Phase 3 is accepted and closed on `test` based on the existing implementation, regression coverage, and completed evidence below.** This closeout supersedes prior “Phase 3 remains IN PROGRESS” statements and the additional-run requests in §14.23–§14.25.
+- The Light selection floor is **50 selected configs**. The `selection_target: 200` / `LIGHT_SELECTION_LIMIT=200` value is only a target/cap for reporting headroom, not an acceptance requirement. Run 49 selected **159** and run 59 selected **171**; both satisfy the 50 minimum. No quality threshold, quota, publication floor, or validation rule is lowered to reach 200.
+- No additional E2E or discovery benchmark is required to close Phase 3. Do not schedule benchmark runs solely to approach 200, repeat already-passing results, or satisfy the former self-imposed run count. The current evidence is sufficient for the actual master Phase 3 acceptance gate.
+- **Phase 4 has not started.** Do not begin Phase 4 planning, implementation, model work, or workflow changes until the user clarifies the separate prerequisite they explicitly reserved for discussion before Phase 4.
+- The final ordinary CI check on the signed closeout SHA remains a repository correctness gate; it is not a request for another Phase 3 benchmark. Do not report that CI passed until that check actually completes.
+
+#### Evidence against the master Phase 3 gate
+
+- **Usable yield and minimum viability:** signed E2E run 49 completed with 198/223 sustained 9 MiB tests passing (88.8%) and 159 selected. Signed E2E run 59 completed with 242/253 sustained tests passing (95.65%) and 171 selected. Both outputs are comfortably above the 50 minimum; the 200 target shortfall is not a failure.
+- **Source attribution and ranking:** run 49 and run 59 export source attribution and fractional/exclusive/shared pass accounting. Run 59 mapped 223 source URLs, had zero candidates without source attribution, and recorded 149.0 fractional selected-config credits. The benchmark keeps unique passing configs separate from shared-source occurrences.
+- **Discovery breadth and exploration:** the five-round discovery run 2820–2824 covered 80 repository-search requests, with 16 requests allocated to each of five lenses. It found 5,308 incremental repositories across those rounds (protocol 929, sources 1,106, fresh-low-star 1,077, Chinese 1,144, Persian 1,052). This is discovery yield, not usable-config yield. The older 2845–2849 run's search-volume observations remain valid, but its test-registry-seeded active-source composition is excluded from lifecycle-quality conclusions as documented in §14.24.
+- **Freshness and content changes:** run 49 observed 74 changed/reactivated sources among 100 stale-content probes. Run 59 observed 73 among 100 stale probes and 210 changed fingerprints. These are observed content transitions, not inferences from timestamps alone.
+- **Registry protection, pruning, and diversity:** run 49 pruned 193 registry records while the registry remained at its 10,000-record cap and covered 37 repositories. Run 59 pruned 74 records while retaining the 10,000-record cap; it measured 88 proven-core sources, 149 productive retained sources, and 70 distinct repositories across 294 active sources. The active-source report separates measured evidence from unknown state rather than treating unmeasured sources as proven positive.
+- **Transport and discovery coverage:** run 59 recorded 168 active sources with acceptable transport evidence and 126 unmeasured, plus search-lens evidence for 165/294 active sources. Unmeasured remains explicitly unknown; it is not promoted to a positive score.
+- **Quarantine and recovery:** retired-source recovery after its cooldown is covered by the regression test `permanently_retired_sources_reenter_active_selection_after_cooldown`; the recovery counters are parsed and denominator-validated by the lifecycle-metrics tests. Run 59 selected no live recovery candidates (zero denominator), so it is not claimed as a live recovery success or failure. That measurement limitation is explicit and does not invalidate the tested recovery path.
+- **Path classification:** the curated path-classifier fixture recorded 17 true positives, zero false positives, zero false negatives, and 22 true negatives. These are fixture results, not a claim about population-wide precision.
+- **Quota, cost, and isolation:** the Phase 3 workflows enforce a GitHub Core API budget preflight, fixed per-run search/scan budgets, active-source and registry caps, read-only permissions, isolated scratch worktrees, aggregate-only artifacts, and cleanup. No production publication path is invoked by these benchmarks.
+
+#### Workflow isolation and branch safety
+
+- The Phase 3 E2E workflow file `.github/workflows/phase3-usable-yield-benchmark.yml` exists only on `test`; its push trigger is restricted to `test` and its job also checks `refs/heads/test`.
+- The five-round `phase3-source-discovery-benchmark` job exists only in `test`'s `validate.yml` and also checks `refs/heads/test`. The current `main` branch has neither the Phase 3 workflow file nor the Phase 3 job in `validate.yml`.
+- The closeout commit message intentionally contains neither `[phase3-usable-yield-benchmark]` nor `[phase3-discovery-benchmark]`; it must not trigger another benchmark. No Phase 3 benchmark is to be added to, dispatched on, or run from `main`.
+- At this closeout audit, `main` HEAD was `53634d0144a46cacad3cd12e13e19319b090196f`; the separate routine subscription refreshes on `main) are not Phase 3 promotion. All Phase 3 implementation and handoff work remains on `test`.
+- No Phase 4 work, PR, merge, promotion, production Update Configs dispatch, or subscription publication is authorized by this closeout. The all-phases deployment freeze remains active.
