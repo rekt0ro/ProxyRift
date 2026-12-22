@@ -202,6 +202,37 @@ struct SearchLensCounters {
     incremental_repositories: usize,
 }
 
+fn record_repository_search_lens(
+    repository_lenses: &mut HashMap<String, HashSet<usize>>,
+    repository: &str,
+    query_set: usize,
+) {
+    if query_set < SEARCH_QUERY_SET_NAMES.len() {
+        repository_lenses
+            .entry(repository.to_string())
+            .or_default()
+            .insert(query_set);
+    }
+}
+
+fn normalize_repository_search_lenses(
+    repository_lenses: HashMap<String, HashSet<usize>>,
+) -> HashMap<String, Vec<String>> {
+    repository_lenses
+        .into_iter()
+        .map(|(repository, indices)| {
+            let mut indices = indices.into_iter().collect::<Vec<_>>();
+            indices.sort_unstable();
+            let lenses = indices
+                .into_iter()
+                .filter_map(|index| SEARCH_QUERY_SET_NAMES.get(index))
+                .map(|name| (*name).to_string())
+                .collect();
+            (repository, lenses)
+        })
+        .collect()
+}
+
 fn record_search_lens_result(
     counters: &mut [SearchLensCounters],
     globally_seen: &mut HashSet<String>,
@@ -780,6 +811,36 @@ impl Registry {
         (failure_streak >= MAX_FAILURE_STREAK || empty_streak >= MAX_EMPTY_STREAK)
             && last_checked
                 .is_some_and(|checked| now.saturating_sub(checked) >= RETIRED_SOURCE_COOLDOWN_SECS)
+    }
+
+    fn clear_search_lens_evidence(&mut self) {
+        for record in self.sources_mut().values_mut() {
+            if let Some(object) = record.as_object_mut() {
+                object.remove("search_lenses_last_run");
+            }
+        }
+    }
+
+    fn record_search_lens_evidence(&mut self, url: &str, lenses: &[String]) {
+        let Some(object) = self
+            .sources_mut()
+            .get_mut(url)
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+
+        let mut lenses = lenses.to_vec();
+        lenses.sort();
+        lenses.dedup();
+        if lenses.is_empty() {
+            object.remove("search_lenses_last_run");
+        } else {
+            object.insert(
+                "search_lenses_last_run".into(),
+                Value::Array(lenses.into_iter().map(Value::String).collect()),
+            );
+        }
     }
 
     fn add_candidate(&mut self, candidate: &Candidate, now: u64) {
@@ -2053,8 +2114,8 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
 
-    let mut repos = match search_repositories(&client, token.as_deref()).await {
-        Ok(repos) => repos,
+    let (mut repos, repository_lenses) = match search_repositories(&client, token.as_deref()).await {
+        Ok(results) => results,
         Err(error) => {
             let active = registry.active_urls(MAX_ACTIVE_SOURCES, &HashSet::new(), &HashSet::new());
             let active_set = active.iter().cloned().collect::<HashSet<_>>();
@@ -2068,9 +2129,10 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
                 active.len(),
                 probes.len()
             );
-            Vec::new()
+            (Vec::new(), HashMap::new())
         }
     };
+    registry.clear_search_lens_evidence();
 
     let mut seen_repositories = HashSet::new();
     repos.retain(|repo| seen_repositories.insert(repo.name.clone()));
@@ -2149,6 +2211,7 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
             active.len(),
             probes.len()
         );
+        write_registry(&registry_path, &registry).await?;
         write_sources(&sources_path, &active).await?;
         write_sources(&probes_path, &probes).await?;
         return Ok((0, active.len()));
@@ -2178,6 +2241,21 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
 
     if ordered.is_empty() && stale_probes.is_empty() {
         return Err("GitHub discovery produced no usable subscription sources".into());
+    }
+
+    for source_url in ordered.iter().chain(stale_probes.iter()) {
+        let repository = registry
+            .sources()
+            .get(source_url)
+            .and_then(|record| record.get("repo"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        if let Some(lenses) = repository
+            .as_deref()
+            .and_then(|repository| repository_lenses.get(repository))
+        {
+            registry.record_search_lens_evidence(source_url, lenses);
+        }
     }
 
     write_registry(&registry_path, &registry).await?;
@@ -2895,8 +2973,12 @@ fn raw_github_file_url(repository: &str, branch: &str, path: &str) -> String {
 async fn search_repositories(
     client: &Client,
     token: Option<&str>,
-) -> Result<Vec<Repository>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<
+    (Vec<Repository>, HashMap<String, Vec<String>>),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     let mut repos_by_name = HashMap::<String, Repository>::new();
+    let mut repository_lens_indices = HashMap::<String, HashSet<usize>>::new();
     let run_number = env::var("GITHUB_RUN_NUMBER")
         .ok()
         .and_then(|value| value.parse::<u64>().ok());
@@ -3106,6 +3188,11 @@ async fn search_repositories(
                     request.query_set,
                     &key,
                 );
+                record_repository_search_lens(
+                    &mut repository_lens_indices,
+                    &key,
+                    request.query_set,
+                );
                 if let Some(repository) = repos_by_name.get_mut(&key) {
                     repository.search_hits = repository.search_hits.saturating_add(1);
                     repository.best_search_rank = repository
@@ -3187,7 +3274,10 @@ async fn search_repositories(
         return Err("GitHub repository search produced no usable repositories".into());
     }
 
-    Ok(repos)
+    Ok((
+        repos,
+        normalize_repository_search_lenses(repository_lens_indices),
+    ))
 }
 
 fn sort_discovered_repositories(repositories: &mut [Repository]) {
@@ -4381,6 +4471,7 @@ mod tests {
 
     use super::{
         build_search_query, deduplicate_candidates, extract_source_urls, format_count_summary,
+        normalize_repository_search_lenses, record_repository_search_lens,
         is_self_repository, is_self_source, is_source_path, likely_source_url,
         normalize_github_source, percent_encode_path, readme_candidates_from_raw_body,
         recovered_quarantine_reason, search_query_set_for_run, search_schedule_for_run,
@@ -4397,6 +4488,49 @@ mod tests {
     };
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn repository_search_lens_mapping_deduplicates_and_sorts_lenses() {
+        let mut mapping = HashMap::new();
+        record_repository_search_lens(&mut mapping, "example/repo", 2);
+        record_repository_search_lens(&mut mapping, "example/repo", 0);
+        record_repository_search_lens(&mut mapping, "example/repo", 2);
+        record_repository_search_lens(&mut mapping, "example/other", 4);
+
+        let normalized = normalize_repository_search_lenses(mapping);
+        assert_eq!(
+            normalized["example/repo"],
+            vec!["protocol".to_string(), "fresh-low-star".to_string()]
+        );
+        assert_eq!(
+            normalized["example/other"],
+            vec!["persian".to_string()]
+        );
+    }
+
+    #[test]
+    fn registry_search_lens_evidence_is_run_scoped() {
+        let mut registry = Registry::new(1);
+        let candidate = Candidate {
+            url: "source-lens-evidence".to_string(),
+            repo: "example/repo".to_string(),
+            repo_rank: 0,
+            priority: 100,
+        };
+        registry.add_candidate(&candidate, 1);
+        registry.record_search_lens_evidence(
+            &candidate.url,
+            &["sources".to_string(), "protocol".to_string(), "sources".to_string()],
+        );
+        assert_eq!(
+            registry.sources()[&candidate.url]["search_lenses_last_run"],
+            serde_json::json!(["protocol", "sources"])
+        );
+        registry.clear_search_lens_evidence();
+        assert!(registry.sources()[&candidate.url]
+            .get("search_lenses_last_run")
+            .is_none());
+    }
 
     #[test]
     fn discovered_repository_sort_prefers_multi_query_evidence() {
