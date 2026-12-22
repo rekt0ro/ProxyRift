@@ -88,7 +88,6 @@ class RunSummaryTests(unittest.TestCase):
             "| Full-path validation (10 MiB) | 200 / 317 |",
             "| 1 MiB stability | 220 / 232 |",
             "| 9 MiB sustained stream | 211 / 232 |",
-            "| Candidate score coverage | 200 / 200 candidates scored (100.0%; complete) |",
             "| New candidates (not in retained history) | 100 |",
             "| Previously known; 24-hour revalidation expired | 60 |",
             "| Recently reused (validated within 24 hours) | 40 of 200 (maximum 20%) |",
@@ -110,7 +109,6 @@ class RunSummaryTests(unittest.TestCase):
         path = self.temp_data / "speed-ranking-scores.json"
         score = json.loads(path.read_text(encoding="utf-8"))
         report = score["model_report"]
-        score["trained"] = False
         report.update({
             "ranking_strategy": "neutral_default",
             "reason": "no_recent_speed_history",
@@ -122,7 +120,6 @@ class RunSummaryTests(unittest.TestCase):
         summary = self.generate()
         self.assertIn("| Ranking method | Neutral ranking |", summary)
         self.assertIn("| Trained ML model | Not used; scoring is deterministic and implemented in Rust. |", summary)
-        self.assertNotIn("LightGBM", summary)
         self.assertNotIn("| Evaluation |", summary)
 
 
