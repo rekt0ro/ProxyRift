@@ -97,6 +97,25 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertEqual(download.call_args.args[0], artifacts[-2]["archive_download_url"])
         self.assertEqual(api.call_count, 1)
 
+    def test_restore_uses_only_the_current_test_branch_history(self) -> None:
+        env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="600")
+        artifacts = [
+            self.artifact(599, self.now - 60, branch="main"),
+            self.artifact(598, self.now - 120, branch="test"),
+            self.artifact(597, self.now - 180, branch="main"),
+        ]
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b'{"schema_version":2,"record":"test-branch"}\\n',
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"test-branch"}\\n')
+        self.assertEqual(download.call_args.args[0], artifacts[1]["archive_download_url"])
+
     def test_restore_rejects_an_artifact_from_another_hmac_key(self) -> None:
         artifacts = [self.artifact(499, self.now - 60)]
         payload = self.archive("observations-v2.jsonl.0000000000000000", b"unrelated\n")
@@ -136,12 +155,12 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             self.assertEqual(sync.restore(self.env, self.now), 0)
         self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
 
-    def test_restore_skips_outside_main_without_listing_artifacts(self) -> None:
-        test_branch = dict(self.env, GITHUB_REF_NAME="test")
+    def test_restore_skips_outside_allowlisted_branches(self) -> None:
+        unsupported_branch = dict(self.env, GITHUB_REF_NAME="feature")
         with patch.object(sync, "_github_json") as api:
-            self.assertEqual(sync.restore(test_branch, self.now), 0)
+            self.assertEqual(sync.restore(unsupported_branch, self.now), 0)
         api.assert_not_called()
-        self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
+        self.assertFalse(Path(unsupported_branch["PROXYRIFT_TMP_DIR"]).exists())
 
     def test_restore_skips_when_the_hmac_key_is_invalid_or_missing(self) -> None:
         invalid = dict(self.env, PROXYRIFT_OBSERVATION_HMAC_KEY="short")
