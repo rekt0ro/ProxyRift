@@ -2,7 +2,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use blake2::{digest::consts::U32, Blake2b, Digest};
 use proxyrift::backend::backend_for_config;
-use proxyrift::light_gbm::LightGbmScores;
+use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::light_training::{
     adapt_observation_v2_speed_row, persist as persist_light_training, write_readiness_report,
     DatasetStats, TrainingRow,
@@ -2396,7 +2396,7 @@ fn sort_by_measured_stream_speed(configs: &mut [String], metrics: &HashMap<Strin
 
 fn rank_discovery_candidates(
     candidates: &[String],
-    light_gbm_scores: &LightGbmScores,
+    speed_ranking_scores: &SpeedRankingScores,
     seed: u64,
     recent_families: &HashSet<String>,
 ) -> Vec<String> {
@@ -2419,9 +2419,9 @@ fn rank_discovery_candidates(
 
     let mut ranked = fresh_candidates.clone();
     ranked.sort_unstable_by(|a, b| {
-        light_gbm_scores
+        speed_ranking_scores
             .score(b)
-            .total_cmp(&light_gbm_scores.score(a))
+            .total_cmp(&speed_ranking_scores.score(a))
             .then_with(|| a.cmp(b))
     });
 
@@ -2474,9 +2474,9 @@ fn rank_discovery_candidates(
     }
 
     recent_candidates.sort_unstable_by(|a, b| {
-        light_gbm_scores
+        speed_ranking_scores
             .score(b)
-            .total_cmp(&light_gbm_scores.score(a))
+            .total_cmp(&speed_ranking_scores.score(a))
             .then_with(|| a.cmp(b))
     });
     ordered.extend(recent_candidates);
@@ -2485,14 +2485,14 @@ fn rank_discovery_candidates(
 
 fn rank_strict_recheck_candidates(
     candidates: &[String],
-    light_gbm_scores: &LightGbmScores,
+    speed_ranking_scores: &SpeedRankingScores,
     positions: &HashMap<String, usize>,
 ) -> Vec<String> {
     let mut ranked = candidates.to_vec();
     ranked.sort_unstable_by(|a, b| {
-        light_gbm_scores
+        speed_ranking_scores
             .score(b)
-            .total_cmp(&light_gbm_scores.score(a))
+            .total_cmp(&speed_ranking_scores.score(a))
             .then_with(|| {
                 positions
                     .get(a)
@@ -4668,7 +4668,7 @@ fn light_validation_report_configuration(
     config: &str,
     stability: Option<&ProxyMetrics>,
     transfer: Option<&ProxyMetrics>,
-    light_gbm_scores: &LightGbmScores,
+    speed_ranking_scores: &SpeedRankingScores,
 ) -> Result<Value, String> {
     let stability = stability.ok_or_else(|| {
         format!(
@@ -4716,7 +4716,7 @@ fn light_validation_report_configuration(
         },
         "total_download_bytes": LIGHT_TRANSFER_STABILITY_BYTES
             + STREAM_CONTINUITY_SEGMENTS * STREAM_CONTINUITY_SEGMENT_BYTES,
-        "lightgbm_score": light_gbm_scores.score(config)
+        "speed-ranking_score": speed_ranking_scores.score(config)
     }))
 }
 
@@ -4724,7 +4724,7 @@ fn write_light_validation_report(
     selected: &[String],
     stability_verified: &HashMap<String, ProxyMetrics>,
     transfer_verified: &HashMap<String, ProxyMetrics>,
-    light_gbm_scores: &LightGbmScores,
+    speed_ranking_scores: &SpeedRankingScores,
 ) -> Result<String, String> {
     let output_dir = env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
     std::fs::create_dir_all(&output_dir)
@@ -4737,7 +4737,7 @@ fn write_light_validation_report(
                 config,
                 stability_verified.get(config),
                 transfer_verified.get(config),
-                light_gbm_scores,
+                speed_ranking_scores,
             )
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -4841,13 +4841,13 @@ fn persist_light_training_data(
     let stats = persist_light_training(LIGHT_TRAINING_PATH, &rows)?;
     write_readiness_report(LIGHT_TRAINING_STATS_PATH, &stats)?;
 
-    let model_status = if stats.speed_model_ready() {
+    let history_status = if stats.speed_history_ready() {
         "ready"
     } else {
         "collecting data"
     };
     println!(
-        "[INFO] [LightGBM] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | Model: {model_status}",
+        "[INFO] [Speed ranking] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | History: {history_status}",
         stats.new_rows,
         stats.rows,
         stats.unique_runs,
@@ -5463,7 +5463,7 @@ async fn main() -> Result<(), String> {
         }
     }
 
-    let light_gbm_scores = match LightGbmScores::train_and_score(&candidates) {
+    let speed_ranking_scores = match SpeedRankingScores::train_and_score(&candidates) {
         Ok(scores) => {
             let unique_candidates = candidates
                 .iter()
@@ -5471,22 +5471,22 @@ async fn main() -> Result<(), String> {
                 .collect::<HashSet<_>>()
                 .len();
             println!(
-                "[INFO] [LightGBM] Merged Light pool score coverage | Scored: {}/{} | Trained: {}",
+                "[INFO] [Speed ranking] Merged Light pool score coverage | Scored: {}/{} | History samples: {}",
                 scores.len(),
                 unique_candidates,
-                scores.trained()
+                scores.training_rows()
             );
             scores
         }
         Err(error) => {
-            let _ = std::fs::remove_file("/tmp/proxyrift/lightgbm-scores.json");
+            let _ = std::fs::remove_file("/tmp/proxyrift/speed-ranking-scores.json");
             println!(
-                "[WARN] [LightGBM] Merged Light pool scoring failed; writing neutral full-pool scores: {error}"
+                "[WARN] [Speed ranking] Merged Light pool scoring failed; writing neutral full-pool scores: {error}"
             );
-            match LightGbmScores::neutral_for_candidates(&candidates, "candidate_scoring_failed") {
+            match SpeedRankingScores::neutral_for_candidates(&candidates, "candidate_scoring_failed") {
                 Ok(scores) => {
                     println!(
-                        "[INFO] [LightGBM] Neutral score coverage | Scored: {}/{}",
+                        "[INFO] [Speed ranking] Neutral score coverage | Scored: {}/{}",
                         scores.len(),
                         candidates
                             .iter()
@@ -5498,21 +5498,21 @@ async fn main() -> Result<(), String> {
                 }
                 Err(fallback_error) => {
                     return Err(format!(
-                        "LightGBM scoring failed ({error}) and full-pool neutral fallback failed ({fallback_error})"
+                        "Speed ranking scoring failed ({error}) and full-pool neutral fallback failed ({fallback_error})"
                     ));
                 }
             }
         }
     };
 
-    let ranking_strategy = light_gbm_scores
+    let ranking_strategy = speed_ranking_scores
         .model_report()
         .get("ranking_strategy")
         .and_then(Value::as_str)
         .unwrap_or("neutral_default");
     let ranking_label = match ranking_strategy {
-        "stream_speed_regression" => "speed model",
-        "historical_stream_speed_prior_fallback" => "recent speed estimates",
+        "historical_speed_prior" => "speed model",
+        "historical_speed_prior" => "recent speed estimates",
         _ => "neutral ranking",
     };
     if candidates.is_empty() {
@@ -5547,7 +5547,7 @@ async fn main() -> Result<(), String> {
         .collect::<HashSet<_>>();
     let ranked_discovery_candidates = rank_discovery_candidates(
         &candidates,
-        &light_gbm_scores,
+        &speed_ranking_scores,
         discovery_seed,
         &recent_families,
     );
@@ -5821,7 +5821,7 @@ async fn main() -> Result<(), String> {
             .collect::<Vec<_>>();
 
         let ai_ranked =
-            rank_strict_recheck_candidates(&untested, &light_gbm_scores, &global_positions);
+            rank_strict_recheck_candidates(&untested, &speed_ranking_scores, &global_positions);
 
         let exploration_limit = recheck_exploration_limit(strict_batch_limit);
         let (final_candidates, _exploration_selected) = select_recheck_candidates(
@@ -6310,7 +6310,7 @@ async fn main() -> Result<(), String> {
         &selected,
         &stability_verified,
         &transfer_verified,
-        &light_gbm_scores,
+        &speed_ranking_scores,
     )?;
     proxyrift::emit_log_if!(
         !proxyrift::compact_logs_enabled();
@@ -6431,7 +6431,7 @@ mod tests {
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, CandidateValidationEvidence,
-        EvidenceKind, FailureCategory, LightBackend, LightGbmScores, ObservationOutcome,
+        EvidenceKind, FailureCategory, LightBackend, SpeedRankingScores, ObservationOutcome,
         ProxyMetrics, TargetHealth, TargetHealthEvidence, TransferConcurrencyState,
         TransferTargetState, FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS,
         LIGHT_STRICT_VALIDATION_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES, PRIMARY_TARGET,
@@ -6854,7 +6854,7 @@ mod tests {
             "vless://00000000-0000-0000-0000-000000000001@example.com:443",
             Some(&metrics),
             Some(&metrics),
-            &LightGbmScores::default(),
+            &SpeedRankingScores::default(),
         )
         .expect("valid metrics should produce a validation report entry");
 
@@ -7586,8 +7586,8 @@ mod tests {
         let configs = (0..20_000)
             .map(|index| format!("vless://id{index}@node{index}.example.com:443"))
             .collect::<Vec<_>>();
-        let light_gbm = LightGbmScores::default();
-        let ranked = rank_discovery_candidates(&configs, &light_gbm, 123, &HashSet::new());
+        let speed_ranking = SpeedRankingScores::default();
+        let ranked = rank_discovery_candidates(&configs, &speed_ranking, 123, &HashSet::new());
         let mut score_only = configs.clone();
         score_only.sort_unstable();
 
@@ -7621,7 +7621,7 @@ mod tests {
             .collect::<HashSet<_>>();
 
         let ranked =
-            rank_discovery_candidates(&configs, &LightGbmScores::default(), 123, &recent_families);
+            rank_discovery_candidates(&configs, &SpeedRankingScores::default(), 123, &recent_families);
 
         assert_eq!(ranked.len(), configs.len());
         assert!(ranked[..fresh.len()]
@@ -7638,7 +7638,7 @@ mod tests {
             HashMap::from([(configs[77].clone(), 0usize), (configs[0].clone(), 1usize)]);
 
         let ranked =
-            super::rank_strict_recheck_candidates(&configs, &LightGbmScores::default(), &positions);
+            super::rank_strict_recheck_candidates(&configs, &SpeedRankingScores::default(), &positions);
 
         assert_eq!(ranked[0], configs[77]);
     }
