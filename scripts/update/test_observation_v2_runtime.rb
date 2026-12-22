@@ -145,4 +145,19 @@ abort "Observation-only mode must archive the signed store and aggregate shadow 
     observe_steps.any? { |step| step.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" } &&
     observe_steps.all? { |step| !step.dig("with", "name").to_s.start_with?("light-validation-report-") }
 
+grouped_steps = [
+  *update.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) },
+  *prepare_action.fetch("runs").fetch("steps"),
+  *finalize.fetch("runs").fetch("steps")
+]
+ungrouped_steps = grouped_steps.select do |step|
+  next false unless step.key?("run")
+
+  command = step.fetch("run").to_s
+  !command.start_with?("echo \"::group::") ||
+    !command.include?("trap 'echo \"::endgroup::\"' EXIT")
+end
+abort "Every Update Configs shell step must have a collapsible output group" unless
+  ungrouped_steps.empty?
+
 puts "Observation V2 runtime wiring is valid."

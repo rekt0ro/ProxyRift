@@ -73,7 +73,10 @@ runs:
         SINGBOX_VERSION: ${{ inputs.singbox_version }}
         MIHOMO_VERSION: ${{ inputs.mihomo_version }}
       shell: bash
-      run: python3 scripts/update/write_run_summary.py
+      run: |
+        echo "::group::Run summary generation"
+        trap 'echo "::endgroup::"' EXIT
+        python3 scripts/update/write_run_summary.py
     - name: Upload compatibility rejection diagnostics
       if: ${{ always() }}
       uses: actions/upload-artifact@v7.0.2

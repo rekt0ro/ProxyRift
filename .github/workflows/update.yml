@@ -133,6 +133,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          echo "::group::Source discovery details"
+          trap 'echo "::endgroup::"' EXIT
           ./target/release/discover_sources
 
       - name: Update status after source discovery
@@ -168,7 +170,10 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: python3 scripts/update/sync_observation_v2.py restore
+        run: |
+          echo "::group::Signed observation history restore"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/sync_observation_v2.py restore
 
       - name: "Collect & transport-test configs"
         id: collect_transport
@@ -182,6 +187,8 @@ jobs:
           PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
+          echo "::group::Transport collection details"
+          trap 'echo "::endgroup::"' EXIT
           ./target/release/ProxyRift
 
       - name: Update status after config collection
@@ -218,7 +225,10 @@ jobs:
           PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
           PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: python3 scripts/update/build_light_subscription.py
+        run: |
+          echo "::group::Light validation details"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/build_light_subscription.py
 
       - name: Update status after Light subscription
         if: always() && steps.build_light.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
@@ -246,6 +256,8 @@ jobs:
       - name: "Generate subscriptions"
         id: generate_base64
         run: |
+          echo "::group::Subscription encoding details"
+          trap 'echo "::endgroup::"' EXIT
           ./target/release/encode_subscriptions
 
       - name: Update status after subscription generation
@@ -273,7 +285,10 @@ jobs:
 
       - name: "Prepare published outputs"
         id: prepare_outputs
-        run: python3 scripts/update/prepare_published_outputs.py
+        run: |
+          echo "::group::Output validation details"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/prepare_published_outputs.py
 
       - name: Update status after output validation
         if: always() && steps.prepare_outputs.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
@@ -300,7 +315,10 @@ jobs:
 
       - name: "Publish generated changes"
         id: publish
-        run: python3 scripts/update/publish_generated_changes.py
+        run: |
+          echo "::group::Publication details"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/publish_generated_changes.py
 
       - name: Update status after publishing
         if: always() && steps.publish.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
@@ -330,7 +348,10 @@ jobs:
         if: always() && steps.build_light.outcome == 'success' && steps.prepare_outputs.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/update/publish_light_state.py
+        run: |
+          echo "::group::Light learning-state fallback"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/publish_light_state.py
 
       - name: Update status after Light state persistence
         if: always() && steps.persist_light_state.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
@@ -361,6 +382,8 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          echo "::group::Main status lookup"
+          trap 'echo "::endgroup::"' EXIT
           git fetch --no-tags origin main
           echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -438,12 +461,17 @@ jobs:
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
         run: |
+          echo "::group::HMAC key verification"
+          trap 'echo "::endgroup::"' EXIT
           PYTHONPATH=scripts/update python3 -c 'import os; from sync_observation_v2 import observation_key_id; observation_key_id(os.environ["PROXYRIFT_OBSERVATION_HMAC_KEY"])'
 
       - name: Discover GitHub subscription sources
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./target/release/discover_sources
+        run: |
+          echo "::group::Source discovery details"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/discover_sources
 
       - name: Restore prior signed Observation V2 history
         continue-on-error: true
@@ -454,7 +482,10 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: python3 scripts/update/sync_observation_v2.py restore
+        run: |
+          echo "::group::Signed observation history restore"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/sync_observation_v2.py restore
 
       - name: Collect and transport-test configs
         env:
@@ -466,7 +497,10 @@ jobs:
           PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
           PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: ./target/release/ProxyRift
+        run: |
+          echo "::group::Transport collection details"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/ProxyRift
 
       - name: Build Light validation measurements
         env:
@@ -478,16 +512,24 @@ jobs:
           PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
           PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: python3 scripts/update/build_light_subscription.py
+        run: |
+          echo "::group::Light validation details"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/build_light_subscription.py
 
       - name: Evaluate ML Intelligence V2 in shadow mode
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: ./target/release/ml_intelligence_v2
+        run: |
+          echo "::group::ML shadow evaluation"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/ml_intelligence_v2
 
       - name: Verify signed observations were loaded
         run: |
+          echo "::group::Observation integrity check"
+          trap 'echo "::endgroup::"' EXIT
           python3 - <<'PY'
           import json
           import os
@@ -560,7 +602,10 @@ jobs:
           SINGBOX_KEY: ${{ needs.collect.outputs.singbox_key }}
           MIHOMO_KEY: ${{ needs.collect.outputs.mihomo_key }}
         shell: bash
-        run: bash scripts/update/cleanup_caches.sh
+        run: |
+          echo "::group::Cache cleanup details"
+          trap 'echo "::endgroup::"' EXIT
+          bash scripts/update/cleanup_caches.sh
 
   update-status:
     if: ${{ always() && inputs.observation_only != true }}
