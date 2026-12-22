@@ -4,7 +4,6 @@ use blake2::{digest::consts::U32, Blake2b, Digest};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
-use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::observation_v2::{
     Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
     ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
@@ -13,6 +12,7 @@ use proxyrift::observation_v2::{
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
 };
+use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
     cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
     endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
