@@ -178,7 +178,11 @@ impl SpeedRankingScores {
         Ok(result)
     }
 
-    pub fn neutral_for_candidates(candidates: &[String], reason: &str) -> Result<Self, String> {
+    fn neutral_for_candidates_at_path(
+        candidates: &[String],
+        reason: &str,
+        path: &str,
+    ) -> Result<Self, String> {
         let scores = candidates
             .iter()
             .cloned()
@@ -205,8 +209,12 @@ impl SpeedRankingScores {
                 "method": "neutral_fallback"
             }),
         };
-        result.save(DEFAULT_SCORE_PATH)?;
+        result.save(path)?;
         Ok(result)
+    }
+
+    pub fn neutral_for_candidates(candidates: &[String], reason: &str) -> Result<Self, String> {
+        Self::neutral_for_candidates_at_path(candidates, reason, DEFAULT_SCORE_PATH)
     }
 
     fn save(&self, path: &str) -> Result<(), String> {
@@ -939,20 +947,20 @@ mod tests {
             super::current_epoch_seconds()
         ));
         let configs = vec!["one".to_string(), "two".to_string()];
-        let result = SpeedRankingScores {
-            scores: configs.iter().cloned().map(|config| (config, 0.5)).collect(),
-            training_rows: 0,
-            model_report: json!({
-                "ranking_strategy": "neutral_default",
-                "candidate_count": 2,
-                "scored_candidate_count": 2
-            }),
-        };
-        result.save(path.to_str().unwrap()).expect("write neutral ranking");
+        let loaded = SpeedRankingScores::neutral_for_candidates_at_path(
+            &configs,
+            "no_recent_speed_history",
+            path.to_str().unwrap(),
+        )
+        .expect("create neutral ranking");
         let loaded = SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read neutral ranking");
         assert_eq!(loaded.score("one"), 0.5);
         assert_eq!(loaded.score("two"), 0.5);
         assert_eq!(loaded.score("unknown"), 0.5);
+        assert_eq!(
+            loaded.model_report().get("reason").and_then(serde_json::Value::as_str),
+            Some("no_recent_speed_history")
+        );
         let _ = std::fs::remove_file(path);
     }
 }
