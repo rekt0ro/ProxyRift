@@ -2602,7 +2602,9 @@ mod tests {
 
     #[test]
     fn matched_speed_prior_metrics_require_minimum_sample_and_class_coverage() {
-        let small_labels = (0..20).map(|index| index.is_multiple_of(2)).collect::<Vec<_>>();
+        let small_labels = (0..20)
+            .map(|index| index.is_multiple_of(2))
+            .collect::<Vec<_>>();
         let small_scores = (0..20).map(|index| index as f64).collect::<Vec<_>>();
         assert!(super::ranking_utility_metrics(&small_labels, &small_scores).is_none());
 
