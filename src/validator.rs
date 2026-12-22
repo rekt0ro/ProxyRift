@@ -3988,12 +3988,7 @@ fn start_xray(
         .map_err(|error| error.to_string())
 }
 
-fn xray_log_tail(log_path: &std::path::Path) -> String {
-    static XRAY_URI_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    static XRAY_UUID_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-    static XRAY_SECRET_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
-
-    let contents = std::fs::read_to_string(log_path).unwrap_or_default();
+fn xray_log_tail_from_contents(contents: &str) -> String {
     let tail = contents
         .chars()
         .rev()
@@ -4011,26 +4006,21 @@ fn xray_log_tail(log_path: &std::path::Path) -> String {
     if compact.is_empty() {
         return "<no diagnostic output captured>".to_string();
     }
+    crate::sanitize_core_log_text(&compact)
+}
 
-    let uuid_pattern = XRAY_UUID_PATTERN.get_or_init(|| {
-        regex::Regex::new(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
-            .expect("valid Xray log redaction pattern")
-    });
-    let secret_pattern = XRAY_SECRET_PATTERN.get_or_init(|| {
-        regex::Regex::new(
-            r"(?i)\b(password|uuid|token|secret|authorization|private[_-]?key)\s*[:=]\s*([^\s,;]+)",
-        )
-        .expect("valid Xray secret redaction pattern")
-    });
-    let uri_pattern = XRAY_URI_PATTERN.get_or_init(|| {
-        regex::Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+"#)
-            .expect("valid Xray URI redaction pattern")
-    });
-    let redacted_uris = uri_pattern.replace_all(&compact, "<redacted-uri>");
-    let redacted_ids = uuid_pattern.replace_all(redacted_uris.as_ref(), "<redacted-id>");
-    secret_pattern
-        .replace_all(redacted_ids.as_ref(), "$1=<redacted>")
-        .into_owned()
+fn xray_log_tail(log_path: &std::path::Path) -> String {
+    let contents = std::fs::read_to_string(log_path).unwrap_or_default();
+    xray_log_tail_from_contents(&contents)
+}
+
+fn xray_log_diagnostic(log_path: &std::path::Path) -> String {
+    let contents = std::fs::read_to_string(log_path).unwrap_or_default();
+    if crate::compact_logs_enabled() {
+        crate::compact_core_log_summary(&contents)
+    } else {
+        xray_log_tail(log_path)
+    }
 }
 
 async fn ports_ready(child: &mut Child, ports: &[u16]) -> bool {
@@ -4870,7 +4860,7 @@ async fn check_batch(
                 pending_batches.push(batch_entries[..mid].to_vec());
                 pending_batches.push(batch_entries[mid..].to_vec());
             } else {
-                let tail = xray_log_tail(&log_path);
+                let tail = xray_log_diagnostic(&log_path);
 
                 crate::emit_log_if!(!crate::compact_logs_enabled();
                     "[INFO] [Xray] Rejected | {} | Core could not start for this candidate",
@@ -4887,11 +4877,11 @@ async fn check_batch(
 
             if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                 println!(
-                    "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
+                    "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Diagnostic: {}",
                     core_failures,
                     batch_entries.len(),
                     failure_state,
-                    xray_log_tail(&log_path)
+                    xray_log_diagnostic(&log_path)
                 );
                 let _ = fs::remove_dir_all(&work);
                 break;
@@ -4963,11 +4953,11 @@ async fn check_batch(
                 }
                 if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                     println!(
-                        "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
+                        "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Diagnostic: {}",
                     core_failures,
                     batch_entries.len(),
                     failure_state,
-                    xray_log_tail(&log_path)
+                    xray_log_diagnostic(&log_path)
                     );
                     let _ = fs::remove_dir_all(&work);
                     break;
@@ -6201,7 +6191,7 @@ async fn check_batch_targets(
                 pending_batches.push(batch_entries[..mid].to_vec());
                 pending_batches.push(batch_entries[mid..].to_vec());
             } else {
-                let tail = xray_log_tail(&log_path);
+                let tail = xray_log_diagnostic(&log_path);
 
                 if let Some(evidence) = diagnostics.as_deref_mut() {
                     for (config, _) in &batch_entries {
@@ -6237,11 +6227,11 @@ async fn check_batch_targets(
 
             if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                 println!(
-                    "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
+                    "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Diagnostic: {}",
                     core_failures,
                     batch_entries.len(),
                     failure_state,
-                    xray_log_tail(&log_path)
+                    xray_log_diagnostic(&log_path)
                 );
                 let _ = fs::remove_dir_all(&work);
                 break;
@@ -6310,11 +6300,11 @@ async fn check_batch_targets(
                 let _ = child.wait();
                 if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                     println!(
-                        "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
+                        "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Diagnostic: {}",
                     core_failures,
                     batch_entries.len(),
                     failure_state,
-                    xray_log_tail(&log_path)
+                    xray_log_diagnostic(&log_path)
                     );
                     let _ = fs::remove_dir_all(&work);
                     break;

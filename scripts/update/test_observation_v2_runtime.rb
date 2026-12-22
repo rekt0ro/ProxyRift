@@ -94,6 +94,10 @@ observe_evaluator = observe_steps.find do |step|
   step["name"] == "Evaluate ML Intelligence V2 in shadow mode"
 end
 dispatch_input = File.read(".github/workflows/update.yml", encoding: "UTF-8")
+abort "All Update Configs modes must default to compact logs and allow an explicit verbose override" unless
+  update.dig("env", "PROXYRIFT_LOG_MODE") == "${{ vars.PROXYRIFT_LOG_MODE == 'verbose' && 'verbose' || 'compact' }}" &&
+    collect.dig("env", "PROXYRIFT_LOG_MODE").nil? &&
+    observe.dig("env", "PROXYRIFT_LOG_MODE").nil?
 build_script = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
 prepare_action = YAML.load_file(".github/actions/prepare-update/action.yml")
 observe_prepare = observe_steps.find { |step| step["name"] == "Prepare observation environment" }

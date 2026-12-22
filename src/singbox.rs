@@ -1585,7 +1585,9 @@ async fn check_batch_targets(
             let _ = fs::remove_dir_all(&work);
             if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                 println!(
-                    "[WARN] [Sing-Box] Startup timeout budget exhausted | Stopping remaining batch splits"
+                    "[WARN] [Sing-Box] Core failure budget exhausted | Failures: {} | Diagnostic: {}",
+                    core_failures,
+                    crate::compact_core_log_summary(&fs::read_to_string(&log_path).unwrap_or_default())
                 );
                 break;
             }
@@ -2212,7 +2214,9 @@ async fn check_batch(
             let _ = fs::remove_dir_all(&work);
             if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                 println!(
-                    "[WARN] [Sing-Box] Startup timeout budget exhausted | Stopping remaining batch splits"
+                    "[WARN] [Sing-Box] Core failure budget exhausted | Failures: {} | Diagnostic: {}",
+                    core_failures,
+                    crate::compact_core_log_summary(&fs::read_to_string(&log_path).unwrap_or_default())
                 );
                 break;
             }

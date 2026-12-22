@@ -344,17 +344,15 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
     let store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => return,
-        Err(_) => {
-            println!(
-                "[WARN] [Observation V2] HMAC key is invalid; skipping pipeline observations."
-            );
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Pipeline capture disabled | HMAC store initialization failed: {error}");
             return;
         }
     };
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
-        Err(_) => {
-            println!("[WARN] [Observation V2] System clock is unavailable; skipping pipeline observations.");
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Pipeline capture disabled | system clock unavailable: {error}");
             return;
         }
     };
@@ -368,21 +366,29 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
         .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(value) => value,
-        Err(_) => {
-            println!(
-                "[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it."
-            );
+        Err(error) => {
+            println!("[WARN] [Observation V2] Optional probe-vantage metadata omitted | reason: {error}");
             None
         }
     };
 
+    let original_count = events.len();
     let bounded_events = events
         .into_iter()
         .take(MAX_MAIN_OBSERVATION_RECORDS)
         .collect::<Vec<_>>();
-    for event_batch in bounded_events.chunks(MAX_MAIN_OBSERVATION_CANDIDATES) {
+    let truncated = original_count.saturating_sub(bounded_events.len());
+    let batch_count = bounded_events.chunks(MAX_MAIN_OBSERVATION_CANDIDATES).len();
+    let mut rejected_by_stage = BTreeMap::<String, (usize, String)>::new();
+    let mut appended = 0usize;
+    let mut appended_batches = 0usize;
+    let mut append_failure = None;
+
+    for (batch_index, event_batch) in bounded_events
+        .chunks(MAX_MAIN_OBSERVATION_CANDIDATES)
+        .enumerate()
+    {
         let mut records = Vec::with_capacity(event_batch.len());
-        let mut rejected = 0usize;
         for event in event_batch {
             let not_tested = event.outcome == ObservationOutcome::NotTested;
             let record = store.create_record_with_metadata(
@@ -427,22 +433,47 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
             );
             match record {
                 Ok(record) => records.push(record),
-                Err(_) => rejected += 1,
+                Err(error) => {
+                    let stage = format!("{:?}", event.stage);
+                    let entry = rejected_by_stage.entry(stage).or_insert((0, error.clone()));
+                    entry.0 += 1;
+                }
             }
         }
-        if rejected > 0 {
-            println!("[WARN] [Observation V2] Rejected {rejected} malformed pipeline observation records.");
-        }
+
         if records.is_empty() {
             continue;
         }
         match store.append(records, observed_at) {
-            Ok(count) => println!("[INFO] [Observation V2] Pipeline observations appended: {count}"),
-            Err(_) => println!("[WARN] [Observation V2] Pipeline observation append failed; normal validation continues."),
+            Ok(count) => {
+                appended += count;
+                appended_batches += 1;
+            }
+            Err(error) => {
+                append_failure = Some((error, batch_count.saturating_sub(batch_index + 1)));
+                break;
+            }
         }
     }
-}
 
+    let rejected = rejected_by_stage.values().map(|(count, _)| count).sum::<usize>();
+    if rejected > 0 {
+        let by_stage = rejected_by_stage
+            .iter()
+            .map(|(stage, (count, reason))| format!("{stage}:{count} ({reason})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("[WARN] [Observation V2] Rejected {rejected} pipeline records | by stage: {by_stage}");
+    }
+    if truncated > 0 {
+        println!("[WARN] [Observation V2] Observation event cap reached | retained: {} | omitted: {truncated}", bounded_events.len());
+    }
+    if let Some((error, skipped_batches)) = append_failure {
+        println!("[ERROR] [Observation V2] Store append halted after {appended_batches} successful batches | appended: {appended} | remaining batches skipped: {skipped_batches} | reason: {error}");
+    } else if appended > 0 {
+        println!("[INFO] [Observation V2] Pipeline observations appended: {appended} across {appended_batches} batches");
+    }
+}
 fn write_source_health_observations(source_health: &[(String, CollectionOutcome, Option<String>)]) {
     const SOURCE_EVENT_CONFIG: &str = "source_discovery://feed";
     let mut events = Vec::with_capacity(source_health.len().saturating_mul(2));
@@ -813,11 +844,13 @@ fn append_transport_observations(
     probe_vantage: Option<&ProbeVantage>,
 ) {
     if configs.len() != transport_results.len() {
-        println!("[WARN] [Observation V2] Transport result count did not match the candidate count; skipping transport observations.");
+        println!("[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}", configs.len(), transport_results.len());
         return;
     }
 
     let mut records = Vec::new();
+    let mut rejected = 0usize;
+    let mut first_error = None;
     for (config, probe_result) in configs
         .iter()
         .zip(transport_results.iter())
@@ -834,28 +867,33 @@ fn append_transport_observations(
             probe_vantage,
         ) {
             Ok(record) => records.push(record),
-            Err(_) => {
-                println!("[WARN] [Observation V2] Could not normalize a transport result; continuing without this record.");
+            Err(error) => {
+                rejected += 1;
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
             }
         }
     }
 
+    if rejected > 0 {
+        println!("[WARN] [Observation V2] Rejected {rejected} transport records during normalization | first reason: {}", first_error.unwrap_or_else(|| "unknown normalization error".to_string()));
+    }
     if records.is_empty() {
         return;
     }
     match store.append(records, observed_at) {
         Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
-        Err(_) => println!("[WARN] [Observation V2] Transport observation append failed; normal validation continues."),
+        Err(error) => println!("[ERROR] [Observation V2] Transport observation append failed | reason: {error}"),
     }
 }
-
 fn write_transport_observations(
     configs: &[String],
     transport_results: &[TransportProbeResult],
     source_map: &HashMap<String, HashSet<String>>,
 ) {
     if configs.len() != transport_results.len() {
-        println!("[WARN] [Observation V2] Transport result count did not match the candidate count; skipping transport observations.");
+        println!("[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}", configs.len(), transport_results.len());
         return;
     }
     let base_path =
@@ -864,17 +902,15 @@ fn write_transport_observations(
     let store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => return,
-        Err(_) => {
-            println!(
-                "[WARN] [Observation V2] HMAC key is invalid; skipping transport observations."
-            );
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Transport capture disabled | HMAC store initialization failed: {error}");
             return;
         }
     };
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
-        Err(_) => {
-            println!("[WARN] [Observation V2] System clock is unavailable; skipping transport observations.");
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Transport capture disabled | system clock unavailable: {error}");
             return;
         }
     };
@@ -888,10 +924,8 @@ fn write_transport_observations(
         .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(value) => value,
-        Err(_) => {
-            println!(
-                "[WARN] [Observation V2] Optional coarse vantage metadata is invalid; omitting it."
-            );
+        Err(error) => {
+            println!("[WARN] [Observation V2] Optional transport probe-vantage metadata omitted | reason: {error}");
             None
         }
     };

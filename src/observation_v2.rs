@@ -1865,6 +1865,46 @@ mod tests {
         cleanup_store(store.path());
     }
 
+
+    #[test]
+    fn signed_float_metrics_survive_json_round_trip_and_subsequent_appends() {
+        let path = temp_path("float-roundtrip");
+        let key = test_key(&"f".repeat(48));
+        let now = 1_800_000_000;
+
+        let mut first_input = test_input("socks5://float-one.example:1080", now - 1);
+        first_input.median_latency_ms = Some(504.76545600000003);
+        first_input.jitter_ms = Some(0.1);
+        first_input.duration_ms = Some(123.45678901234567);
+        let first = key.create_record(first_input).unwrap();
+
+        let serialized = serde_json::to_string(&first).unwrap();
+        let restored = serde_json::from_str::<super::ObservationRecord>(&serialized).unwrap();
+        assert_eq!(restored, first);
+        key.verify_record(&restored).unwrap();
+
+        assert_eq!(append_jsonl(&path, &key, [first.clone()], now).unwrap(), 1);
+
+        let mut second_input = test_input("socks5://float-two.example:1080", now);
+        second_input.median_latency_ms = Some(0.10000000000000002);
+        second_input.jitter_ms = Some(0.30000000000000004);
+        let second = key.create_record(second_input).unwrap();
+        assert_eq!(append_jsonl(&path, &key, [second.clone()], now).unwrap(), 1);
+
+        let stored = fs::read_to_string(&path).unwrap();
+        let records = stored
+            .lines()
+            .map(serde_json::from_str::<super::ObservationRecord>)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(records, vec![first, second]);
+        for record in &records {
+            key.verify_record(record).unwrap();
+        }
+
+        cleanup_store(&path);
+    }
+
     #[test]
     fn observation_store_read_verifies_records_and_applies_retention() {
         let base_path = temp_path("store-read");
