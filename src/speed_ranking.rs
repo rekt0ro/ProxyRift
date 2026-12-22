@@ -875,6 +875,30 @@ mod tests {
     }
 
     #[test]
+    fn family_history_requires_three_observations_before_it_replaces_median_fallback() {
+        let config = "vless://uuid@example.com:443?security=tls#family";
+        let family = feature_signature(&config_feature_vector(config));
+        let mut family_history = HashMap::new();
+        let mut history = SpeedHistory::default();
+        history.record(2_000.0_f64.ln(), 10);
+        history.record(3_000.0_f64.ln(), 11);
+        family_history.insert(family.clone(), history);
+
+        let fallback = 8_000.0_f64.ln();
+        assert_eq!(
+            historical_speed_prediction(config, &HashMap::new(), &family_history, fallback),
+            fallback
+        );
+
+        let history = family_history.get_mut(&family).unwrap();
+        history.record(4_000.0_f64.ln(), 12);
+        let prediction =
+            historical_speed_prediction(config, &HashMap::new(), &family_history, fallback);
+        let expected = (2_000.0_f64.ln() + 3_000.0_f64.ln() + 4_000.0_f64.ln()) / 3.0;
+        assert!((prediction - expected).abs() < 1e-12);
+    }
+
+    #[test]
     fn candidate_fingerprint_ignores_remarks() {
         assert_eq!(
             candidate_fingerprint("vless://uuid@example.com:443?security=tls#first"),
