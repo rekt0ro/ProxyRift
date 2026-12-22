@@ -81,7 +81,7 @@ class RunSummaryTests(unittest.TestCase):
         self.assertEqual(self.summary_file.read_text(encoding="utf-8"), report_path.read_text(encoding="utf-8"))
         return report_path.read_text(encoding="utf-8")
 
-    def test_summary_includes_validation_selection_and_model_details(self) -> None:
+    def test_summary_includes_validation_selection_and_speed_history_details(self) -> None:
         summary = self.generate()
         for expected in (
             "| Candidates received | 20,000 |",
