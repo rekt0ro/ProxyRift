@@ -12,11 +12,7 @@ inputs:
     required: true
   runner_arch:
     description: "Architecture label for the runner cache keys."
-    required: true
-  github_token:
-    description: "Token used to resolve the LightGBM release."
-    required: true
-outputs:
+    required: trueoutputs:
   rust_toolchain_key:
     description: "Exact Rust toolchain cache key."
     value: ${{ steps.keys.outputs.rust-toolchain }}
@@ -162,11 +158,6 @@ runs:
         path: ~/.local/bin/mihomo
         key: ${{ steps.keys.outputs.mihomo }}
 
-    - name: "Install native LightGBM runtime"
-      env:
-        GH_TOKEN: ${{ inputs.github_token }}
-      shell: bash
-      run: python3 scripts/install_lightgbm.py
   
     - name: "Install validation core binaries"
       env:
