@@ -178,6 +178,7 @@ struct Sample {
     source: Option<String>,
     target: Option<String>,
     run_id: Option<String>,
+    secondary_run_id: Option<String>,
     observed_at: u64,
     features: Vec<f64>,
     label: bool,
@@ -199,6 +200,7 @@ struct RegressionSample {
     source: Option<String>,
     target: Option<String>,
     run_id: Option<String>,
+    secondary_run_id: Option<String>,
     observed_at: u64,
     features: Vec<f64>,
     value: f64,
@@ -214,6 +216,7 @@ trait GroupedRow: Clone {
     fn target(&self) -> Option<&str>;
     fn endpoint(&self) -> Option<&str>;
     fn run_id(&self) -> Option<&str>;
+    fn secondary_run_id(&self) -> Option<&str>;
     fn observed_at(&self) -> u64;
 }
 
@@ -232,6 +235,9 @@ impl GroupedRow for Sample {
     }
     fn run_id(&self) -> Option<&str> {
         self.run_id.as_deref()
+    }
+    fn secondary_run_id(&self) -> Option<&str> {
+        self.secondary_run_id.as_deref()
     }
     fn observed_at(&self) -> u64 {
         self.observed_at
@@ -346,7 +352,8 @@ fn unique_sources<T: GroupedRow>(rows: &[T]) -> usize {
 
 fn unique_runs<T: GroupedRow>(rows: &[T]) -> usize {
     rows.iter()
-        .filter_map(|row| row.run_id())
+        .flat_map(|row| [row.run_id(), row.secondary_run_id()])
+        .flatten()
         .collect::<HashSet<_>>()
         .len()
 }
@@ -429,17 +436,17 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
 
     let mut run_partitions = HashMap::<String, HashSet<u8>>::new();
     for row in &train {
-        if let Some(run) = row.run_id() {
+        for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
             run_partitions.entry(run.to_string()).or_default().insert(0);
         }
     }
     for row in &calibration {
-        if let Some(run) = row.run_id() {
+        for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
             run_partitions.entry(run.to_string()).or_default().insert(1);
         }
     }
     for row in &test {
-        if let Some(run) = row.run_id() {
+        for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
             run_partitions.entry(run.to_string()).or_default().insert(2);
         }
     }
@@ -453,21 +460,29 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         .chain(calibration.iter())
         .chain(test.iter())
         .filter(|row| {
-            row.run_id()
-                .is_some_and(|run| overlapping_runs.contains(run))
+            [row.run_id(), row.secondary_run_id()]
+                .into_iter()
+                .flatten()
+                .any(|run| overlapping_runs.contains(run))
         })
         .count();
     train.retain(|row| {
-        row.run_id()
-            .is_none_or(|run| !overlapping_runs.contains(run))
+        [row.run_id(), row.secondary_run_id()]
+            .into_iter()
+            .flatten()
+            .all(|run| !overlapping_runs.contains(run))
     });
     calibration.retain(|row| {
-        row.run_id()
-            .is_none_or(|run| !overlapping_runs.contains(run))
+        [row.run_id(), row.secondary_run_id()]
+            .into_iter()
+            .flatten()
+            .all(|run| !overlapping_runs.contains(run))
     });
     test.retain(|row| {
-        row.run_id()
-            .is_none_or(|run| !overlapping_runs.contains(run))
+        [row.run_id(), row.secondary_run_id()]
+            .into_iter()
+            .flatten()
+            .all(|run| !overlapping_runs.contains(run))
     });
 
     train = latest_per_candidate(train);
@@ -703,6 +718,10 @@ fn build_classifier_samples(
             audit.exclude("future_timestamp");
             continue;
         }
+        if record.run_id.is_none() {
+            audit.exclude("missing_run_id_for_holdout");
+            continue;
+        }
         let label = match classify_observation(record) {
             Ok(label) => label,
             Err(reason) => {
@@ -728,6 +747,7 @@ fn build_classifier_samples(
             source: record.source_fingerprint.clone(),
             target: record.target_fingerprint.clone(),
             run_id: record.run_id.clone(),
+            secondary_run_id: None,
             observed_at: record.observed_at,
             features: feature_vector(record),
             label,
@@ -1530,6 +1550,10 @@ fn build_regression_samples(
             audit.exclude("future_timestamp");
             continue;
         }
+        if record.run_id.is_none() {
+            audit.exclude("missing_run_id_for_holdout");
+            continue;
+        }
         if record.evidence_kind != Some(EvidenceKind::DirectProbe) {
             audit.exclude("non_direct_or_unspecified_evidence");
             continue;
@@ -1578,12 +1602,14 @@ fn build_regression_samples(
             source: record.source_fingerprint.clone(),
             target: record.target_fingerprint.clone(),
             run_id: record.run_id.clone(),
+            secondary_run_id: None,
             observed_at: record.observed_at,
             features: feature_vector(record),
             value,
             target_log: value.ln_1p(),
             protocol: protocol_name(record),
             speed_prior_score: record.speed_prior_score,
+            speed_prior_available: record.speed_prior_available,
         });
     }
     audit.finish(&candidates, &sources, &runs);
