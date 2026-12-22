@@ -4515,6 +4515,7 @@ mod tests {
         };
         registry.add_candidate(&candidate, 1);
         registry.record_search_lens_evidence(
+            &candidate.url,
             &[
                 "sources".to_string(),
                 "protocol".to_string(),
