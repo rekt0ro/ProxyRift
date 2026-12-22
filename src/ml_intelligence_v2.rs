@@ -189,6 +189,7 @@ struct Sample {
     asn: Option<String>,
     network_type: Option<String>,
     speed_prior_score: Option<f64>,
+    speed_prior_available: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -204,6 +205,7 @@ struct RegressionSample {
     target_log: f64,
     protocol: String,
     speed_prior_score: Option<f64>,
+    speed_prior_available: Option<bool>,
 }
 
 trait GroupedRow: Clone {
@@ -750,6 +752,7 @@ fn build_classifier_samples(
                 .and_then(|vantage| vantage.network_type.as_ref())
                 .and_then(enum_name),
             speed_prior_score: record.speed_prior_score,
+            speed_prior_available: record.speed_prior_available,
         });
     }
     audit.finish(&candidates, &sources, &runs);
@@ -848,6 +851,7 @@ pub struct ClassifierTaskReport {
     pub subgroup_metrics: Vec<SubgroupMetrics>,
     pub beats_protocol_prior: Option<bool>,
     pub beats_source_prior: Option<bool>,
+    pub beats_speed_prior_at_top_10_percent: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -1267,6 +1271,7 @@ fn classifier_report(
             subgroup_metrics: Vec::new(),
             beats_protocol_prior: None,
             beats_source_prior: None,
+            beats_speed_prior_at_top_10_percent: None,
         };
     }
 
@@ -1324,8 +1329,9 @@ fn classifier_report(
         .iter()
         .enumerate()
         .filter_map(|(index, sample)| {
-            sample
-                .speed_prior_score
+            (sample.speed_prior_available == Some(true))
+                .then(|| sample.speed_prior_score)
+                .flatten()
                 .map(|score| (sample.label, test_probabilities[index], score))
         })
         .collect::<Vec<_>>();
@@ -1407,6 +1413,7 @@ fn classifier_report(
         subgroup_metrics,
         beats_protocol_prior,
         beats_source_prior,
+        beats_speed_prior_at_top_10_percent,
     }
 }
 
@@ -1671,11 +1678,19 @@ fn regression_metrics(
     let matched_model_predictions = samples
         .iter()
         .zip(&model_predictions)
-        .filter_map(|(sample, prediction)| sample.speed_prior_score.map(|_| *prediction))
+        .filter_map(|(sample, prediction)| {
+            (sample.speed_prior_available == Some(true))
+                .then_some(*prediction)
+        })
         .collect::<Vec<_>>();
     let speed_prior_predictions = samples
         .iter()
-        .filter_map(|sample| sample.speed_prior_score.map(|score| (score, sample.value)))
+        .filter_map(|sample| {
+            (sample.speed_prior_available == Some(true))
+                .then_some(sample.speed_prior_score)
+                .flatten()
+                .map(|score| (score, sample.value))
+        })
         .collect::<Vec<_>>();
     Some(RegressionMetrics {
         samples: samples.len(),
@@ -1786,6 +1801,12 @@ fn regressor_report(
     let beats_source_prior = metrics.as_ref().map(|metrics| {
         metrics.mae < metrics.source_mean_baseline_mae
             && metrics.rmse < metrics.source_mean_baseline_rmse
+    });
+    let beats_speed_prior_at_top_10_percent = metrics.as_ref().and_then(|metrics| {
+        metrics
+            .model_top_10_percent_lift_on_speed_prior_cohort
+            .zip(metrics.speed_prior_top_10_percent_lift)
+            .map(|(model, baseline)| model > baseline)
     });
     let names = feature_names();
     let model_artifact = RegressorModelArtifact {
