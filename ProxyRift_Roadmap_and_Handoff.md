@@ -2121,3 +2121,48 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - Current `main` still does not pass `PROXYRIFT_OBSERVATION_HMAC_KEY` to the collector and does not upload the redacted rolling Observation V2 store. The new restore step therefore has no qualifying production artifact to restore at present; it prepares continuity once such an artifact exists but does not itself create representative data.
 - **Formal Phase 4 acceptance remains BLOCKED; Phase 4 remains IN PROGRESS and Shadow-only.** No model activation, ranking/selection integration, production workflow dispatch, subscription publication, main-branch change, PR, or merge was performed. The all-phase deployment freeze remains active.
 - Next acceptance evidence must come from a permitted read-only/live observation path or a later separately authorized production rollout, with signed positive and negative direct-probe records, repeated leakage-resistant holdouts, mature reconnect follow-ups, baseline improvement, and subgroup coverage. Do not substitute controlled fixtures or the success-only Light training history.
+
+### 14.30 Phase 4 read-only capture path and Phase 5 readiness — 2026-12-22
+
+#### Branch-isolated Observation V2 history
+
+- Supersedes the earlier main-only restore description in §14.29 for the test-branch implementation. The restore helper now allowlists main and test, and selects prior artifacts only from the exact current branch, repository, run sequence, retention window, and HMAC key ID. A test run cannot restore main observations, and a main run cannot restore test observations.
+- Added a regression test that places newer main artifacts around a prior test artifact and verifies that a test restore selects only the test artifact. The existing main-branch restore test continues to verify main-to-main continuity. Unsupported branches fail closed without querying artifact history.
+
+#### Opt-in, read-only capture mode on test
+
+- Added an explicit boolean workflow_dispatch input observation_only, defaulting to false. The dedicated Observation-only Capture job runs only when the input is true and the selected ref is exactly refs/heads/test. Selecting this mode on another branch skips both normal collection and the observation job; it cannot silently fall through to a production run.
+- The ordinary collect, cache-cleanup, and update-status jobs are skipped in observation-only mode. The observation job has contents: read and actions: write only; it has no commit-status permission. It does not encode subscriptions, prepare published outputs, publish generated changes, persist Light learning state, or clean up shared caches.
+- The observation job performs source discovery, same-branch Observation V2 restore, transport probing, Light validation measurement, and the standalone ML Intelligence V2 shadow evaluation. It fails closed unless the evaluator confirms that at least one signed Observation V2 record was loaded and verified.
+- The shared prepare action now accepts save_caches, defaulting to true to preserve normal workflow behavior. Observation-only mode explicitly sets it to false; cache restore remains available, but all cache-save steps are gated off. The build contract also verifies that the ml_intelligence_v2 executable is present.
+- The only intended persistent outputs from this mode are the HMAC-signed Observation V2 JSONL store and the aggregate ML Intelligence V2 shadow report, each uploaded as a seven-day Actions artifact. No raw proxy URI, subscription output, source map, or raw Light validation report is uploaded by this job. The runner's checked-out workspace and temporary measurement files are ephemeral.
+- The run summary records the code SHA, verified-record count, direct-probe count, evaluator acceptance status, classifier/regressor readiness, stability status, and baseline identity. Missing or invalid PROXYRIFT_OBSERVATION_HMAC_KEY causes an early failure rather than unsigned collection.
+
+#### Baseline provenance and production separation
+
+- The observation-only path is deliberately confined to test. Its recorded baseline is the test branch's pure-Rust SpeedRankingScores historical speed prior. It does not import, restore, or mix the current main branch's LightGBM artifacts or scores.
+- This is intentional: current main still uses the LightGBM pipeline while test uses SpeedRankingScores. An unlabelled mixture would not be an apples-to-apples baseline comparison. Any future production migration review must separately record and compare the actual production ranker family/version and its matched candidate scores, while preserving the deployed LightGBM path until a separately approved release. No LightGBM code, workflow, artifact, or subscription state on main was changed.
+- The workflow has been prepared and CI-validated but was not dispatched by this implementation. No live Observation V2 cohort has therefore been created or claimed here. The repository connector available for this task did not expose a workflow-dispatch action; the first real capture must be manually started in GitHub Actions by selecting branch test, workflow Update Configs, and setting observation_only=true. Leave the input at its default only for the ordinary workflow; do not use the ordinary mode as a substitute for this capture path.
+
+#### Exact-SHA verification
+
+- The capture-path implementation and tests are on signed test SHA e21db37e07ef7fb223c2d253756c109a17925407. The GitHub commit signature is verified.
+- Existing CI run [51143031789](https://github.com/rekt0ro/ProxyRift/actions/runs/51143031789) completed successfully on that exact SHA. YAML and composite-action validation, all Python tests, Observation V2 workflow-runtime assertions, update-status workflow assertions, Rust tests, the ML Intelligence V2 no-data CLI smoke test, Clippy, whitespace checks, and clean-worktree verification passed.
+- Sign commits run [51143035266](https://github.com/rekt0ro/ProxyRift/actions/runs/51143035266) also completed successfully on the same SHA. No new CI workflow was added; verification used the repository's existing validation workflow.
+- All implementation changes remain on test. main remains at aa18553cc34f560b6dd98164ace6b662b6045853 in this audit. No PR, merge, promotion, production Update Configs dispatch, subscription publication, or main-branch write was performed.
+
+#### Phase 4 acceptance state
+
+- Phase 4 implementation and the safe capture path are complete; formal Phase 4 acceptance is still BLOCKED and the phase remains IN PROGRESS / shadow-only. CI verifies repository correctness and the capture contract; it does not substitute for representative live observations or prove model improvement.
+- Acceptance still requires multiple real runs that contain representative positive and negative direct-probe labels; adequate independent candidate/run/source/target/endpoint cohorts; repeated chronological and grouped holdouts; label-maturity-safe 25–35 minute reconnect follow-ups; calibrated classifier and regression performance; measurable improvement against the matched test-branch SpeedRankingScores and global/protocol baselines; sufficient independent subgroup coverage without material regression; and an explicit, reviewed activation/fallback policy.
+- Controlled CI artifacts and the success-only subscriptions/light-training.jsonl remain excluded from supervised classifier training and formal acceptance. Do not declare Phase 4 accepted from a successful workflow run, a no-data smoke test, or a small/imbalanced cohort.
+- The all-phases deployment freeze remains ACTIVE. No model affects production ranking, eligibility, quota, validation, or publication.
+
+#### Phase 5 readiness gate
+
+- Phase 5, Adaptive Testing and Selection Intelligence, is now documented as the next planned phase, but it is NOT STARTED and is not authorized to bypass the Phase 4 gate. Begin Phase 5 implementation only after formal Phase 4 acceptance is recorded against representative live evidence.
+- The Phase 5 implementation should preserve the roadmap's existing design: split a bounded test budget between exploitation, exploration, and coverage gaps; retain a measurable exploration floor; stage cheap and expensive tests; adapt recheck cadence to freshness and observed decay; account for uncertainty; preserve protocol/family/endpoint/source diversity; and record the reason and budget category for every selected test.
+- Its benchmark must compare adaptive policy with fixed and random controls using the same candidate pool, test budget, validation rules, and API/resource limits. Report usable yield and information gained per unit cost, plus new-source/protocol coverage and subgroup effects. Guard against positive-feedback loops and selection-induced dataset bias.
+- Every policy must have deterministic fallback for missing, stale, uncalibrated, or failed model output, versioned configuration, bounded resource use, and a reversible rollback path. No Phase 5 policy may change production selection or publication before its own acceptance gate and the global Phase 0–8 release gate are satisfied.
+
+**Handoff decision:** Phase 4's implementation and test-only read-only capture mechanism are ready for real evidence collection. Formal Phase 4 acceptance is not yet supportable; the next action is to collect and audit signed test-branch observations through the opt-in workflow. Phase 5 is clearly scoped and gated, but remains not started until Phase 4 is formally accepted.
