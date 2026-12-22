@@ -106,14 +106,14 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"test-branch"}\\n',
+            b'{"schema_version":2,"record":"test-branch"}\n',
         )
         with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
             with patch.object(sync, "_download_artifact", return_value=payload) as download:
                 self.assertEqual(sync.restore(env, self.now), 0)
 
         target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
-        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"test-branch"}\\n')
+        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"test-branch"}\n')
         self.assertEqual(download.call_args.args[0], artifacts[1]["archive_download_url"])
 
     def test_restore_rejects_an_artifact_from_another_hmac_key(self) -> None:
