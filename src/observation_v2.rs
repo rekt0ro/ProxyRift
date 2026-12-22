@@ -711,6 +711,14 @@ impl ObservationRecord {
                 "Derived selection evidence is only valid for publication eligibility".to_string(),
             );
         }
+        if self.evidence_kind == Some(EvidenceKind::ReusedPrecheck)
+            && (self.stage != ObservationStage::LightPrecheck
+                || self.outcome != ObservationOutcome::Pass)
+        {
+            return Err(
+                "Reused precheck evidence is only valid for a successful Light precheck".to_string(),
+            );
+        }
         if self
             .speed_prior_score
             .is_some_and(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
@@ -1272,10 +1280,11 @@ pub fn validate_stage_transitions(records: &[ObservationRecord]) -> Result<(), S
                     "observation stage order regressed within a candidate attempt".to_string(),
                 );
             }
-            let diagnostic_sidecar = matches!(
-                record.stage,
-                ObservationStage::StrictValidation | ObservationStage::Reconnect
-            );
+            let diagnostic_sidecar = record.evidence_kind == Some(EvidenceKind::ReusedPrecheck)
+                || matches!(
+                    record.stage,
+                    ObservationStage::StrictValidation | ObservationStage::Reconnect
+                );
             if previous_stage.is_some_and(|previous| stage > previous)
                 && previous_stage_blocked
                 && !diagnostic_sidecar
@@ -2344,6 +2353,46 @@ mod tests {
             publication_pass.clone(),
         ])
         .is_ok());
+
+        let mut incompatible_input = test_input(config, 1_800_000_004);
+        incompatible_input.stage = ObservationStage::LightConsumerCompatibility;
+        incompatible_input.outcome = ObservationOutcome::Fail;
+        incompatible_input.target_profile = TargetProfile::None;
+        incompatible_input.target_health = TargetHealth::NotEvaluated;
+        incompatible_input.failure_category = Some(FailureCategory::ConsumerIncompatible);
+        incompatible_input.successes = 0;
+        incompatible_input.median_latency_ms = None;
+        incompatible_input.jitter_ms = None;
+        let incompatible = key.create_record(incompatible_input).unwrap();
+
+        let mut reused_precheck_input = test_input(config, 1_800_000_005);
+        reused_precheck_input.stage = ObservationStage::LightPrecheck;
+        let reused_precheck = key
+            .create_record_with_metadata(
+                reused_precheck_input,
+                super::ObservationMetadata {
+                    evidence_kind: Some(super::EvidenceKind::ReusedPrecheck),
+                    ..super::ObservationMetadata::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            super::validate_stage_transitions(&[incompatible.clone(), reused_precheck]).is_ok()
+        );
+
+        let direct_precheck = key.create_record(reused_precheck_input).unwrap();
+        assert!(super::validate_stage_transitions(&[incompatible, direct_precheck]).is_err());
+
+        let mut invalid_reused_input = test_input(config, 1_800_000_006);
+        invalid_reused_input.stage = ObservationStage::Stability1MiB;
+        let invalid_reused = key.create_record_with_metadata(
+            invalid_reused_input,
+            super::ObservationMetadata {
+                evidence_kind: Some(super::EvidenceKind::ReusedPrecheck),
+                ..super::ObservationMetadata::default()
+            },
+        );
+        assert!(invalid_reused.is_err());
 
         let mut blocking_precheck_input = test_input(config, 1_800_000_005);
         blocking_precheck_input.stage = ObservationStage::LightPrecheck;

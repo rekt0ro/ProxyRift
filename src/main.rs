@@ -150,7 +150,16 @@ impl RuntimeObservationEvent {
             },
             median_latency_ms: None,
             jitter_ms: None,
-            evidence_kind: if not_tested { None } else { evidence_kind },
+            evidence_kind: if not_tested
+                || matches!(
+                    stage,
+                    ObservationStage::ProtocolCompatibility | ObservationStage::CandidateEligibility
+                )
+            {
+                None
+            } else {
+                evidence_kind
+            },
             target_count: None,
             target_success_count: None,
         }
@@ -1419,7 +1428,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             outcome,
             TargetHealth::NotEvaluated,
             failure_category,
-            Some(EvidenceKind::DerivedSelection),
+            None,
         );
         event.backend = Some(observation_backend_for_config(config));
         pipeline_events.push(event);
@@ -1677,7 +1686,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             },
             TargetHealth::NotEvaluated,
             None,
-            Some(EvidenceKind::DerivedSelection),
+            None,
         );
         eligibility_events.push(event);
     }
@@ -6328,5 +6337,44 @@ mod stale_probe_budget_tests {
         assert!(forward
             .values()
             .all(|(_, sources)| sources.iter().all(|source| *source != 3)));
+    }
+}
+
+#[cfg(test)]
+mod runtime_observation_evidence_tests {
+    use super::{
+        EvidenceKind, ObservationOutcome, ObservationStage, RuntimeObservationEvent, TargetHealth,
+    };
+    use std::collections::HashSet;
+
+    #[test]
+    fn static_classification_stages_do_not_claim_probe_evidence() {
+        let sources = HashSet::new();
+        for stage in [
+            ObservationStage::ProtocolCompatibility,
+            ObservationStage::CandidateEligibility,
+        ] {
+            let event = RuntimeObservationEvent::new(
+                "socks5://node.example:1080",
+                Some(&sources),
+                stage,
+                ObservationOutcome::Pass,
+                TargetHealth::NotEvaluated,
+                None,
+                Some(EvidenceKind::DerivedSelection),
+            );
+            assert_eq!(event.evidence_kind, None);
+        }
+
+        let transport = RuntimeObservationEvent::new(
+            "socks5://node.example:1080",
+            Some(&sources),
+            ObservationStage::TransportReachability,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        );
+        assert_eq!(transport.evidence_kind, Some(EvidenceKind::DirectProbe));
     }
 }
