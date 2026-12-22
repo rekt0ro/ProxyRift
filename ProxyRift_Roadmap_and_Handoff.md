@@ -2105,3 +2105,19 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - **Formal Phase 4 acceptance remains BLOCKED and Phase 4 stays IN PROGRESS.** Current `main` HEAD at this checkpoint is `aa18553cc34f560b6dd98164ace6b662b6045853`. Its only changes since `32ff5484fe081c188a936b8efef869707b39520d` are routine `subscriptions/*` refresh outputs. The current production `update.yml` still does not pass `PROXYRIFT_OBSERVATION_HMAC_KEY`, and the current production `finalize-update` action still does not archive a redacted Observation V2 artifact. Therefore the currently deployed production path is not producing the signed, reusable corpus required to establish representative model improvement or delayed stability.
 - Do not bypass the all-phase deployment freeze, dispatch production Update Configs using `test` code, promote Phase 4 code to `main`, or invent training labels from fixtures. Formal acceptance requires a permitted deployment path that produces representative signed positive/negative observations, repeated independent holdouts, calibrated improvement over matched speed-only and protocol/global baselines, adequate subgroup coverage, real 25–35 minute follow-up pairs, and an approved activation/fallback policy.
 
+
+### 14.29 Phase 4 signed-observation history restoration — 2026-12-22
+
+#### Test-branch implementation
+
+- Added `scripts/update/sync_observation_v2.py` and wired its restore step into the test-branch `update.yml` before the first transport probe. The restore is best-effort: missing credentials, unavailable history, or artifact/API errors do not block collection.
+- The restore selects only a prior, unexpired, same-repository artifact from `main` within the seven-day retention window, with the expected run/attempt naming and current HMAC key identifier. It bounds archive/store sizes, rejects unexpected ZIP paths or contents, and writes the restored store atomically. Observation records still pass the Rust ObservationStore HMAC and record-integrity checks when read.
+- Added focused tests for Rust/Python key-ID parity, latest eligible main artifact selection, rejection of a different key and ZIP path traversal, existing-store idempotency, absent history, and non-blocking API errors.
+- The exact test HEAD `a746e1cf8ebb22e8c22f0269e4aba8811ca31604` passed the existing CI workflow in run `51134898732` and Sign commits in run `51134898811`. Both runs completed successfully on that exact SHA. No new workflow or duplicate CI was introduced.
+
+#### Live artifact inventory and acceptance impact
+
+- A live Actions artifact inventory across all 1,111 listed artifacts found **zero** artifacts matching the production rolling name `observation-v2-{run_id}-{run_attempt}`. It found 60 `observation-v2-controlled-*` artifacts; these are controlled CI evidence and are not representative production observations, so they are excluded from model training and Phase 4 acceptance.
+- Current `main` still does not pass `PROXYRIFT_OBSERVATION_HMAC_KEY` to the collector and does not upload the redacted rolling Observation V2 store. The new restore step therefore has no qualifying production artifact to restore at present; it prepares continuity once such an artifact exists but does not itself create representative data.
+- **Formal Phase 4 acceptance remains BLOCKED; Phase 4 remains IN PROGRESS and Shadow-only.** No model activation, ranking/selection integration, production workflow dispatch, subscription publication, main-branch change, PR, or merge was performed. The all-phase deployment freeze remains active.
+- Next acceptance evidence must come from a permitted read-only/live observation path or a later separately authorized production rollout, with signed positive and negative direct-probe records, repeated leakage-resistant holdouts, mature reconnect follow-ups, baseline improvement, and subgroup coverage. Do not substitute controlled fixtures or the success-only Light training history.
