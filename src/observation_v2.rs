@@ -2435,8 +2435,7 @@ mod tests {
         stability_attempt_input.successes = 0;
         stability_attempt_input.median_latency_ms = None;
         stability_attempt_input.jitter_ms = None;
-        stability_attempt_input.target_identity =
-            Some("https://stability-attempt.invalid/1MiB");
+        stability_attempt_input.target_identity = Some("https://stability-attempt.invalid/1MiB");
         let stability_attempt = key.create_record(stability_attempt_input).unwrap();
 
         let mut stream_attempt_input = test_input(config, now + 1);
@@ -2450,9 +2449,7 @@ mod tests {
         stream_attempt_input.duration_ms = Some(1_800.0);
         let stream_attempt = key.create_record(stream_attempt_input).unwrap();
 
-        assert!(
-            super::validate_stage_transitions(&[stability_attempt, stream_attempt]).is_ok()
-        );
+        assert!(super::validate_stage_transitions(&[stability_attempt, stream_attempt]).is_ok());
 
         let mut blocked_summary_input = test_input(config, now + 2);
         blocked_summary_input.stage = ObservationStage::Stability1MiB;
