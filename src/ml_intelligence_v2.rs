@@ -1182,6 +1182,41 @@ fn class_counts(samples: &[Sample]) -> (usize, usize) {
     (positives, samples.len().saturating_sub(positives))
 }
 
+fn ranking_utility_metrics(
+    labels: &[bool],
+    scores: &[f64],
+) -> Option<RankingUtilityMetrics> {
+    if labels.is_empty() || labels.len() != scores.len() {
+        return None;
+    }
+    let positives = labels.iter().filter(|label| **label).count();
+    let negatives = labels.len().saturating_sub(positives);
+    if positives == 0 || negatives == 0 {
+        return None;
+    }
+    let mut ranked = scores
+        .iter()
+        .zip(labels)
+        .map(|(score, label)| (*score, *label))
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let top_count = ((ranked.len() as f64 * 0.10).ceil() as usize).max(1);
+    let top_positive = ranked
+        .iter()
+        .take(top_count)
+        .filter(|(_, label)| *label)
+        .count();
+    let precision_at_top_10_percent = top_positive as f64 / top_count as f64;
+    let prevalence = positives as f64 / ranked.len() as f64;
+    Some(RankingUtilityMetrics {
+        samples: ranked.len(),
+        positives,
+        negatives,
+        precision_at_top_10_percent,
+        lift_at_top_10_percent: precision_at_top_10_percent / prevalence,
+    })
+}
+
 fn ready_for_classifier(split: &Split<Sample>) -> bool {
     let (train_positive, train_negative) = class_counts(&split.train);
     let (cal_positive, cal_negative) = class_counts(&split.calibration);
@@ -1225,6 +1260,10 @@ fn classifier_report(
             source_prior_metrics: None,
             source_disjoint_holdout_metrics: None,
             target_disjoint_holdout_metrics: None,
+            endpoint_disjoint_holdout_metrics: None,
+            model_top_10_percent_metrics: None,
+            speed_prior_top_10_percent_metrics: None,
+            beats_speed_prior_at_top_10_percent: None,
             subgroup_metrics: Vec::new(),
             beats_protocol_prior: None,
             beats_source_prior: None,
@@ -1270,6 +1309,49 @@ fn classifier_report(
         .collect::<Vec<_>>();
     let target_disjoint_holdout_metrics =
         classification_metrics(&target_labels, &target_probabilities);
+    let endpoint_probabilities =
+        model_probabilities(&split.endpoint_disjoint_test, &model, &calibration);
+    let endpoint_labels = split
+        .endpoint_disjoint_test
+        .iter()
+        .map(|sample| sample.label)
+        .collect::<Vec<_>>();
+    let endpoint_disjoint_holdout_metrics =
+        classification_metrics(&endpoint_labels, &endpoint_probabilities);
+
+    let matched_speed_prior = split
+        .test
+        .iter()
+        .enumerate()
+        .filter_map(|(index, sample)| {
+            sample
+                .speed_prior_score
+                .map(|score| (sample.label, test_probabilities[index], score))
+        })
+        .collect::<Vec<_>>();
+    let matched_labels = matched_speed_prior
+        .iter()
+        .map(|(label, _, _)| *label)
+        .collect::<Vec<_>>();
+    let matched_model_scores = matched_speed_prior
+        .iter()
+        .map(|(_, score, _)| *score)
+        .collect::<Vec<_>>();
+    let matched_speed_scores = matched_speed_prior
+        .iter()
+        .map(|(_, _, score)| *score)
+        .collect::<Vec<_>>();
+    let model_top_10_percent_metrics =
+        ranking_utility_metrics(&matched_labels, &matched_model_scores);
+    let speed_prior_top_10_percent_metrics =
+        ranking_utility_metrics(&matched_labels, &matched_speed_scores);
+    let beats_speed_prior_at_top_10_percent = model_top_10_percent_metrics
+        .as_ref()
+        .zip(speed_prior_top_10_percent_metrics.as_ref())
+        .map(|(model, baseline)| {
+            model.precision_at_top_10_percent > baseline.precision_at_top_10_percent
+                && model.lift_at_top_10_percent > baseline.lift_at_top_10_percent
+        });
     let subgroup_metrics = subgroup_reports(&split.test, &test_probabilities);
     let beats_protocol_prior = holdout_metrics
         .as_ref()
@@ -1318,6 +1400,10 @@ fn classifier_report(
         source_prior_metrics,
         source_disjoint_holdout_metrics,
         target_disjoint_holdout_metrics,
+        endpoint_disjoint_holdout_metrics,
+        model_top_10_percent_metrics,
+        speed_prior_top_10_percent_metrics,
+        beats_speed_prior_at_top_10_percent,
         subgroup_metrics,
         beats_protocol_prior,
         beats_source_prior,
@@ -1582,6 +1668,15 @@ fn regression_metrics(
         model_predictions.push((predicted, sample.value));
         protocol_predictions.push((protocol_prediction, sample.value));
     }
+    let matched_model_predictions = samples
+        .iter()
+        .zip(&model_predictions)
+        .filter_map(|(sample, prediction)| sample.speed_prior_score.map(|_| *prediction))
+        .collect::<Vec<_>>();
+    let speed_prior_predictions = samples
+        .iter()
+        .filter_map(|sample| sample.speed_prior_score.map(|score| (score, sample.value)))
+        .collect::<Vec<_>>();
     Some(RegressionMetrics {
         samples: samples.len(),
         mae: absolute_error / samples.len() as f64,
@@ -1599,6 +1694,16 @@ fn regression_metrics(
         },
         protocol_prior_top_10_percent_lift: if rank_high_is_good {
             top_group_mean(&protocol_predictions, true)
+        } else {
+            None
+        },
+        model_top_10_percent_lift_on_speed_prior_cohort: if rank_high_is_good {
+            top_group_mean(&matched_model_predictions, true)
+        } else {
+            None
+        },
+        speed_prior_top_10_percent_lift: if rank_high_is_good {
+            top_group_mean(&speed_prior_predictions, true)
         } else {
             None
         },
@@ -1640,8 +1745,10 @@ fn regressor_report(
             holdout_metrics: None,
             source_disjoint_holdout_rows: split.source_disjoint_test.len(),
             target_disjoint_holdout_rows: split.target_disjoint_test.len(),
+            endpoint_disjoint_holdout_rows: split.endpoint_disjoint_test.len(),
             source_disjoint_holdout_metrics: None,
             target_disjoint_holdout_metrics: None,
+            endpoint_disjoint_holdout_metrics: None,
             beats_protocol_prior: None,
             beats_source_prior: None,
         };
@@ -1662,6 +1769,12 @@ fn regressor_report(
     );
     let target_disjoint_holdout_metrics = regression_metrics(
         &split.target_disjoint_test,
+        &model,
+        &training,
+        metric == "throughput_kbps",
+    );
+    let endpoint_disjoint_holdout_metrics = regression_metrics(
+        &split.endpoint_disjoint_test,
         &model,
         &training,
         metric == "throughput_kbps",
@@ -1701,8 +1814,10 @@ fn regressor_report(
         holdout_metrics: metrics,
         source_disjoint_holdout_rows: split.source_disjoint_test.len(),
         target_disjoint_holdout_rows: split.target_disjoint_test.len(),
+        endpoint_disjoint_holdout_rows: split.endpoint_disjoint_test.len(),
         source_disjoint_holdout_metrics,
         target_disjoint_holdout_metrics,
+        endpoint_disjoint_holdout_metrics,
         beats_protocol_prior,
         beats_source_prior,
     }
