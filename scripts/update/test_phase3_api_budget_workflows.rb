@@ -61,4 +61,11 @@ end
   end
 end
 
-puts "Phase 3 benchmarks reserve Core API headroom and serialize all quota-heavy workflow jobs."
+report_step = e2e_steps.find { |step| step["name"] == "Write aggregate-only benchmark report" }
+report_run = report_step&.fetch("run", "")
+abort "E2E aggregate report must receive the discovery and collection logs" unless
+  report_run.include?("phase3-discovery.log") &&
+    report_run.include?("phase3-collection.log") &&
+    report_run.include?("parse_source_lifecycle_metrics")
+
+puts "Phase 3 benchmarks reserve Core API headroom, serialize quota-heavy jobs, and export source lifecycle metrics."

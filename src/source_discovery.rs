@@ -4383,7 +4383,7 @@ mod tests {
         normalize_github_source, percent_encode_path, readme_candidates_from_raw_body,
         search_query_set_for_run, search_schedule_for_run, search_sort_for_run,
         select_new_active_urls, select_new_active_urls_ranked, source_diversity_stats,
-        source_manual_override, source_path_family, source_quarantine_reason,
+        recovered_quarantine_reason, source_manual_override, source_path_family, source_quarantine_reason,
         source_repository_from_raw_url, source_retention_tier, source_selection_score,
         source_yield_stats, unix_days_to_ymd, unix_now, validate_no_self_sources,
         wilson_lower_bound, Candidate, CollectionOutcome, Registry, Repository, Value,

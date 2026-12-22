@@ -103,18 +103,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - "$PHASE3_SCRATCH_DIR" "${RUNNER_TEMP}/phase3-usable-yield-summary.json" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "${RUNNER_TEMP}/phase3-light.log" <<'PY'
+          python3 - "$PHASE3_SCRATCH_DIR" "${RUNNER_TEMP}/phase3-usable-yield-summary.json" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "${RUNNER_TEMP}/phase3-discovery.log" "${RUNNER_TEMP}/phase3-collection.log" "${RUNNER_TEMP}/phase3-light.log" <<'PY'
           import json
           import os
           import re
           import sys
           from pathlib import Path
 
+          sys.path.insert(0, "scripts/update")
+          from phase3_lifecycle_metrics import parse_source_lifecycle_metrics
+
           root = Path(sys.argv[1])
           output_path = Path(sys.argv[2])
           commit_sha = sys.argv[3]
           run_number = int(sys.argv[4])
-          light_log = Path(sys.argv[5]).read_text(encoding="utf-8", errors="replace")
+          discovery_log = Path(sys.argv[5]).read_text(encoding="utf-8", errors="replace")
+          collection_log = Path(sys.argv[6]).read_text(encoding="utf-8", errors="replace")
+          light_log = Path(sys.argv[7]).read_text(encoding="utf-8", errors="replace")
+
+          source_lifecycle = parse_source_lifecycle_metrics(discovery_log, collection_log)
 
           subscriptions = root / "subscriptions"
           stats_path = Path("/tmp/proxyrift/light-stats.json")
@@ -262,6 +269,7 @@ jobs:
               "light_validation": light_metrics,
               "unique_usable_yield": unique_yield,
               "source_attribution": attribution,
+              "source_lifecycle": source_lifecycle,
               "limitations": [
                   "One end-to-end run; this report is not a multi-run acceptance result.",
                   "Only aggregate counts and fractional source credits are exported.",
@@ -283,6 +291,11 @@ jobs:
               summary.write(f"- 9 MiB tested: {None if unique_yield is None else unique_yield['sustained_tested_configs']}\n")
               summary.write(f"- 9 MiB passed: {None if unique_yield is None else unique_yield['sustained_passed_configs']}\n")
               summary.write(f"- Selected: {light_metrics.get('selected_configs', 0)}\n")
+              lifecycle = report["source_lifecycle"]
+              summary.write(f"- Content fingerprints changed: {lifecycle['collection']['fingerprints_changed']}\n")
+              summary.write(f"- Reversible quarantines recovered: {lifecycle['collection']['reversible_quarantine_recovered']}\n")
+              summary.write(f"- Retired sources reactivated: {lifecycle['collection']['retired_sources_reactivated']}\n")
+              summary.write(f"- Registry entries pruned: {lifecycle['discovery']['registry_pruned']}\n")
               summary.write("\nNo raw proxy URIs, source maps, registries, or subscription files are included in the artifact.\n")
           PY
 
