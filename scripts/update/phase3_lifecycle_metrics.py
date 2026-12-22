@@ -6,31 +6,31 @@ from typing import Any
 
 _PATTERNS = {
     "freshness": re.compile(
-        r"Source freshness \\| Active: (\\d+) \\| Stale-content probes: (\\d+) \\| Stale cutoff: (\\d+) seconds"
+        r"Source freshness \| Active: (\d+) \| Stale-content probes: (\d+) \| Stale cutoff: (\d+) seconds"
     ),
     "repository_search": re.compile(
-        r"Repositories searched \\| (\\d+) New sources \\| (\\d+) Active sources \\| (\\d+) Proven core \\| (\\d+) Exploratory \\| (\\d+) Registry pruned"
+        r"Repositories searched \| (\d+) New sources \| (\d+) Active sources \| (\d+) Proven core \| (\d+) Exploratory \| (\d+) Registry pruned"
     ),
     "source_pool": re.compile(
-        r"Source-pool decisions \\| Registry before: (\\d+) \\| Known refresh candidates: (\\d+) \\| Registry after pruning: (\\d+) \\| Active selection: (\\d+) of (\\d+) cap"
+        r"Source-pool decisions \| Registry before: (\d+) \| Known refresh candidates: (\d+) \| Registry after pruning: (\d+) \| Active selection: (\d+) of (\d+) cap"
     ),
     "selection_evidence": re.compile(
-        r"Source selection evidence \\| Scored: (\\d+) \\| Unknown: (\\d+) \\| Mean samples: ([0-9.]+) \\| Productive retained: (\\d+) \\| Manual overrides: (\\d+) \\| Families: ([^|]*) \\| Quarantine reasons: (.*)"
+        r"Source selection evidence \| Scored: (\d+) \| Unknown: (\d+) \| Mean samples: ([0-9.]+) \| Productive retained: (\d+) \| Manual overrides: (\d+) \| Families: ([^|]*) \| Quarantine reasons: (.*)"
     ),
     "active_diversity": re.compile(
-        r"Active-source diversity \\| Unique repositories: (\\d+) \\| Families: ([^|]*) \\| Registry age: ([^|]*) \\| Transport evidence: (.*)"
+        r"Active-source diversity \| Unique repositories: (\d+) \| Families: ([^|]*) \| Registry age: ([^|]*) \| Transport evidence: (.*)"
     ),
     "source_lifecycle": re.compile(
-        r"Source lifecycle \\| Checked: (\\d+) \\| Fingerprints initialized: (\\d+) \\| Fingerprints changed: (\\d+) \\| Reversible quarantine recovered: (\\d+) \\| Retired sources reactivated: (\\d+) \\| Permanently failed: (\\d+) \\| Registry quarantined total: (\\d+)"
+        r"Source lifecycle \| Checked: (\d+) \| Fingerprints initialized: (\d+) \| Fingerprints changed: (\d+) \| Reversible quarantine recovered: (\d+) \| Retired sources reactivated: (\d+) \| Permanently failed: (\d+) \| Registry quarantined total: (\d+)"
     ),
     "source_health": re.compile(
-        r"Source health updated \\| Checked: (\\d+) \\| Transient failures: (\\d+) \\| Permanently failed this run: (\\d+) \\| Registry quarantined total: (\\d+)"
+        r"Source health updated \| Checked: (\d+) \| Transient failures: (\d+) \| Permanently failed this run: (\d+) \| Registry quarantined total: (\d+)"
     ),
     "stale_probe_results": re.compile(
-        r"Stale-content probe results \\| Checked: (\\d+) \\| Still unchanged: (\\d+) \\| Content changed, re-enabled for collection: (\\d+)"
+        r"Stale-content probe results \| Checked: (\d+) \| Still unchanged: (\d+) \| Content changed, re-enabled for collection: (\d+)"
     ),
     "retirement": re.compile(
-        r"Permanently dead sources retired \\| Removed (\\d+) \| Active (\\d+) \| Stale probes (\\d+)"
+        r"Permanently dead sources retired \| Removed (\d+) \| Active (\d+) \| Stale probes (\d+)"
     ),
 }
 

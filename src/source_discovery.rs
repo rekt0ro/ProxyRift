@@ -1400,6 +1400,20 @@ fn source_quarantine_reason(record: &Value, now: u64) -> Option<&'static str> {
     None
 }
 
+fn recovered_quarantine_reason(
+    previous: &Value,
+    current: &Value,
+    outcome: CollectionOutcome,
+    now: u64,
+) -> Option<&'static str> {
+    if !matches!(outcome, CollectionOutcome::Success(configs) if configs > 0) {
+        return None;
+    }
+
+    let previous_reason = source_quarantine_reason(previous, now)?;
+    source_quarantine_reason(current, now).is_none().then_some(previous_reason)
+}
+
 fn source_quality_quarantined(record: &Value) -> bool {
     let reached_threshold = [
         "transport_low_quality_streak",
@@ -2295,12 +2309,33 @@ pub async fn record_collection_results(
 
     let mut permanently_failed = HashSet::new();
     let mut changed_content = HashSet::new();
+    let mut fingerprints_initialized = 0usize;
+    let mut reversible_quarantine_recovered = 0usize;
+    let mut retired_sources_reactivated = 0usize;
 
     for (url, outcome, fingerprint) in results {
+        let previous = registry.sources().get(url).cloned();
         if registry.record_outcome(url, *outcome, now) {
             permanently_failed.insert(url.clone());
         }
+        if let (Some(previous), Some(current)) = (previous.as_ref(), registry.sources().get(url)) {
+            match recovered_quarantine_reason(previous, current, *outcome, now) {
+                Some("not_found") => retired_sources_reactivated += 1,
+                Some(_) => reversible_quarantine_recovered += 1,
+                None => {}
+            }
+        }
         if let Some(fingerprint) = fingerprint {
+            let source_exists = registry.sources().contains_key(url);
+            let previously_known = registry
+                .sources()
+                .get(url)
+                .and_then(|record| record.get("content_fingerprint"))
+                .and_then(Value::as_str)
+                .is_some();
+            if source_exists && !previously_known {
+                fingerprints_initialized += 1;
+            }
             if registry.record_content_fingerprint(url, fingerprint, now) {
                 changed_content.insert(url.clone());
             }
@@ -2365,6 +2400,16 @@ pub async fn record_collection_results(
         }
     }
 
+    println!(
+        "[INFO] [Discovery] Source lifecycle | Checked: {} | Fingerprints initialized: {} | Fingerprints changed: {} | Reversible quarantine recovered: {} | Retired sources reactivated: {} | Permanently failed: {} | Registry quarantined total: {}",
+        results.len(),
+        fingerprints_initialized,
+        changed_content.len(),
+        reversible_quarantine_recovered,
+        retired_sources_reactivated,
+        permanently_failed.len(),
+        quarantined
+    );
     println!(
         "[INFO] [Discovery] Source health updated | Checked: {} | Transient failures: {} | Permanently failed this run: {} | Registry quarantined total: {}",
         results.len(),
@@ -4970,6 +5015,70 @@ mod tests {
 
         assert_eq!(source_retention_tier(&productive), 1);
         assert_eq!(source_retention_tier(&recent_unproven), 0);
+    }
+
+    #[test]
+    fn quarantine_recovery_metrics_require_a_nonempty_success_and_cleared_reason() {
+        let now = unix_now();
+        let quarantined_fetch = serde_json::json!({
+            "failure_streak": MAX_FAILURE_STREAK,
+            "last_checked": now.saturating_sub(100)
+        });
+        let recovered_fetch = serde_json::json!({
+            "failure_streak": 0,
+            "last_checked": now
+        });
+        assert_eq!(
+            recovered_quarantine_reason(
+                &quarantined_fetch,
+                &recovered_fetch,
+                super::CollectionOutcome::Success(5),
+                now
+            ),
+            Some("repeated_fetch_failure")
+        );
+        assert_eq!(
+            recovered_quarantine_reason(
+                &quarantined_fetch,
+                &recovered_fetch,
+                super::CollectionOutcome::Success(0),
+                now
+            ),
+            None
+        );
+
+        let permanently_retired = serde_json::json!({
+            "permanently_failed": true,
+            "not_found_streak": MAX_CONSECUTIVE_NOT_FOUND
+        });
+        let reactivated = serde_json::json!({
+            "not_found_streak": 0,
+            "failure_streak": 0,
+            "last_checked": now
+        });
+        assert_eq!(
+            recovered_quarantine_reason(
+                &permanently_retired,
+                &reactivated,
+                super::CollectionOutcome::Success(1),
+                now
+            ),
+            Some("not_found")
+        );
+
+        let low_quality = serde_json::json!({
+            "transport_low_quality_streak": MAX_LOW_QUALITY_STREAK,
+            "last_checked": now
+        });
+        assert_eq!(
+            recovered_quarantine_reason(
+                &low_quality,
+                &low_quality,
+                super::CollectionOutcome::Success(10),
+                now
+            ),
+            None
+        );
     }
 
     #[test]
