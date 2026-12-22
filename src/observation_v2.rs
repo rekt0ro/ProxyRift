@@ -2335,7 +2335,7 @@ mod tests {
         input.target_identity = Some(target);
         input.pipeline_version = Some("proxyrift-obs-v2.1");
         input.validator_version = Some("sing-box-1.14.10");
-        input.model_version = Some("lightgbm-v5-feature-61");
+        input.model_version = Some("historical-speed-prior-v1");
         input.target_version = Some("http-204-v1");
         input.probe_profile = Some(ProbeProfile::HttpHandshake204);
 
@@ -2357,7 +2357,7 @@ mod tests {
         for version in [
             "proxyrift-obs-v2.1",
             "sing-box-1.14.10",
-            "lightgbm-v5-feature-61",
+            "historical-speed-prior-v1",
             "http-204-v1",
         ] {
             assert!(serialized.contains(version));

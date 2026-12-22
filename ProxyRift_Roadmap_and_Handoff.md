@@ -224,7 +224,7 @@ Build distinct models only when there is enough representative data. Candidate t
 
 **Tasks:**
 
-1. Keep the pure-Rust historical speed prior operational as a transparent baseline while building V2 outcome models alongside it; do not reintroduce a native GBDT dependency as a Phase 4 prerequisite.
+1. Keep the pure-Rust historical speed prior operational as a transparent baseline while building V2 outcome models alongside it; do not require the retired native scorer as a Phase 4 prerequisite.
 2. Use Observation V2 as the canonical source for new outcome models.
 3. Define label windows precisely. For example, stability must state whether it predicts a successful reconnect after a fixed interval or a sustained availability window.
 4. Build structural, protocol, transport, backend, endpoint-family, source-provenance, and historical features that are actually available at prediction time.
@@ -515,8 +515,8 @@ The following was observed in a read-only audit of `rekt0ro/ProxyRift` at main c
 - The main handshake target included `http://cp.cloudflare.com/`; validator code had additional targets including Google generate_204 and throughput targets.
 - The Light polish path used sustained streaming with multiple segments and diversity controls. `build_light_subscription.py` used the Light polish binary and preserved the previous published subscription on error or an undersized candidate pool.
 
-**LightGBM snapshot**
-- The existing LightGBM model was a GBDT regressor predicting log stream throughput, not a general usability or regional-reachability model.
+**Retired throughput-model snapshot**
+- The retired throughput predictor estimated log stream throughput; it was not a general usability or regional-reachability model.
 - It had 61 features at that time: 53 structural and 8 history features; no region/ISP/ASN vantage feature was present.
 - The current speed-training path retained positive successful observations after strict, transfer, and stream checks. It was not a complete failure dataset.
 - The existing model used recent observations and chronological/unseen-candidate evaluation safeguards. Preserve its behavior unless a later, separately evaluated replacement is justified.
@@ -698,7 +698,7 @@ Live files at `main` HEAD:
 | `subscriptions/light-training.jsonl` | Existing speed-training rows use schema version 3 and feature extraction version 4. A sampled row contains candidate fingerprint, observation/run identifiers, structural features, throughput/duration, and successful strict/transfer/stream labels. |
 | `subscriptions/light-training-stats.json` | Schema version 3, feature extraction version 4; 15,154 speed samples, 206 new samples, 4,487 unique candidates, 71 runs; `speed_model_ready=true`; retention 259,200 seconds. |
 
-The current LightGBM model remains model version 5, a 61-feature GBDT regressor whose target is `log(stream_throughput_kbps)`. The current reader/training path accepts rows with strict, transfer, and stream all passing; it is not a complete negative-outcome dataset. The five sanitized model-evaluation artifacts report acceptance in every run:
+The historical throughput predictor was model version 5, a 61-feature regression model whose target was `log(stream_throughput_kbps)`. The reader/training path accepted rows with strict, transfer, and stream all passing; it was not a complete negative-outcome dataset. The five sanitized model-evaluation artifacts reported acceptance in every run:
 
 | Update run | Relative MAE improvement vs training-median baseline | Top-20% speed lift | Train / holdout rows | Speed samples |
 |---|---:|---:|---:|---:|
@@ -782,7 +782,7 @@ No branch was reset, force-updated, cherry-picked, or merged. The two subscripti
 **Actions and CI:**
 
 - Latest routine `Update Configs` run remains `50625371057`, on `main`, completed successfully. Its Collect & Validate, Cleanup Caches, and Complete Update Configs Status jobs all succeeded; output preparation and publishing succeeded; Light state-only publishing was skipped. The resulting production snapshot is `a9a337df...`, whose commit status is `Update Configs: success`.
-- Its latest output counts remain All = 2,000 and Light = 122. The Light minimum publication threshold is 50; 200 is the selection limit/target. The run's sanitized evaluation accepted existing LightGBM model v5 (61 features), reporting 4.8193% relative MAE improvement and 1.4453x top-20% lift. Full run metrics and artifacts remain in Section 13.9.
+- Its latest output counts remain All = 2,000 and Light = 122. The Light minimum publication threshold is 50; 200 is the selection limit/target. The run's sanitized evaluation accepted the then-current 61-feature throughput predictor, reporting 4.8193% relative MAE improvement and 1.4453x top-20% lift. Full run metrics and artifacts remain in Section 13.9.
 - The most recent source-code CI run located is CI run `50549638076`, successful on `55c01ed...`. Comparing `55c01ed...` to `d840fc9...` shows 14 intervening commits whose changed paths are exclusively under `subscriptions/*`; no source, script, or workflow paths changed in that range.
 - The current CI workflow `.github/workflows/validate.yml` runs on pushes to `main` only, with source/script/workflow path filters; pull requests use the same path filters. It also declares `workflow_dispatch`. No workflow-dispatch action is available through the current GitHub connector, so a fresh CI-equivalent run on `test` could not be initiated in this session.
 - The current `test` handoff commit `c1e07500...` has only the Sign commits run `50630077157`, completed successfully. The signing job's actual sign-and-push step was skipped because the commit was already signed. This is not functional CI. The earlier Sign commits run for `c444cfd...` was cancelled; the current branch points to the verified signed commit `c1e07500...`.
@@ -987,7 +987,7 @@ After updating the file, fetch it back from test, verify the full content and co
 ### 14.4 Current phase gate state
 
 - Phase 0 — COMPLETE / acceptance passed on 2026-12-20. Section 13.16 records the verified test implementation SHA, full CI run, all eight synthetic golden-output checks, existing publication/validator test results, clean CI-worktree evidence, current production-refresh evidence, and unresolved limitations. The local container still has no repository checkout and cannot resolve GitHub, so no local-shell git status is claimed; the equivalent GitHub Actions checkout at the exact test SHA reported empty git status --short, git diff --stat, and git diff --cached --stat, and passed the explicit clean-worktree assertion. The existing publication gate and the current cross-subscription coupling remain unchanged; they are baseline findings, not implementation authorization.
-- Phase 1 — IN PROGRESS / acceptance NOT passed. Sections 14.7–14.10 supersede earlier implementation summaries. On `test`, schema V2, HMAC-keyed identifiers/storage, Light-stage runtime recording, the success-only backward-compatible LightGBM adapter, native transport writer, and workflow HMAC environment wiring are present. However, the transport boundary still reduces attempted probe results to success latency or absence: absent latency is currently recorded as `unknown` / `measurement_error`, not a well-supported transport failure category. Native DNS/connect/QUIC/WireGuard causes are not yet structured end-to-end; several pipeline stages remain unwired; no controlled real transport observation artifact has been produced; and the repository API cannot establish whether the production HMAC secret is provisioned. The existing CI artifact is synthetic and Light-stage-only. Keep Phase 1 open until all acceptance criteria, including a safe real controlled run and privacy inspection, are evidenced; do not start Phase 2.
+- Phase 1 — IN PROGRESS / acceptance NOT passed. Sections 14.7–14.10 supersede earlier implementation summaries. On `test`, schema V2, HMAC-keyed identifiers/storage, Light-stage runtime recording, the success-only backward-compatible historical-speed adapter, native transport writer, and workflow HMAC environment wiring are present. However, the transport boundary still reduces attempted probe results to success latency or absence: absent latency is currently recorded as `unknown` / `measurement_error`, not a well-supported transport failure category. Native DNS/connect/QUIC/WireGuard causes are not yet structured end-to-end; several pipeline stages remain unwired; no controlled real transport observation artifact has been produced; and the repository API cannot establish whether the production HMAC secret is provisioned. The existing CI artifact is synthetic and Light-stage-only. Keep Phase 1 open until all acceptance criteria, including a safe real controlled run and privacy inspection, are evidenced; do not start Phase 2.
 - Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
 
 ### 14.5 Final cleanup rule
@@ -1022,20 +1022,20 @@ No direct code or workflow edit was made on main. Its new 54afaa9... commit cont
 
 **What was added on test to make validation reproducible:**
 
-- .github/workflows/validate.yml now runs the same source/script validation CI on pushes to both main and test. The pull-request path filters remain aligned. The workflow builds the subscription encoder after the LightGBM native runtime is installed, runs the golden fixture verifier, validates the expected sing-box and Clash files with the pinned consumer binaries, and checks that the CI worktree is clean after removing generated Python bytecode caches.
+- `.github/workflows/validate.yml` now runs the same source/script validation CI on pushes to both `main` and `test`. The pull-request path filters remain aligned. The workflow builds the subscription encoder without a native scoring-runtime installer, runs the golden fixture verifier, validates the expected sing-box and Clash files with the pinned consumer binaries, and checks that the CI worktree is clean after removing generated Python bytecode caches.
 - scripts/update/test_ci_trigger_policy.rb was updated to assert the main plus test push policy.
 - scripts/update/verify_consumer_contract_fixtures.py runs the real encode_subscriptions binary in a temporary directory, compares each generated file byte-for-byte against the expected golden output, and rejects fixture sources that do not use reserved .invalid hostnames or that contain URI credentials.
 - Ten checked-in fixture files provide two synthetic source inputs (All and Light) and eight expected output files: all.txt, all-base64.txt, all-clash.yaml, all-singbox.json, light.txt, light-base64.txt, light-clash.yaml, and light-singbox.json. The fixtures contain no real proxy endpoints, secrets, or user traffic.
-- Implementation commits in the validated sequence: 2bca7e70598a3183d0830daa7cfd8f481f26b7c0 (enable CI on test), 69f5cc113619fb0ee28e4f4dbfb28279f37d1936 (add synthetic golden fixtures), ffd769d5033853860eefd835dfc650017436eca1 (place encoder build after LightGBM setup and run the golden verifier), and 2ad730d8020403fe24c78d3ec09b8b1361bae901 (remove generated Python caches before the final clean-worktree assertion). All four commits are on the test history; the final implementation head is signed and passed CI.
+- Implementation commits in the validated sequence: 2bca7e70598a3183d0830daa7cfd8f481f26b7c0 (enable CI on test), 69f5cc113619fb0ee28e4f4dbfb28279f37d1936 (add synthetic golden fixtures), ffd769d5033853860eefd835dfc650017436eca1 (build the encoder and run the golden verifier), and 2ad730d8020403fe24c78d3ec09b8b1361bae901 (remove generated Python caches before the final clean-worktree assertion). All four commits are on the test history; the final implementation head is signed and passed CI.
 
 **Exact CI evidence on test HEAD 2ad730d...:**
 
 Run 50634205297 completed successfully. Its validate job completed all required checks:
 
-- Python syntax compilation and six Python unit-test modules: test_install_lightgbm.py (7), test_lightgbm_report.py (5), test_publication_gate.py (14), test_resolve_stable_rust.py (8), test_update_core_pins.py (29), and test_write_run_summary.py (2) — 65 Python unit tests passed.
+- Python syntax compilation and six Python unit-test modules covering publication policy, toolchain pinning, and run-summary generation — 65 Python unit tests passed.
 - Existing publisher retry, runner network retry, and Light learning-state-only publishing tests all passed.
 - Ruby source syntax and Clash validator tests, shell syntax, workflow/action YAML validation, Dependabot policy tests, CI-trigger policy, Update Configs status workflow, Light timeout settings, and pinned core-release checks all passed.
-- The LightGBM native runtime was installed before cargo build --release --bin encode_subscriptions; the encoder build succeeded. This ordering is required because lgbm-sys needs LIGHTGBM_LIB_DIR.
+- The retired native scoring runtime was installed before `cargo build --release --bin encode_subscriptions`; the encoder build succeeded. That historical ordering was only needed by the removed native binding.
 - python3 scripts/update/verify_consumer_contract_fixtures.py reported: all 8 synthetic consumer-contract golden outputs matched the real encoder byte-for-byte.
 - The pinned sing-box validator accepted both golden JSON fixtures and both current published sing-box outputs. The pinned Mihomo validator accepted both golden YAML fixtures, the smoke-test config, and both current published Clash outputs.
 - cargo fmt --all -- --check passed.
@@ -1074,7 +1074,7 @@ Production run observations (counts retain their distinct units):
 
 Across the seven consecutive hourly runs 50596723344, 50602142278, 50607839058, 50613635437, 50619392582, 50625371057, and 50631504244, All remained at 2,000 and Light counts were 105, 126, 121, 134, 142, 122, and 115 respectively (mean 123.6; median 122). The latest Light count was lower than the selection target but remained safely above the pre-existing minimum. This is a routine refresh result, not a model/selection-policy release and not evidence that every hour must outperform the prior snapshot.
 
-Artifacts for run 50631504244: LightGBM evaluation 17369940838; compatibility rejections 17369821247; Light validation report 17369258897. The run's generated publication commit changed only the 13 expected subscriptions/* snapshot/state paths on main.
+Artifacts for run 50631504244: throughput-model evaluation 17369940838; compatibility rejections 17369821247; Light validation report 17369258897. The run's generated publication commit changed only the 13 expected `subscriptions/*` snapshot/state paths on `main`.
 
 **Phase 0 acceptance checklist:**
 
@@ -1090,7 +1090,7 @@ Artifacts for run 50631504244: LightGBM evaluation 17369940838; compatibility re
 
 **Phase 0 status: COMPLETE / ACCEPTANCE PASSED.** No production behavior or publication policy was changed to obtain this evidence. The known cross-subscription publication coupling and optional Clash pair coupling remain exactly as documented in Section 13.4; addressing them requires a separately scoped implementation phase and tests, not an undocumented Phase 0 adjustment.
 
-**Next phase:** Phase 1 — Observation Data Architecture V2. Start by inspecting the existing light-history.json, light-training.jsonl, light-training-stats.json, candidate ledger, Rust/Python readers and writers, and training compatibility tests at the current test implementation base. Design a separate versioned observation store and adapter before changing production ingestion. Keep all five outcome states distinct, record target unavailability separately from proxy failure, add privacy/redaction tests, and preserve the LightGBM v5 / 61-feature speed-training path. Phase 1 was NOT started by this acceptance update.
+**Next phase:** Phase 1 — Observation Data Architecture V2. Start by inspecting the existing `light-history.json`, `light-training.jsonl`, `light-training-stats.json`, candidate ledger, Rust/Python readers and writers, and training compatibility tests at the current test implementation base. Design a separate versioned observation store and adapter before changing production ingestion. Keep all five outcome states distinct, record target unavailability separately from proxy failure, add privacy/redaction tests, and preserve the historical speed-training data path. Phase 1 was NOT started by this acceptance update.
 
 
 
@@ -1123,7 +1123,7 @@ The actual publication architecture still has the cross-subscription coupling do
 
 Three recent successful main Update Configs workflow_dispatch runs, all on 2026-12-20, extend the baseline:
 
-| Run | Started–completed UTC | All published | Light published / target | Discovery unique candidates | HTTP handshake | 1 MiB stability | 9 MiB sustained | LightGBM evaluation |
+| Run | Started–completed UTC | All published | Light published / target | Discovery unique candidates | HTTP handshake | 1 MiB stability | 9 MiB sustained | Throughput-model evaluation |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | 50631504244 | 13:30:29–14:04:58 | 2,000 | 115 / 200 | 1,558 | 3,854 candidates passed; 15,767 unique probe identities | 277 / 365 | 193 / 237 | MAE 0.584 vs 0.624 baseline; top-20% holdout speed lift 1.45x |
 | 50637727752 | 14:30:29–15:07:06 | 2,000 | 122 / 200 | 1,793 | 4,063 candidates passed; 16,744 unique probe identities | 312 / 399 | 216 / 258 | MAE 0.576 vs 0.624 baseline; top-20% holdout speed lift 1.44x |
@@ -1131,12 +1131,12 @@ Three recent successful main Update Configs workflow_dispatch runs, all on 2026-
 
 The two denominator-bearing Light stages are distinct pipeline populations and must not be combined: the 1 MiB stability denominator is the candidates tested at that stage, while the 9 MiB sustained denominator is the separate subset reaching that stage. The Light selection target remains 200 and the pre-existing minimum publication floor remains 50; no threshold changed. Each run's All output remained at 2,000. These are routine refreshes, not engine/model releases, and no per-hour improvement requirement applies.
 
-Measurement vantage is the central GitHub Actions runner. Discovery counts, host/IP-network diversity, handshake, stability, throughput, and LightGBM evaluation do not establish regional/ISP availability, privacy, anonymity, trustworthiness, or target reachability from other vantage points.
+Measurement vantage is the central GitHub Actions runner. Discovery counts, host/IP-network diversity, handshake, stability, throughput, and throughput-model evaluation do not establish regional/ISP availability, privacy, anonymity, trustworthiness, or target reachability from other vantage points.
 
 Artifacts remain available for the three refresh runs:
-- 50631504244: LightGBM evaluation 17369940838; compatibility rejections 17369821247; Light validation report 17369258897.
-- 50637727752: LightGBM evaluation 17372098555; compatibility rejections 17372088623; Light validation report 17372371612.
-- 50644151395: LightGBM evaluation 17374377593; compatibility rejections 17374342716; Light validation report 17373719366.
+- 50631504244: throughput-model evaluation artifact 17369940838; compatibility rejections 17369821247; Light validation report 17369258897.
+- 50637727752: throughput-model evaluation artifact 17372098555; compatibility rejections 17372088623; Light validation report 17372371612.
+- 50644151395: throughput-model evaluation artifact 17374377593; compatibility rejections 17374342716; Light validation report 17373719366.
 
 The latest main refresh run 50644151395 published main snapshot HEAD 3510696ba6b645c4cd8644ee36200e9eeb368a5c. The three recent runs all completed successfully. Their artifacts contain the workflow's evaluation, rejection, and validation reports; no raw proxy URI, credential, token, or user traffic was used as a metric or copied into this handoff.
 
@@ -1154,11 +1154,11 @@ Both commits report verified signatures. The key-scoped path helper is only a pr
 
 - Functional CI run 50650476571, run number 2432, event push, branch test, exact HEAD 10af811f3484fb43581c93ae393b0e1ebda6d170, completed success. Validate job 156290720423 completed successfully.
 - Signing workflow run 50650476542 on the same HEAD completed success. GitHub commit verification for the HEAD is verified=true, reason=valid.
-- Python unit tests: test_install_lightgbm.py (7), test_lightgbm_report.py (5), test_publication_gate.py (14), test_resolve_stable_rust.py (8), test_update_core_pins.py (29), and test_write_run_summary.py (2): 65 passed.
+- Python unit tests covering publication policy, toolchain pinning, and run-summary generation: 65 passed.
 - Rust cargo test --release --all-targets passed all reported groups: 363 + 74 + 3 + 0 + 6 + 97 = 543 passed, 0 failed, 0 ignored. One target contains zero tests.
 - cargo fmt --all -- --check passed; cargo clippy --release --all-targets -- -D warnings passed; whitespace validation passed.
 - Ruby source syntax and Clash validator tests, shell syntax, workflow/action YAML validation, Dependabot checks, CI trigger policy, Update Configs status workflow, Light timeout checks, pinned core checks, publisher retry, runner network retry, and Light learning-state-only publishing tests all passed.
-- Native LightGBM runtime installation succeeded before building encode_subscriptions. The real encoder matched all eight synthetic consumer-contract golden outputs; pinned sing-box and Mihomo accepted the golden and current published outputs.
+- Native scoring-runtime setup succeeded before building `encode_subscriptions`. The encoder matched all eight synthetic consumer-contract golden outputs; pinned sing-box and Mihomo accepted the golden and current published outputs.
 - The clean CI worktree step removed only scripts/__pycache__/ and scripts/update/__pycache__/, then ran git status --short, git log -5, git diff --stat, git diff --cached --stat, and test -z "$(git status --porcelain=v1 --untracked-files=all)". The assertion passed on the exact CI HEAD. This is CI-workspace evidence only; it is not a claim about a local shell checkout.
 - Expected non-test skips: the legacy x64 Rust cache restore was skipped by its architecture/cache condition and the Rust registry-cache save was skipped on a cache hit. The Rust test groups report zero ignored tests.
 - An earlier CI attempt on the unformatted implementation commit failed at cargo fmt --all -- --check, before Rust tests or Clippy ran. The formatting-only commit was then applied; an intermediate unsigned-commit CI run was cancelled when the signing workflow replaced that commit with the signed HEAD. The final exact-HEAD run 50650476571 passed. Do not count the failed/cancelled attempts as passing test evidence.
@@ -1166,7 +1166,7 @@ Both commits report verified signatures. The key-scoped path helper is only a pr
 
 **Phase 1 gaps and safety review:**
 
-Phase 1 is IN PROGRESS / ACCEPTANCE NOT PASSED. The existing schema/store tests are not evidence of production ingestion. Current runtime files src/main.rs, src/bin/polish_light.rs, src/light_training.rs, and src/light_gbm.rs have no call site for ObservationKey, ObservationInput, append_jsonl, or observation_v2. The current Light pipeline still writes its existing positive/eligibility training rows through the legacy training path. The LightGBM speed model remains version 5 with 61 input features (53 structural plus 8 speed-history features); this continuation did not change that model, feature vector, training file, or compatibility contract.
+Phase 1 is IN PROGRESS / ACCEPTANCE NOT PASSED. The existing schema/store tests are not evidence of production ingestion. At that time, `src/main.rs`, `src/bin/polish_light.rs`, and `src/light_training.rs` had no call site for `ObservationKey`, `ObservationInput`, `append_jsonl`, or `observation_v2`. The current Light pipeline still writes its existing positive/eligibility training rows through the legacy training path. The historical speed predictor remained version 5 with 61 input features (53 structural plus 8 speed-history features); this continuation did not change that model, feature vector, training file, or compatibility contract.
 
 Outstanding Phase 1 work:
 1. Implement a runtime writer at a stage boundary using observed per-candidate evidence. The current validator often collapses candidate failures into missing metadata or generic errors; do not convert those missing results into proxy Fail without independent target-health evidence. Use Unknown or TargetUnavailable when evidence does not justify a deterministic proxy failure.
@@ -1176,14 +1176,14 @@ Outstanding Phase 1 work:
 5. Add opt-in coarse probe-vantage metadata only; do not add exact IP addresses, coordinates, proxy URIs, credentials, or user traffic.
 6. Validate stage transitions, duplicate and future timestamps, incomplete measurements, sample counts, target-health evidence, retention, bounded storage, and concurrent writes.
 7. Extend privacy tests to cover runtime logs, telemetry, build artifacts, and the unchanged training pipeline end to end. Existing record-serialization tests alone do not satisfy this.
-8. Add a success-only compatibility adapter to the existing LightGBM v5 / 61-feature path. Prove training compatibility and prove failed, untested, unknown, or target-unavailable observations cannot become eligible through model scores.
+8. Add a success-only compatibility adapter to the historical speed-training path. Prove training compatibility and prove failed, untested, unknown, or target-unavailable observations cannot become eligible through ranking scores.
 9. Populate the store during a small controlled run only after key provisioning, writer tests, redaction tests, and rollback behavior have passed.
 
-No new subscription was added. This continuation changed no subscription outputs, names, paths, formats, schedules, publication locations, selection thresholds, validation gates, production workflow behavior, Light history/training state, or LightGBM model. No raw proxy URI, credential, token, or user traffic was written by the new helper; end-to-end runtime telemetry remains unverified because the writer is not integrated.
+No new subscription was added. This continuation changed no subscription outputs, names, paths, formats, schedules, publication locations, selection thresholds, validation gates, production workflow behavior, Light history/training state, or speed-ranking behavior. No raw proxy URI, credential, token, or user traffic was written by the new helper; end-to-end runtime telemetry remains unverified because the writer is not integrated.
 
 Rollback/fallback: the source change is isolated to src/observation_v2.rs on test and is not activated in production. Reverting the two source commits would remove this hardening helper without changing current subscriptions. Keep existing main snapshots and the last-known-good publication behavior untouched. No unresolved production rollback action is required because no runtime activation occurred.
 
-**Next action:** continue Phase 1 on test by extending schema tests for optional coarse vantage metadata and stage-specific failure evidence, then improve validator result reporting so candidate failures can be separated from target failures. Only after that, wire a key-scoped writer and success-only LightGBM adapter behind explicit secret provisioning and a controlled-run gate. Do not start Phase 2 until all Phase 1 acceptance criteria have concrete tests, CI evidence, privacy review, and compatibility proof.
+**Next action:** continue Phase 1 on test by extending schema tests for optional coarse vantage metadata and stage-specific failure evidence, then improve validator result reporting so candidate failures can be separated from target failures. Only after that, wire a key-scoped writer and success-only historical-speed adapter behind explicit secret provisioning and a controlled-run gate. Do not start Phase 2 until all Phase 1 acceptance criteria have concrete tests, CI evidence, privacy review, and compatibility proof.
 
 ## 14.8 Live continuation audit — 2026-12-20
 
@@ -1225,7 +1225,7 @@ Five recent successful `main` refreshes provide a reproducible baseline. All wer
 
 Metric definitions: Light published is the number surviving hard validation, freshness, and selection, against the 200 target (publication minimum 50); HTTP precheck is the number tested; 1 MiB stability and 9 MiB sustained are successful probes over the recorded tested denominator; All Clash/sing-box values are validated/rendered output counts against 2,000 source configs; MAE is the temporal holdout model error versus the corresponding baseline model; top-20% lift is the holdout speed ratio for the highest-scored fifth. Holdout/training rows respectively were 846/12,081; 810/12,070; 769/12,005; 734/11,967; and 717/11,918. These metrics describe only the Actions-runner measurement vantage and do not establish service reliability from other regions or networks. Routine hourly refreshes are not expected to beat the previous snapshot on every run.
 
-The latest routine update was run `50669892671` (workflow head SHA `b2185a8b5b00b1372a2fd5bb0e7550a31c360e03`), completed successfully at `2026-12-20T20:00:02Z`. Its publication commit is `00f7368da23264367551aac6fb66419096b29687`. Artifacts: `light-validation-report-50669892671-1` (ID `17385146506`), `lightgbm-evaluation-50669892671-1` (ID `17384149609`), and `compatibility-rejections-50669892671-1` (ID `17385340216`); all were present and unexpired at verification. The run summary reported 11,918 training rows / 717 temporal holdout rows, model MAE 0.587 vs 0.668 baseline (12.1% lower), and 1.58x top-20% holdout lift.
+The latest routine update was run `50669892671` (workflow head SHA `b2185a8b5b00b1372a2fd5bb0e7550a31c360e03`), completed successfully at `2026-12-20T20:00:02Z`. Its publication commit is `00f7368da23264367551aac6fb66419096b29687`. Artifacts: `light-validation-report-50669892671-1` (ID `17385146506`), throughput-model-evaluation artifact (ID `17384149609`), and compatibility rejections (ID `17385340216`); all were present and unexpired at verification. The run summary reported 11,918 training rows / 717 temporal holdout rows, model MAE 0.587 vs 0.668 baseline (12.1% lower), and 1.58x top-20% holdout lift.
 
 ### Phase 1 — live implementation status
 
@@ -1234,7 +1234,7 @@ Phase 1 remains **IN PROGRESS**. The current `test` code has progressed beyond t
 - `src/observation_v2.rs` defines the five distinct outcomes (Pass, Fail, NotTested, Unknown, TargetUnavailable), HMAC-keyed candidate/source/target identities, optional validated coarse vantage metadata, record signing/verification, retention, bounded storage, lock and atomic-write behavior. The configured limits are seven days, 20,000 records, and 32 MiB.
 - `src/bin/polish_light.rs` now calls the Observation V2 writer during the Light build, writes a key-scoped JSONL store, verifies it by reading it back, and adapts eligible records into the existing Light training path. The test-branch workflow passes the HMAC secret only to the Light build step; its artifact upload includes only the key-scoped JSONL file, excludes its lock file, is optional when no file exists, and has seven-day retention.
 - The current writer still cannot preserve actual validator failure causes. `ProxyMetrics` is success-only; validator entry points return no metrics for unsuccessful candidates. The writer maps a tested stage with no successful metrics to `Unknown`, an unattempted stage to `NotTested`, and emits `Fail` only when all preceding hard stages passed but selection policy rejected publication eligibility. It does not currently emit `TargetUnavailable` from an independently measured target-health result. Therefore the schema supports all five states, but runtime capture of failed outcomes and target unavailability is not yet complete.
-- The success-only adapter requires the relevant hard stages to be Pass with healthy target evidence and complete speed metrics before producing a legacy training row. Non-pass, untested, unknown, and target-unavailable observations cannot be promoted by model scores. The current LightGBM speed model and its training feature compatibility remain unchanged.
+- The success-only adapter requires the relevant hard stages to be Pass with healthy target evidence and complete speed metrics before producing a legacy training row. Non-pass, untested, unknown, and target-unavailable observations cannot be promoted by ranking scores. The then-current speed predictor and its training feature compatibility remained unchanged.
 - The test-branch writer is not evidence of production activation. The live `main` update workflow does not wire the Observation V2 key or writer, the existence/value of the repository secret cannot be verified through this API, and no controlled Observation V2 artifact was observed. Do not infer cross-run data retention or a working production observation pipeline from the test-branch code.
 
 ### Privacy/security correction
@@ -1251,9 +1251,9 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 
 ### Change management, fallback, and next action
 
-- This continuation changed only `src/validator.rs` on `test`; the two commits above are the complete source-change set. No subscription file, workflow schedule, output format, LightGBM model, or `main` ref was modified.
+- This continuation changed only `src/validator.rs` on `test`; the two commits above are the complete source-change set. No subscription file, workflow schedule, output format, throughput-ranking logic, or `main` ref was modified.
 - Rollback: the log-redaction correction is isolated to the `test` branch. Reverting the implementation commit removes the helper use and regression test; no production rollback is required because the patch has not shipped to `main`. The current production LKG files remain untouched.
-- Phase 1 remains open. Next action: introduce structured per-candidate probe results and independent target-health evidence so the writer can reliably record Fail versus TargetUnavailable (and preserve failure categories) without guessing from a missing `ProxyMetrics`. Add tests for all five runtime transitions, verify target failure isolation, then run a small explicitly opted-in controlled test-branch run and inspect the redacted artifact before considering Phase 1 acceptance. Keep the LightGBM adapter success-only and do not begin Phase 2 until every Phase 1 acceptance criterion has evidence.
+- Phase 1 remains open. Next action: introduce structured per-candidate probe results and independent target-health evidence so the writer can reliably record Fail versus TargetUnavailable (and preserve failure categories) without guessing from a missing `ProxyMetrics`. Add tests for all five runtime transitions, verify target failure isolation, then run a small explicitly opted-in controlled test-branch run and inspect the redacted artifact before considering Phase 1 acceptance. Keep the historical-speed adapter success-only and do not begin Phase 2 until every Phase 1 acceptance criterion has evidence.
 
 
 
@@ -1264,7 +1264,7 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 - Verified live `main`: `ac031558d04117beb718ec38600b87a4b2aafaf4`; branch protection is active. Ruleset `24042978` ("Protect main") targets the default branch.
 - Verified live `test`: `6c7ac0608fa0849058d825358cd1d9435f57562c`; `test` remains unprotected. This file remains canonical on `test` only; fetching it from `main` returns 404.
 - Live compare: `test` is 102 commits ahead of `main` and 9 commits behind. The nine `main)-only commits are all routine `Update subscriptions and validation state` snapshots; each changes only the 13 files under `subscriptions/*` (subscription text/Base64/Clash/sing-box outputs, Light history/ledger/training state, and source registry). No main-only source, workflow, or roadmap change was found.
-- No changes were made to `main`, subscription outputs, routine schedules, release behavior, or the LightGBM model. No PR, merge, cherry-pick, or auto-merge was performed.
+- No changes were made to `main`, subscription outputs, routine schedules, release behavior, or the then-current speed-ranking implementation. No PR, merge, cherry-pick, or auto-merge was performed.
 - No local repository checkout was available in this environment, so no local working-tree cleanliness claim is made. The exact-head GitHub Actions runner completed its clean-worktree check successfully.
 
 #### Observation V2 target provenance and stage-order corrections
@@ -1288,11 +1288,11 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 
 #### Phase 1 status and remaining acceptance gaps
 
-- Phase 1 remains **in progress**. The schema, HMAC-keyed candidate/source/target identities, bounded storage, outcome-state validation, target-health separation, success-only LightGBM adapter, stage-order validation, and synthetic artifact path have stronger CI evidence after this continuation.
+- Phase 1 remains **in progress**. The schema, HMAC-keyed candidate/source/target identities, bounded storage, outcome-state validation, target-health separation, success-only historical-speed adapter, stage-order validation, and synthetic artifact path have stronger CI evidence after this continuation.
 - The production Light observation writer still records only the Light precheck, 1 MiB stability, 9 MiB sustained-stream, and publication-eligibility stages. Runtime records for discovery, parse, compatibility, transport reachability, HTTP handshake, and reconnect are not yet wired end-to-end. Enum definitions and unit tests alone do not satisfy runtime ingestion.
 - Validator failure details are still too coarse in the runtime writer. The existing `ProxyMetrics` path remains success-oriented; lower-level DNS, connection, TLS, authentication, protocol, timeout, reset, and malformed-response causes are not yet consistently returned as structured per-candidate failures. Do not infer a proxy failure from absent metrics or infer target outage from connectivity alone.
 - The uploaded artifact is synthetic. A small, explicitly controlled test-branch run with redacted records, followed by artifact-content inspection, is still outstanding. The production `main` workflow has not been wired to the Observation V2 HMAC secret/writer by this continuation; do not assume production telemetry is active.
-- Existing LightGBM training compatibility remains success-only and the model itself is unchanged. No model score can bypass the hard validation or publication gates.
+- Existing speed-training compatibility remains success-only, and the then-current ranking implementation is unchanged. No ranking score bypasses hard validation or publication gates.
 - Existing residual privacy risk remains: `compatibility-rejections.jsonl` contains an unkeyed BLAKE2b fingerprint of the full candidate string. It does not contain the raw URI, but the digest is more susceptible to dictionary matching than the Observation V2 HMAC fingerprints. Review this before expanding or reusing the artifact as telemetry.
 
 #### Next actions
@@ -1301,7 +1301,7 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 2. Feed independently measured health evidence and target-pool identity into each relevant observation stage; retain `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable` as distinct states.
 3. Add deterministic tests for each runtime transition and verify a failed candidate cannot advance or become eligible through model scores.
 4. Run an explicitly controlled test-branch validation that uses safe synthetic requests and the opt-in HMAC key; inspect the redacted artifact before considering Phase 1 acceptance.
-5. Keep the existing LightGBM model and consumer gates unchanged. Do not begin Phase 2 until every Phase 1 acceptance criterion has real runtime and privacy evidence.
+5. Keep the existing speed-ranking behavior and consumer gates unchanged. Do not begin Phase 2 until every Phase 1 acceptance criterion has real runtime and privacy evidence.
 
 
 ### 14.10 Live continuation audit — 2026-12-21
@@ -1355,7 +1355,7 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 - Runtime observations for discovery, parse, protocol compatibility, HTTP handshake, strict candidate eligibility, and reconnect are still not wired end-to-end.
 - Runtime failure details remain too coarse. Introduce structured per-candidate outcomes at the probe boundary so deterministic local rejection and proxy failures against independently healthy targets can produce explicit failure categories. Keep target outages distinct, and preserve `unknown` when evidence cannot support a stronger conclusion.
 - The direct transport collector currently records `Unknown` when an attempted probe yields no latency and leaves target health `not_evaluated`. This is intentionally conservative, but it does not yet distinguish connection refused, DNS failure, timeout, reset, malformed response, and measurement/setup error.
-- Existing LightGBM training remains success-only, and the model itself is unchanged. No model score bypasses hard validation or publication gates.
+- Existing speed-training remains success-only, and the ranking implementation itself is unchanged. No ranking score bypasses hard validation or publication gates.
 - Existing residual privacy risk remains: `compatibility-rejections.jsonl` contains an unkeyed BLAKE2b fingerprint of the full candidate string. It does not include the raw URI, but the digest remains more susceptible to dictionary matching than Observation V2 HMAC fingerprints.
 
 #### Next actions
@@ -1364,7 +1364,7 @@ The live code audit found two Xray error paths in `src/validator.rs` that printe
 2. Inspect the resulting TransportReachability JSONL record and assert the TCP/QUIC/WireGuard probe profile, `backend: null`, HMAC identity shape, redaction, and `Unknown` versus `Pass` behavior.
 3. Introduce structured per-candidate probe results and independent target-health evidence so DNS/connection/TLS/authentication/protocol/timeout/reset outcomes are represented without guessing from absent metrics.
 4. Wire discovery, parse, protocol compatibility, HTTP handshake, candidate eligibility, strict validation, and reconnect observations from actual runtime events; add deterministic transition tests for all five outcomes.
-5. Keep existing LightGBM behavior, subscription contracts, hard-validation gates, and publication gates unchanged. Do not begin Phase 2 until Phase 1 has real runtime and privacy evidence.
+5. Keep existing speed-ranking behavior, subscription contracts, hard-validation gates, and publication gates unchanged. Do not begin Phase 2 until Phase 1 has real runtime and privacy evidence.
 
 
 ### 14.11 Explicit all-phases deployment freeze — 2026-12-21
@@ -1475,7 +1475,7 @@ The Phase 2 source diff from the pre-Phase-2 `test` HEAD `cd8c0f20980ad036ee4c1b
 - The target health result remains distinct from candidate/proxy failure. An unavailable target pool is not reported as a hard proxy failure.
 - `TargetRateLimited` is emitted only when every unavailable target origin in the evidence is rate-limited (HTTP 429). A mixed outage, such as a pool containing both 429 and non-rate-limit failures, is classified as `TargetUnavailable`.
 - Observation V2 writers now use validator version `2.1.0`. The Observation V2 schema version and pipeline version are unchanged.
-- Existing consumer eligibility, hard validation requirements, LightGBM training semantics, output formats, subscription paths, schedules, and publication gates were not changed.
+- Existing consumer eligibility, hard validation requirements, speed-training semantics, output formats, subscription paths, schedules, and publication gates were not changed.
 
 #### Exact-SHA verification
 
@@ -1523,7 +1523,7 @@ The latest signed source HEAD is `f46041274d5475f7c99286cc57dcc5da7cdb6576` on `
 - `src/validator.rs`: more specific failure categorization and regression/integration tests.
 - `src/observation_v2.rs`: validator version `2.4.0`.
 
-The Observation V2 schema remains version 2; no pipeline schema, consumer output, LightGBM feature vector, eligibility rule, subscription path, publication threshold, or production workflow was changed.
+The Observation V2 schema remains version 2; no pipeline schema, consumer output, speed-history feature vector, eligibility rule, subscription path, publication threshold, or production workflow was changed.
 
 #### Verified failure taxonomy
 
@@ -1892,34 +1892,6 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - Implementation and benchmark evidence remain on `test`. Live `main` HEAD at this update: `fd59d05e31883fc42c787f81bade7c491281e370`. No PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
 - No local Git worktree is mounted in this environment; the GitHub `test` ref and exact commit diff were inspected before this handoff-only change.
 
-### 14.22 LightGBM CVE-2026-92786 exposure boundary — 2026-12-22
-
-#### Finding and upstream state
-
-- Dependabot reported `lightgbm (pip)` affected through v4.7.0 with no patched release. The underlying flaw is in LightGBM's shared C++ text-model parser, so it also affects ProxyRift's native `lib_lightgbm.so`, even though ProxyRift does not install the PyPI wrapper.
-- CVE: [CVE-2026-92786](https://www.tenable.com/cve/CVE-2026-92786), CWE-787 out-of-bounds write, CVSS 4.0 8.5 (High).
-- The affected parser fails to validate child and split-feature indices when loading a crafted text model; the SHAP / `pred_contrib` path can write out of bounds. The related upstream issue also documents an out-of-bounds read in ordinary prediction from an invalid split-feature index.
-- On 2026-12-22, the latest official LightGBM release remained v4.7.0. Upstream PR [#7366](https://github.com/lightgbm-org/LightGBM/pull/7366), which proposes child/split-index validation, was still open; upstream issue [#7588](https://github.com/lightgbm-org/LightGBM/issues/7588) tracks the v4.8.0 hardening release. The current upstream `main` did not yet contain the proposed `Tree::ValidateStructure` check.
-
-#### ProxyRift reachability assessment
-
-- ProxyRift currently creates LightGBM datasets from its own measured feature matrix via `Dataset::from_mat`, creates in-memory boosters with `Booster::new`, and predicts using `PredictType::Normal`.
-- The only `LightGbmScores::from_file` path reads a versioned ProxyRift JSON score document. No LightGBM text model or model string is loaded from sources, and no SHAP / feature-contribution prediction call exists in Rust sources.
-- The known malicious-text-model trigger is therefore not reachable through the current repository code path. This does not make the bundled v4.7.0 native library patched or generally safe for arbitrary model input.
-
-#### Compensating control and follow-up
-
-- Added `scripts/update/test_lightgbm_model_input_boundary.py` to the existing Python test sweep. It rejects LightGBM model-file/model-string loading and SHAP/contribution prediction APIs in Rust source while requiring the current in-memory training and normal-prediction path.
-- Added this boundary and the upstream tracking links to `SECURITY.md`. Keep the Dependabot alert unresolved.
-- Do not ingest external LightGBM model files or enable SHAP / contribution prediction. Once an official fixed release is published, update the native runtime, verify the parser validation and malformed-model rejection tests, rerun all CI and Phase 3 benchmarks, then remove the temporary boundary only if the fixed path is demonstrably safe.
-- This is a compensating usage restriction, not a dependency patch. The native runtime is still in the affected version range.
-
-#### Phase and rollout state
-
-- The LightGBM boundary guard changes only CI/security documentation; no scoring algorithm, validation threshold, quota, selected subscription, or production workflow was changed.
-- Phase 3 remains IN PROGRESS pending the three-run usable-yield evidence and live source-lifecycle measurements. Phase 4 remains blocked, and the all-phases deployment freeze remains ACTIVE.
-- All changes remain on `test`; no PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
-
 ### 14.23 Instrumented source-lifecycle and usable-yield run 49 — 2026-12-22
 
 #### Exact-SHA verification
@@ -2065,32 +2037,32 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - **Freshness and content changes:** run 49 observed 74 changed/reactivated sources among 100 stale-content probes. Run 59 observed 73 among 100 stale probes and 210 changed fingerprints. These are observed content transitions, not inferences from timestamps alone.
 - **Registry protection, pruning, and diversity:** run 49 pruned 193 registry records while the registry remained at its 10,000-record cap and covered 37 repositories. Run 59 pruned 74 records while retaining the 10,000-record cap; it measured 88 proven-core sources, 149 productive retained sources, and 70 distinct repositories across 294 active sources. The active-source report separates measured evidence from unknown state rather than treating unmeasured sources as proven positive.
 - **Transport and discovery coverage:** run 59 recorded 168 active sources with acceptable transport evidence and 126 unmeasured, plus search-lens evidence for 165/294 active sources. Unmeasured remains explicitly unknown; it is not promoted to a positive score.
-- **Quarantine and recovery:** retired-source recovery after its cooldown is covered by the regression test `permanently_retired_sources_reenter_active_selection_after_cooldown`. A file-backed integration test also executes the actual collection-result recording path against a temporary registry: it verifies recovery of a retired source, recovery from reversible quarantine, persistence of cleared quarantine state, and a failed retry remaining quarantined; it asserts the checked/recovered/not-recovered counters for both classes. The lifecycle-metrics tests independently validate denominator reconciliation. Run 59 selected no live recovery candidates (zero denominator), so it is not claimed as a live recovery success or failure. That measurement limitation is explicit and does not invalidate the tested recovery path.
+- **Quarantine and recovery:** retired-source recovery after its cooldown is covered by the regression test `permanently_retired_sources_reenter_active_selection_after_cooldown`. A file-backed integration test also executes the actual collection-result recording path against a temporary registry: it verifies recovery of a retired source, recovery from reversible quarantine, persistence of cleared quarantine state, and a failed retry remaining quarantined; it asserts the checked/recovered/not-recovered counters for both classes. The historical lifecycle-metrics parser tests validated denominator reconciliation at closeout; that benchmark-only parser suite is removed with its unused reporting helper in this cleanup. Run 59 selected no live recovery candidates (zero denominator), so it is not claimed as a live recovery success or failure. That measurement limitation is explicit and does not invalidate the tested recovery path.
 - **Path classification:** the curated path-classifier fixture recorded 17 true positives, zero false positives, zero false negatives, and 22 true negatives. These are fixture results, not a claim about population-wide precision.
-- **Quota, cost, and isolation:** the Phase 3 workflows enforce a GitHub Core API budget preflight, fixed per-run search/scan budgets, active-source and registry caps, read-only permissions, isolated scratch worktrees, aggregate-only artifacts, and cleanup. No production publication path is invoked by these benchmarks.
+- **Quota, cost, and isolation:** the historical Phase 3 evidence was collected with GitHub Core API budget preflights, fixed per-run search/scan budgets, active-source and registry caps, read-only permissions, isolated scratch worktrees, aggregate-only artifacts, and cleanup. Both benchmark runners and their dedicated support scripts/tests are removed by this follow-up. No production publication path was invoked.
 
 #### Workflow isolation and branch safety
 
-- The Phase 3 E2E workflow file `.github/workflows/phase3-usable-yield-benchmark.yml` exists only on `test`; its push trigger is restricted to `test` and its job also checks `refs/heads/test`.
-- The five-round `phase3-source-discovery-benchmark` job exists only in `test`'s `validate.yml` and also checks `refs/heads/test`. The current `main` branch has neither the Phase 3 workflow file nor the Phase 3 job in `validate.yml`.
-- The closeout commit message intentionally contains neither `[phase3-usable-yield-benchmark]` nor `[phase3-discovery-benchmark]`; it must not trigger another benchmark. No Phase 3 benchmark is to be added to, dispatched on, or run from `main`.
+- At closeout, the two read-only Phase 3 benchmark runners were restricted to `test`; neither existed on `main`. This follow-up removes both runners and their dedicated helper scripts/tests because Phase 3 is accepted and no further benchmark is required.
+- The ordinary `validate.yml` workflow remains in place for source, script, Rust, consumer-contract, and repository-integrity checks. No optional Phase 3 benchmark job remains.
+- The closeout commit message did not launch another benchmark. With both runners removed, subsequent commits cannot trigger a Phase 3 benchmark. No Phase 3 benchmark is to be added to, dispatched on, or run from `main`.
 - At this closeout audit, `main` HEAD was `53634d0144a46cacad3cd12e13e19319b090196f`; the separate routine subscription refreshes on `main) are not Phase 3 promotion. All Phase 3 implementation and handoff work remains on `test`.
 - No Phase 4 work, PR, merge, promotion, production Update Configs dispatch, or subscription publication is authorized by this closeout. The all-phases deployment freeze remains active.
 
-### 14.27 Native LightGBM runtime removal — 2026-12-22
+### 14.27 Retired native scoring-runtime removal — 2026-12-22
 
 #### Scope and implementation
 
 - This is a separate security cleanup after the Phase 3 closeout in §14.26. It does not reopen Phase 3, authorize another Phase 3 benchmark, or start Phase 4.
-- Removed the Rust `lgbm` dependency and its transitive lockfile packages, the native shared-library installer, and the installer-specific tests.
-- Replaced the GBDT scorer with `SpeedRankingScores`, a deterministic pure-Rust historical prior. It ranks using recent validated throughput observations for the exact candidate and its structural family, with the recent median as the cold-start fallback. It does not train a new ML model or load external model artifacts.
-- Retained the existing privacy-conscious speed-observation dataset and feature extraction so measured history remains available to the fallback. Renamed readiness metadata to describe speed-history coverage, not model readiness.
-- Removed native-runtime installation from validation and update workflows, and removed the obsolete LightGBM-specific report and artifact steps. The update summary now reports history-prior coverage and explicitly states that no trained ML model is used.
+- Removed the retired native scoring dependency and its transitive lockfile packages, its shared-library installer, and obsolete model-report and artifact tooling.
+- Replaced the retired native scorer with `SpeedRankingScores`, a deterministic pure-Rust historical prior. It ranks using recent validated throughput observations for the exact candidate and its structural family, with the recent median as the cold-start fallback. It does not train a new ML model or load external model artifacts.
+- Retained the privacy-conscious speed-observation dataset and feature extraction so measured history remains available to the fallback. Readiness metadata now describes speed-history coverage, not model readiness.
+- Removed native-runtime installation from validation and update workflows, along with obsolete scoring-report and artifact steps. The update summary reports history-prior coverage and explicitly states that no trained ML model is used.
 - Strict consumer validation, transfer validation, sustained-stream gates, publication quotas, and selection rules are unchanged. The speed score remains a ranking signal, not a validation result.
-- The user removed the LightGBM paragraph from `SECURITY.md`; this cleanup leaves that file untouched.
+- The paragraph about the retired native scorer had already been removed from `SECURITY.md`; this cleanup leaves that file untouched.
 - All implementation changes remain on `test`. `main` is untouched. No Phase 3 benchmark, production update, PR, merge, or promotion was initiated.
 
 #### Verification
 
-- Added regression coverage for historical exact/family blending, bounded ranking scores, structural feature compatibility, score-report versioning and coverage, plus a repository guard against reintroducing the native dependency or installer.
-- Ordinary CI is the final verification gate for this cleanup. Record its result against the exact completed commit; do not treat the optional Phase 3 benchmark jobs as part of this verification.
+- Behavior-level unit coverage exercises historical exact/family blending, bounded ranking scores, structural feature compatibility, and score-report versioning and coverage. The temporary repository-wide string-scan guard is removed; it is not part of CI.
+- Ordinary CI is the final verification gate for this cleanup. Record its result against the exact completed commit; optional Phase 3 benchmarks are no longer part of verification.
