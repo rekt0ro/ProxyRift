@@ -1419,7 +1419,10 @@ async fn write_observation_v2_and_adapt_rows(
         .map(|config| {
             (
                 store.key().candidate_fingerprint(config),
-                speed_ranking_scores.score(config),
+                (
+                    speed_ranking_scores.score(config),
+                    speed_ranking_scores.has_candidate_history(config),
+                ),
             )
         })
         .collect::<HashMap<_, _>>();
