@@ -1519,7 +1519,6 @@ fn classifier_report_from_samples(
             subgroup_metrics: Vec::new(),
             beats_protocol_prior: None,
             beats_source_prior: None,
-            beats_speed_prior_at_top_10_percent: None,
         };
     }
 
@@ -2020,6 +2019,7 @@ fn regressor_report(
             endpoint_disjoint_holdout_metrics: None,
             beats_protocol_prior: None,
             beats_source_prior: None,
+            beats_speed_prior_at_top_10_percent: None,
         };
     }
     let training = split
