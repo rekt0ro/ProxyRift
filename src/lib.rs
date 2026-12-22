@@ -106,6 +106,16 @@ pub fn compact_core_log_summary(contents: &str) -> String {
     selected.join(" | ")
 }
 
+
+#[macro_export]
+macro_rules! emit_log_if {
+    ($condition:expr; $($arg:tt)*) => {
+        if $condition {
+            println!($($arg)*);
+        }
+    };
+}
+
 #[cfg(test)]
 mod log_tests {
     use super::{compact_core_log_summary, sanitize_core_log_text};
@@ -135,11 +145,3 @@ mod log_tests {
     }
 }
 
-#[macro_export]
-macro_rules! emit_log_if {
-    ($condition:expr; $($arg:tt)*) => {
-        if $condition {
-            println!($($arg)*);
-        }
-    };
-}
