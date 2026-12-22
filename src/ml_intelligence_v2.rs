@@ -19,25 +19,54 @@ const REGRESSOR_L2: f64 = 0.03;
 const NINE_MIB_BYTES: u64 = 9 * 1_048_576;
 
 const PROTOCOLS: &[&str] = &[
-    "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "tuic",
-    "socks", "http", "wireguard", "unknown",
+    "vless",
+    "vmess",
+    "trojan",
+    "shadowsocks",
+    "hysteria",
+    "hysteria2",
+    "tuic",
+    "socks",
+    "http",
+    "wireguard",
+    "unknown",
 ];
 const BACKENDS: &[&str] = &["sing_box", "xray", "fallback", "unknown"];
 const TRANSPORTS: &[&str] = &[
-    "tcp", "web_socket", "grpc", "xhttp", "http_upgrade", "http2", "quic",
-    "wireguard", "other", "unknown",
+    "tcp",
+    "web_socket",
+    "grpc",
+    "xhttp",
+    "http_upgrade",
+    "http2",
+    "quic",
+    "wireguard",
+    "other",
+    "unknown",
 ];
 const SECURITIES: &[&str] = &["none", "tls", "reality", "xtls", "other", "unknown"];
 const PORT_BUCKETS: &[&str] = &["web", "alternate_service", "other", "unknown"];
 const PROBE_PROFILES: &[&str] = &[
-    "transport_tcp_connect", "transport_quic_handshake", "transport_wireguard_handshake",
-    "http_handshake_204", "http_fallback_204", "light_precheck", "stability_1_mib",
-    "sustained_stream_9_mib", "reconnect", "unknown",
+    "transport_tcp_connect",
+    "transport_quic_handshake",
+    "transport_wireguard_handshake",
+    "http_handshake_204",
+    "http_fallback_204",
+    "light_precheck",
+    "stability_1_mib",
+    "sustained_stream_9_mib",
+    "reconnect",
+    "unknown",
 ];
 const TARGET_PROFILES: &[&str] = &[
-    "none", "http_handshake_primary", "http_handshake_fallback",
-    "light_precheck_primary", "light_precheck_fallback", "transfer_stability_pool",
-    "sustained_stream_target_pool", "unknown",
+    "none",
+    "http_handshake_primary",
+    "http_handshake_fallback",
+    "light_precheck_primary",
+    "light_precheck_fallback",
+    "transfer_stability_pool",
+    "sustained_stream_target_pool",
+    "unknown",
 ];
 
 fn feature_specs() -> [(&'static str, &'static [&'static str]); 7] {
@@ -60,27 +89,51 @@ fn enum_name<T: Serialize>(value: &T) -> Option<String> {
 }
 
 fn binary(value: bool) -> f64 {
-    if value { 1.0 } else { 0.0 }
+    if value {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 fn append_one_hot(value: Option<&str>, categories: &[&str], output: &mut Vec<f64>) {
     let selected = value
         .filter(|value| categories.contains(value))
         .unwrap_or("unknown");
-    output.extend(categories.iter().map(|category| binary(selected == *category)));
+    output.extend(
+        categories
+            .iter()
+            .map(|category| binary(selected == *category)),
+    );
 }
 
 fn feature_vector(record: &ObservationRecord) -> Vec<f64> {
     let mut output = Vec::new();
-    append_one_hot(enum_name(&record.protocol).as_deref(), PROTOCOLS, &mut output);
-    append_one_hot(record.backend.as_ref().and_then(enum_name).as_deref(), BACKENDS, &mut output);
     append_one_hot(
-        record.transport_profile.as_ref().and_then(enum_name).as_deref(),
+        enum_name(&record.protocol).as_deref(),
+        PROTOCOLS,
+        &mut output,
+    );
+    append_one_hot(
+        record.backend.as_ref().and_then(enum_name).as_deref(),
+        BACKENDS,
+        &mut output,
+    );
+    append_one_hot(
+        record
+            .transport_profile
+            .as_ref()
+            .and_then(enum_name)
+            .as_deref(),
         TRANSPORTS,
         &mut output,
     );
     append_one_hot(
-        record.security_profile.as_ref().and_then(enum_name).as_deref(),
+        record
+            .security_profile
+            .as_ref()
+            .and_then(enum_name)
+            .as_deref(),
         SECURITIES,
         &mut output,
     );
@@ -106,7 +159,9 @@ fn feature_names() -> Vec<String> {
     feature_specs()
         .into_iter()
         .flat_map(|(name, categories)| {
-            categories.iter().map(move |category| format!("{name}={category}"))
+            categories
+                .iter()
+                .map(move |category| format!("{name}={category}"))
         })
         .collect()
 }
@@ -148,19 +203,39 @@ trait GroupedRow: Clone {
 }
 
 impl GroupedRow for Sample {
-    fn candidate(&self) -> &str { &self.candidate }
-    fn source(&self) -> Option<&str> { self.source.as_deref() }
-    fn target(&self) -> Option<&str> { self.target.as_deref() }
-    fn run_id(&self) -> Option<&str> { self.run_id.as_deref() }
-    fn observed_at(&self) -> u64 { self.observed_at }
+    fn candidate(&self) -> &str {
+        &self.candidate
+    }
+    fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+    fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+    fn run_id(&self) -> Option<&str> {
+        self.run_id.as_deref()
+    }
+    fn observed_at(&self) -> u64 {
+        self.observed_at
+    }
 }
 
 impl GroupedRow for RegressionSample {
-    fn candidate(&self) -> &str { &self.candidate }
-    fn source(&self) -> Option<&str> { self.source.as_deref() }
-    fn target(&self) -> Option<&str> { self.target.as_deref() }
-    fn run_id(&self) -> Option<&str> { self.run_id.as_deref() }
-    fn observed_at(&self) -> u64 { self.observed_at }
+    fn candidate(&self) -> &str {
+        &self.candidate
+    }
+    fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+    fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+    fn run_id(&self) -> Option<&str> {
+        self.run_id.as_deref()
+    }
+    fn observed_at(&self) -> u64 {
+        self.observed_at
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -180,7 +255,12 @@ impl DatasetAudit {
         *self.excluded.entry(reason.to_string()).or_default() += 1;
     }
 
-    fn finish(&mut self, candidates: &HashSet<String>, sources: &HashSet<String>, runs: &HashSet<String>) {
+    fn finish(
+        &mut self,
+        candidates: &HashSet<String>,
+        sources: &HashSet<String>,
+        runs: &HashSet<String>,
+    ) {
         self.accepted_samples = self.positive_samples + self.negative_samples;
         self.unique_candidates = candidates.len();
         self.unique_sources = sources.len();
@@ -227,15 +307,24 @@ struct Split<T> {
 }
 
 fn unique_candidates<T: GroupedRow>(rows: &[T]) -> usize {
-    rows.iter().map(|row| row.candidate()).collect::<HashSet<_>>().len()
+    rows.iter()
+        .map(|row| row.candidate())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 fn unique_sources<T: GroupedRow>(rows: &[T]) -> usize {
-    rows.iter().filter_map(|row| row.source()).collect::<HashSet<_>>().len()
+    rows.iter()
+        .filter_map(|row| row.source())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 fn unique_runs<T: GroupedRow>(rows: &[T]) -> usize {
-    rows.iter().filter_map(|row| row.run_id()).collect::<HashSet<_>>().len()
+    rows.iter()
+        .filter_map(|row| row.run_id())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 fn time_bound<T: GroupedRow>(rows: &[T], percent: usize) -> Option<u64> {
@@ -258,8 +347,12 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         target_disjoint_test: Vec::new(),
         summary: SplitSummary::default(),
     };
-    let Some(train_cutoff) = time_bound(rows, 60) else { return empty() };
-    let Some(calibration_cutoff) = time_bound(rows, 80) else { return empty() };
+    let Some(train_cutoff) = time_bound(rows, 60) else {
+        return empty();
+    };
+    let Some(calibration_cutoff) = time_bound(rows, 80) else {
+        return empty();
+    };
     if calibration_cutoff <= train_cutoff {
         return empty();
     }
@@ -276,7 +369,9 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
     let mut calibration = Vec::new();
     let mut test = Vec::new();
     for row in rows {
-        let Some(first) = first_seen.get(row.candidate()).copied() else { continue };
+        let Some(first) = first_seen.get(row.candidate()).copied() else {
+            continue;
+        };
         if first <= train_cutoff && row.observed_at() <= train_cutoff {
             train.push(row.clone());
         } else if first > train_cutoff
@@ -314,11 +409,23 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         .iter()
         .chain(calibration.iter())
         .chain(test.iter())
-        .filter(|row| row.run_id().is_some_and(|run| overlapping_runs.contains(run)))
+        .filter(|row| {
+            row.run_id()
+                .is_some_and(|run| overlapping_runs.contains(run))
+        })
         .count();
-    train.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
-    calibration.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
-    test.retain(|row| row.run_id().is_none_or(|run| !overlapping_runs.contains(run)));
+    train.retain(|row| {
+        row.run_id()
+            .is_none_or(|run| !overlapping_runs.contains(run))
+    });
+    calibration.retain(|row| {
+        row.run_id()
+            .is_none_or(|run| !overlapping_runs.contains(run))
+    });
+    test.retain(|row| {
+        row.run_id()
+            .is_none_or(|run| !overlapping_runs.contains(run))
+    });
 
     let known_training_sources = train
         .iter()
@@ -327,7 +434,10 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         .collect::<HashSet<_>>();
     let source_disjoint_test = test
         .iter()
-        .filter(|row| row.source().is_some_and(|source| !known_training_sources.contains(source)))
+        .filter(|row| {
+            row.source()
+                .is_some_and(|source| !known_training_sources.contains(source))
+        })
         .cloned()
         .collect::<Vec<_>>();
     let known_training_targets = train
@@ -337,12 +447,24 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         .collect::<HashSet<_>>();
     let target_disjoint_test = test
         .iter()
-        .filter(|row| row.target().is_some_and(|target| !known_training_targets.contains(target)))
+        .filter(|row| {
+            row.target()
+                .is_some_and(|target| !known_training_targets.contains(target))
+        })
         .cloned()
         .collect::<Vec<_>>();
-    let train_candidate_ids = train.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
-    let calibration_candidate_ids = calibration.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
-    let test_candidate_ids = test.iter().map(|row| row.candidate()).collect::<HashSet<_>>();
+    let train_candidate_ids = train
+        .iter()
+        .map(|row| row.candidate())
+        .collect::<HashSet<_>>();
+    let calibration_candidate_ids = calibration
+        .iter()
+        .map(|row| row.candidate())
+        .collect::<HashSet<_>>();
+    let test_candidate_ids = test
+        .iter()
+        .map(|row| row.candidate())
+        .collect::<HashSet<_>>();
     let candidate_groups_disjoint = train_candidate_ids.is_disjoint(&calibration_candidate_ids)
         && train_candidate_ids.is_disjoint(&test_candidate_ids)
         && calibration_candidate_ids.is_disjoint(&test_candidate_ids);
@@ -356,9 +478,13 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         test_candidates: unique_candidates(&test),
         candidate_groups_disjoint,
         source_disjoint_test_rows: source_disjoint_test.len(),
-        source_overlapping_or_missing_test_rows: test.len().saturating_sub(source_disjoint_test.len()),
+        source_overlapping_or_missing_test_rows: test
+            .len()
+            .saturating_sub(source_disjoint_test.len()),
         target_disjoint_test_rows: target_disjoint_test.len(),
-        target_overlapping_or_missing_test_rows: test.len().saturating_sub(target_disjoint_test.len()),
+        target_overlapping_or_missing_test_rows: test
+            .len()
+            .saturating_sub(target_disjoint_test.len()),
         cross_partition_run_rows_excluded,
         run_groups_disjoint: true,
         train_sources: unique_sources(&train),
@@ -374,7 +500,14 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         test_start: test.iter().map(|row| row.observed_at()).min(),
         test_end: test.iter().map(|row| row.observed_at()).max(),
     };
-    Split { train, calibration, test, source_disjoint_test, target_disjoint_test, summary }
+    Split {
+        train,
+        calibration,
+        test,
+        source_disjoint_test,
+        target_disjoint_test,
+        summary,
+    }
 }
 
 fn is_local_rejection(category: FailureCategory) -> bool {
@@ -411,7 +544,9 @@ fn is_candidate_failure(category: FailureCategory) -> bool {
 }
 
 fn eligible_failure(record: &ObservationRecord) -> bool {
-    let Some(category) = record.failure_category else { return false };
+    let Some(category) = record.failure_category else {
+        return false;
+    };
     if !is_candidate_failure(category) || record.successes != 0 {
         return false;
     }
@@ -437,12 +572,17 @@ fn classify_observation(record: &ObservationRecord) -> Result<bool, &'static str
         ObservationOutcome::Pass => {
             if record.successes == 0
                 || record.failure_category.is_some()
-                || !matches!(record.target_health, TargetHealth::Healthy | TargetHealth::NotEvaluated)
+                || !matches!(
+                    record.target_health,
+                    TargetHealth::Healthy | TargetHealth::NotEvaluated
+                )
             {
                 return Err("invalid_pass_semantics");
             }
             if record.stage == ObservationStage::SustainedStream9MiB
-                && record.bytes_transferred.is_none_or(|bytes| bytes < NINE_MIB_BYTES)
+                && record
+                    .bytes_transferred
+                    .is_none_or(|bytes| bytes < NINE_MIB_BYTES)
             {
                 return Err("incomplete_sustained_stream_pass");
             }
@@ -466,11 +606,19 @@ fn protocol_name(record: &ObservationRecord) -> String {
 }
 
 fn backend_name(record: &ObservationRecord) -> String {
-    record.backend.as_ref().and_then(enum_name).unwrap_or_else(|| "unknown".to_string())
+    record
+        .backend
+        .as_ref()
+        .and_then(enum_name)
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn transport_name(record: &ObservationRecord) -> String {
-    record.transport_profile.as_ref().and_then(enum_name).unwrap_or_else(|| "unknown".to_string())
+    record
+        .transport_profile
+        .as_ref()
+        .and_then(enum_name)
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn build_classifier_samples(
@@ -498,8 +646,12 @@ fn build_classifier_samples(
             }
         };
         candidates.insert(record.candidate_fingerprint.clone());
-        if let Some(source) = &record.source_fingerprint { sources.insert(source.clone()); }
-        if let Some(run) = &record.run_id { runs.insert(run.clone()); }
+        if let Some(source) = &record.source_fingerprint {
+            sources.insert(source.clone());
+        }
+        if let Some(run) = &record.run_id {
+            runs.insert(run.clone());
+        }
         if label {
             audit.positive_samples += 1;
         } else {
@@ -516,7 +668,10 @@ fn build_classifier_samples(
             protocol: protocol_name(record),
             backend: backend_name(record),
             transport: transport_name(record),
-            country: record.probe_vantage.as_ref().and_then(|vantage| vantage.country_code.clone()),
+            country: record
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.country_code.clone()),
         });
     }
     audit.finish(&candidates, &sources, &runs);
@@ -681,7 +836,9 @@ fn fit_calibration(samples: &[Sample], model: &LogisticModel) -> PlattCalibratio
 }
 
 fn wilson_lower(successes: usize, total: usize) -> f64 {
-    if total == 0 { return 0.0; }
+    if total == 0 {
+        return 0.0;
+    }
     let z = 1.96_f64;
     let n = total as f64;
     let p = successes as f64 / n;
@@ -692,10 +849,14 @@ fn wilson_lower(successes: usize, total: usize) -> f64 {
 }
 
 fn classification_metrics(labels: &[bool], probabilities: &[f64]) -> Option<ClassificationMetrics> {
-    if labels.is_empty() || labels.len() != probabilities.len() { return None; }
+    if labels.is_empty() || labels.len() != probabilities.len() {
+        return None;
+    }
     let positives = labels.iter().filter(|label| **label).count();
     let negatives = labels.len() - positives;
-    if positives == 0 || negatives == 0 { return None; }
+    if positives == 0 || negatives == 0 {
+        return None;
+    }
 
     let mut brier = 0.0;
     let mut log_loss = 0.0;
@@ -752,7 +913,11 @@ fn classification_metrics(labels: &[bool], probabilities: &[f64]) -> Option<Clas
     }
     let precision_recall_auc = precision_sum / positives as f64;
     let top_count = ((labels.len() as f64 * 0.10).ceil() as usize).max(1);
-    let top_positive = ranked.iter().take(top_count).filter(|(_, label)| *label).count();
+    let top_positive = ranked
+        .iter()
+        .take(top_count)
+        .filter(|(_, label)| *label)
+        .count();
 
     Some(ClassificationMetrics {
         samples: labels.len(),
@@ -787,12 +952,17 @@ fn protocol_priors(samples: &[Sample]) -> HashMap<String, f64> {
     for sample in samples {
         let entry = counts.entry(sample.protocol.clone()).or_default();
         entry.1 += 1;
-        if sample.label { entry.0 += 1; }
+        if sample.label {
+            entry.0 += 1;
+        }
     }
     counts
         .into_iter()
         .map(|(protocol, (positives, total))| {
-            (protocol, (positives as f64 + 10.0 * global) / (total as f64 + 10.0))
+            (
+                protocol,
+                (positives as f64 + 10.0 * global) / (total as f64 + 10.0),
+            )
         })
         .collect()
 }
@@ -802,7 +972,10 @@ fn model_probabilities(
     model: &LogisticModel,
     calibration: &PlattCalibration,
 ) -> Vec<f64> {
-    samples.iter().map(|sample| model.probability(&sample.features, calibration)).collect()
+    samples
+        .iter()
+        .map(|sample| model.probability(&sample.features, calibration))
+        .collect()
 }
 
 fn baseline_probabilities(samples: &[Sample], train: &[Sample], by_protocol: bool) -> Vec<f64> {
@@ -811,8 +984,11 @@ fn baseline_probabilities(samples: &[Sample], train: &[Sample], by_protocol: boo
     samples
         .iter()
         .map(|sample| {
-            if by_protocol { protocol.get(&sample.protocol).copied().unwrap_or(global) }
-            else { global }
+            if by_protocol {
+                protocol.get(&sample.protocol).copied().unwrap_or(global)
+            } else {
+                global
+            }
         })
         .collect()
 }
@@ -821,21 +997,33 @@ fn source_prior_probabilities(samples: &[Sample], train: &[Sample]) -> Vec<f64> 
     let global = global_prior(train);
     let mut counts = HashMap::<String, (usize, usize)>::new();
     for sample in train {
-        let Some(source) = &sample.source else { continue };
+        let Some(source) = &sample.source else {
+            continue;
+        };
         let entry = counts.entry(source.clone()).or_default();
         entry.1 += 1;
-        if sample.label { entry.0 += 1; }
+        if sample.label {
+            entry.0 += 1;
+        }
     }
     let priors = counts
         .into_iter()
         .map(|(source, (positives, total))| {
-            (source, (positives as f64 + 10.0 * global) / (total as f64 + 10.0))
+            (
+                source,
+                (positives as f64 + 10.0 * global) / (total as f64 + 10.0),
+            )
         })
         .collect::<HashMap<_, _>>();
     samples
         .iter()
         .map(|sample| {
-            sample.source.as_ref().and_then(|source| priors.get(source)).copied().unwrap_or(global)
+            sample
+                .source
+                .as_ref()
+                .and_then(|source| priors.get(source))
+                .copied()
+                .unwrap_or(global)
         })
         .collect()
 }
@@ -844,7 +1032,10 @@ fn top_feature_weights(weights: &[f64], names: &[String], limit: usize) -> Vec<F
     let mut values = weights
         .iter()
         .zip(names)
-        .map(|(weight, name)| FeatureWeight { feature: name.clone(), weight: *weight })
+        .map(|(weight, name)| FeatureWeight {
+            feature: name.clone(),
+            weight: *weight,
+        })
         .collect::<Vec<_>>();
     values.sort_by(|left, right| right.weight.abs().total_cmp(&left.weight.abs()));
     values.truncate(limit);
@@ -861,17 +1052,32 @@ fn subgroup_reports(samples: &[Sample], probabilities: &[f64]) -> Vec<SubgroupMe
             ("country", sample.country.as_deref()),
         ] {
             if let Some(value) = value {
-                groups.entry((dimension.to_string(), value.to_string())).or_default().push(index);
+                groups
+                    .entry((dimension.to_string(), value.to_string()))
+                    .or_default()
+                    .push(index);
             }
         }
     }
     let mut output = Vec::new();
     for ((dimension, group), indices) in groups {
-        if indices.len() < MIN_SUBGROUP_ROWS { continue; }
-        let labels = indices.iter().map(|index| samples[*index].label).collect::<Vec<_>>();
-        let probabilities = indices.iter().map(|index| probabilities[*index]).collect::<Vec<_>>();
+        if indices.len() < MIN_SUBGROUP_ROWS {
+            continue;
+        }
+        let labels = indices
+            .iter()
+            .map(|index| samples[*index].label)
+            .collect::<Vec<_>>();
+        let probabilities = indices
+            .iter()
+            .map(|index| probabilities[*index])
+            .collect::<Vec<_>>();
         if let Some(metrics) = classification_metrics(&labels, &probabilities) {
-            output.push(SubgroupMetrics { dimension, group, metrics });
+            output.push(SubgroupMetrics {
+                dimension,
+                group,
+                metrics,
+            });
         }
     }
     output
@@ -934,7 +1140,11 @@ fn classifier_report(
     let model = fit_logistic(&split.train);
     let calibration = fit_calibration(&split.calibration, &model);
     let test_probabilities = model_probabilities(&split.test, &model, &calibration);
-    let test_labels = split.test.iter().map(|sample| sample.label).collect::<Vec<_>>();
+    let test_labels = split
+        .test
+        .iter()
+        .map(|sample| sample.label)
+        .collect::<Vec<_>>();
     let holdout_metrics = classification_metrics(&test_labels, &test_probabilities);
     let global_prior_metrics = classification_metrics(
         &test_labels,
@@ -948,12 +1158,24 @@ fn classifier_report(
         &test_labels,
         &source_prior_probabilities(&split.test, &split.train),
     );
-    let source_probabilities = model_probabilities(&split.source_disjoint_test, &model, &calibration);
-    let source_labels = split.source_disjoint_test.iter().map(|sample| sample.label).collect::<Vec<_>>();
-    let source_disjoint_holdout_metrics = classification_metrics(&source_labels, &source_probabilities);
-    let target_probabilities = model_probabilities(&split.target_disjoint_test, &model, &calibration);
-    let target_labels = split.target_disjoint_test.iter().map(|sample| sample.label).collect::<Vec<_>>();
-    let target_disjoint_holdout_metrics = classification_metrics(&target_labels, &target_probabilities);
+    let source_probabilities =
+        model_probabilities(&split.source_disjoint_test, &model, &calibration);
+    let source_labels = split
+        .source_disjoint_test
+        .iter()
+        .map(|sample| sample.label)
+        .collect::<Vec<_>>();
+    let source_disjoint_holdout_metrics =
+        classification_metrics(&source_labels, &source_probabilities);
+    let target_probabilities =
+        model_probabilities(&split.target_disjoint_test, &model, &calibration);
+    let target_labels = split
+        .target_disjoint_test
+        .iter()
+        .map(|sample| sample.label)
+        .collect::<Vec<_>>();
+    let target_disjoint_holdout_metrics =
+        classification_metrics(&target_labels, &target_probabilities);
     let subgroup_metrics = subgroup_reports(&split.test, &test_probabilities);
     let beats_protocol_prior = holdout_metrics
         .as_ref()
@@ -1072,9 +1294,12 @@ impl RidgeModel {
 
 fn fit_ridge(samples: &[RegressionSample]) -> RidgeModel {
     let feature_count = samples.first().map_or(0, |sample| sample.features.len());
-    let mean = samples.iter().map(|sample| sample.target_log).sum::<f64>()
-        / samples.len().max(1) as f64;
-    let mut model = RidgeModel { weights: vec![0.0; feature_count], intercept: mean };
+    let mean =
+        samples.iter().map(|sample| sample.target_log).sum::<f64>() / samples.len().max(1) as f64;
+    let mut model = RidgeModel {
+        weights: vec![0.0; feature_count],
+        intercept: mean,
+    };
     for _ in 0..RIDGE_ITERATIONS {
         let mut bias_gradient = 0.0;
         let mut gradients = vec![0.0; feature_count];
@@ -1125,15 +1350,23 @@ fn build_regression_samples(
         if record.outcome != ObservationOutcome::Pass
             || record.target_health != TargetHealth::Healthy
             || record.failure_category.is_some()
-            || record.bytes_transferred.is_none_or(|bytes| bytes < NINE_MIB_BYTES)
+            || record
+                .bytes_transferred
+                .is_none_or(|bytes| bytes < NINE_MIB_BYTES)
         {
             audit.exclude("not_a_measured_usable_stream");
             continue;
         }
         let value = match metric {
-            "throughput_kbps" => record.throughput_kbps.filter(|value| value.is_finite() && *value > 0.0),
-            "median_latency_ms" => record.median_latency_ms.filter(|value| value.is_finite() && *value > 0.0),
-            "jitter_ms" => record.jitter_ms.filter(|value| value.is_finite() && *value >= 0.0),
+            "throughput_kbps" => record
+                .throughput_kbps
+                .filter(|value| value.is_finite() && *value > 0.0),
+            "median_latency_ms" => record
+                .median_latency_ms
+                .filter(|value| value.is_finite() && *value > 0.0),
+            "jitter_ms" => record
+                .jitter_ms
+                .filter(|value| value.is_finite() && *value >= 0.0),
             _ => None,
         };
         let Some(value) = value else {
@@ -1141,8 +1374,12 @@ fn build_regression_samples(
             continue;
         };
         candidates.insert(record.candidate_fingerprint.clone());
-        if let Some(source) = &record.source_fingerprint { sources.insert(source.clone()); }
-        if let Some(run) = &record.run_id { runs.insert(run.clone()); }
+        if let Some(source) = &record.source_fingerprint {
+            sources.insert(source.clone());
+        }
+        if let Some(run) = &record.run_id {
+            runs.insert(run.clone());
+        }
         audit.positive_samples += 1;
         samples.push(RegressionSample {
             candidate: record.candidate_fingerprint.clone(),
@@ -1182,7 +1419,9 @@ fn regression_metrics(
     training: &[RegressionSample],
     rank_high_is_good: bool,
 ) -> Option<RegressionMetrics> {
-    if samples.is_empty() { return None; }
+    if samples.is_empty() {
+        return None;
+    }
     let global_mean = mean(training.iter().map(|sample| sample.value));
     let mut protocol_means = HashMap::<String, (f64, usize)>::new();
     let mut source_means = HashMap::<String, (f64, usize)>::new();
@@ -1218,8 +1457,13 @@ fn regression_metrics(
     for sample in samples {
         let predicted_log = model.predict_log(&sample.features).clamp(-20.0, 20.0);
         let predicted = predicted_log.exp_m1().max(0.0);
-        let protocol_prediction = protocol_means.get(&sample.protocol).copied().unwrap_or(global_mean);
-        let source_prediction = sample.source.as_ref()
+        let protocol_prediction = protocol_means
+            .get(&sample.protocol)
+            .copied()
+            .unwrap_or(global_mean);
+        let source_prediction = sample
+            .source
+            .as_ref()
             .and_then(|source| source_means.get(source))
             .copied()
             .unwrap_or(global_mean);
@@ -1262,7 +1506,9 @@ fn regression_metrics(
 }
 
 fn top_group_mean(values: &[(f64, f64)], high_is_good: bool) -> Option<f64> {
-    if values.is_empty() { return None; }
+    if values.is_empty() {
+        return None;
+    }
     let mut sorted = values.to_vec();
     if high_is_good {
         sorted.sort_by(|left, right| right.0.total_cmp(&left.0));
@@ -1300,7 +1546,12 @@ fn regressor_report(
             beats_source_prior: None,
         };
     }
-    let training = split.train.iter().chain(split.calibration.iter()).cloned().collect::<Vec<_>>();
+    let training = split
+        .train
+        .iter()
+        .chain(split.calibration.iter())
+        .cloned()
+        .collect::<Vec<_>>();
     let model = fit_ridge(&training);
     let metrics = regression_metrics(&split.test, &model, &training, metric == "throughput_kbps");
     let source_disjoint_holdout_metrics = regression_metrics(
@@ -1395,7 +1646,10 @@ pub struct EvaluationReport {
 }
 
 fn dataset_fingerprint(records: &[ObservationRecord]) -> String {
-    let mut identifiers = records.iter().map(|record| record.observation_id.as_str()).collect::<Vec<_>>();
+    let mut identifiers = records
+        .iter()
+        .map(|record| record.observation_id.as_str())
+        .collect::<Vec<_>>();
     identifiers.sort_unstable();
     let payload = identifiers.join("\n");
     digest(&SHA256, payload.as_bytes())
@@ -1413,10 +1667,16 @@ fn vantage_coverage(records: &[ObservationRecord]) -> VantageCoverage {
     for record in records {
         if let Some(vantage) = &record.probe_vantage {
             opt_in_records += 1;
-            if let Some(value) = &vantage.country_code { countries.insert(value.clone()); }
-            if let Some(value) = &vantage.region_code { regions.insert(value.clone()); }
+            if let Some(value) = &vantage.country_code {
+                countries.insert(value.clone());
+            }
+            if let Some(value) = &vantage.region_code {
+                regions.insert(value.clone());
+            }
             if let Some(value) = &vantage.network_type {
-                if let Some(value) = enum_name(value) { network_types.insert(value); }
+                if let Some(value) = enum_name(value) {
+                    network_types.insert(value);
+                }
             }
         }
     }
@@ -1428,7 +1688,11 @@ fn vantage_coverage(records: &[ObservationRecord]) -> VantageCoverage {
     }
 }
 
-pub fn evaluate(records: &[ObservationRecord], now: u64, code_sha: Option<&str>) -> EvaluationReport {
+pub fn evaluate(
+    records: &[ObservationRecord],
+    now: u64,
+    code_sha: Option<&str>,
+) -> EvaluationReport {
     let fingerprint = dataset_fingerprint(records);
     let direct_probe_records = records
         .iter()
@@ -1507,8 +1771,8 @@ mod tests {
     use super::{evaluate, feature_names, feature_vector, MODEL_VERSION, NINE_MIB_BYTES};
     use crate::observation_v2::{
         Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
-        ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
-        ProbeProfile, TargetHealth, TargetProfile,
+        ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ProbeProfile,
+        TargetHealth, TargetProfile,
     };
 
     #[allow(clippy::too_many_arguments)]
@@ -1577,7 +1841,11 @@ mod tests {
                 observed_at: now + index as u64 * 60,
                 attempt_index: 0,
                 stage,
-                outcome: if passed { ObservationOutcome::Pass } else { ObservationOutcome::Fail },
+                outcome: if passed {
+                    ObservationOutcome::Pass
+                } else {
+                    ObservationOutcome::Fail
+                },
                 target_profile,
                 target_health,
                 backend: Some(Backend::SingBox),
@@ -1665,15 +1933,17 @@ mod tests {
         now: u64,
     ) -> Vec<ObservationRecord> {
         (0..count)
-            .map(|index| make_record(
-                key,
-                index,
-                stage,
-                index.is_multiple_of(2),
-                EvidenceKind::DirectProbe,
-                now,
-                None,
-            ))
+            .map(|index| {
+                make_record(
+                    key,
+                    index,
+                    stage,
+                    index.is_multiple_of(2),
+                    EvidenceKind::DirectProbe,
+                    now,
+                    None,
+                )
+            })
             .collect()
     }
 
@@ -1727,7 +1997,9 @@ mod tests {
             assert!(task.model.is_some());
             assert!(task.holdout_metrics.is_some());
             assert_eq!(
-                task.split.train_candidates + task.split.calibration_candidates + task.split.test_candidates,
+                task.split.train_candidates
+                    + task.split.calibration_candidates
+                    + task.split.test_candidates,
                 300
             );
         }
@@ -1738,18 +2010,28 @@ mod tests {
         let key = test_key();
         let now = 1_800_000_000;
         let records = (0..300)
-            .map(|index| make_record(
-                &key,
-                index,
-                ObservationStage::SustainedStream9MiB,
-                true,
-                EvidenceKind::DirectProbe,
-                now,
-                Some(if index.is_multiple_of(2) { 18_000.0 } else { 4_000.0 }),
-            ))
+            .map(|index| {
+                make_record(
+                    &key,
+                    index,
+                    ObservationStage::SustainedStream9MiB,
+                    true,
+                    EvidenceKind::DirectProbe,
+                    now,
+                    Some(if index.is_multiple_of(2) {
+                        18_000.0
+                    } else {
+                        4_000.0
+                    }),
+                )
+            })
             .collect::<Vec<_>>();
         let report = evaluate(&records, now + 300 * 60, None);
-        let throughput = report.regressors.iter().find(|task| task.task == "throughput_kbps").unwrap();
+        let throughput = report
+            .regressors
+            .iter()
+            .find(|task| task.task == "throughput_kbps")
+            .unwrap();
         assert_eq!(throughput.status, "shadow_ready");
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
@@ -1780,7 +2062,12 @@ mod tests {
         let report = evaluate(&[direct, synthetic], now + 60, None);
         let task = &report.classifiers[0];
         assert_eq!(task.dataset.accepted_samples, 1);
-        assert_eq!(task.dataset.excluded.get("non_direct_or_unspecified_evidence"), Some(&1));
+        assert_eq!(
+            task.dataset
+                .excluded
+                .get("non_direct_or_unspecified_evidence"),
+            Some(&1)
+        );
         assert_eq!(task.status, "not_ready");
     }
 
@@ -1823,6 +2110,9 @@ mod tests {
             "not_accepted_requires_representative_live_evidence"
         );
         assert_eq!(report.stability.status, "deferred_no_windowed_labels");
-        assert_eq!(report.regional_model.status, "deferred_insufficient_opt_in_coverage");
+        assert_eq!(
+            report.regional_model.status,
+            "deferred_insufficient_opt_in_coverage"
+        );
     }
 }
