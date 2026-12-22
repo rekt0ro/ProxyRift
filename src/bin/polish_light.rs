@@ -4716,7 +4716,7 @@ fn light_validation_report_configuration(
         },
         "total_download_bytes": LIGHT_TRANSFER_STABILITY_BYTES
             + STREAM_CONTINUITY_SEGMENTS * STREAM_CONTINUITY_SEGMENT_BYTES,
-        "speed-ranking_score": speed_ranking_scores.score(config)
+        "speed_ranking_score": speed_ranking_scores.score(config)
     }))
 }
 
