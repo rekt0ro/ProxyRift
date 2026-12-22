@@ -1891,3 +1891,31 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 
 - Implementation and benchmark evidence remain on `test`. Live `main` HEAD at this update: `fd59d05e31883fc42c787f81bade7c491281e370`. No PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
 - No local Git worktree is mounted in this environment; the GitHub `test` ref and exact commit diff were inspected before this handoff-only change.
+
+### 14.22 LightGBM CVE-2026-92786 exposure boundary — 2026-12-22
+
+#### Finding and upstream state
+
+- Dependabot reported `lightgbm (pip)` affected through v4.7.0 with no patched release. The underlying flaw is in LightGBM's shared C++ text-model parser, so it also affects ProxyRift's native `lib_lightgbm.so`, even though ProxyRift does not install the PyPI wrapper.
+- CVE: [CVE-2026-92786](https://www.tenable.com/cve/CVE-2026-92786), CWE-787 out-of-bounds write, CVSS 4.0 8.5 (High).
+- The affected parser fails to validate child and split-feature indices when loading a crafted text model; the SHAP / `pred_contrib` path can write out of bounds. The related upstream issue also documents an out-of-bounds read in ordinary prediction from an invalid split-feature index.
+- On 2026-12-22, the latest official LightGBM release remained v4.7.0. Upstream PR [#7366](https://github.com/lightgbm-org/LightGBM/pull/7366), which proposes child/split-index validation, was still open; upstream issue [#7588](https://github.com/lightgbm-org/LightGBM/issues/7588) tracks the v4.8.0 hardening release. The current upstream `main` did not yet contain the proposed `Tree::ValidateStructure` check.
+
+#### ProxyRift reachability assessment
+
+- ProxyRift currently creates LightGBM datasets from its own measured feature matrix via `Dataset::from_mat`, creates in-memory boosters with `Booster::new`, and predicts using `PredictType::Normal`.
+- The only `LightGbmScores::from_file` path reads a versioned ProxyRift JSON score document. No LightGBM text model or model string is loaded from sources, and no SHAP / feature-contribution prediction call exists in Rust sources.
+- The known malicious-text-model trigger is therefore not reachable through the current repository code path. This does not make the bundled v4.7.0 native library patched or generally safe for arbitrary model input.
+
+#### Compensating control and follow-up
+
+- Added `scripts/update/test_lightgbm_model_input_boundary.py` to the existing Python test sweep. It rejects LightGBM model-file/model-string loading and SHAP/contribution prediction APIs in Rust source while requiring the current in-memory training and normal-prediction path.
+- Added this boundary and the upstream tracking links to `SECURITY.md`. Keep the Dependabot alert unresolved.
+- Do not ingest external LightGBM model files or enable SHAP / contribution prediction. Once an official fixed release is published, update the native runtime, verify the parser validation and malformed-model rejection tests, rerun all CI and Phase 3 benchmarks, then remove the temporary boundary only if the fixed path is demonstrably safe.
+- This is a compensating usage restriction, not a dependency patch. The native runtime is still in the affected version range.
+
+#### Phase and rollout state
+
+- The LightGBM boundary guard changes only CI/security documentation; no scoring algorithm, validation threshold, quota, selected subscription, or production workflow was changed.
+- Phase 3 remains IN PROGRESS pending the three-run usable-yield evidence and live source-lifecycle measurements. Phase 4 remains blocked, and the all-phases deployment freeze remains ACTIVE.
+- All changes remain on `test`; no PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
