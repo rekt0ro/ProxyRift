@@ -94,6 +94,7 @@ observe_evaluator = observe_steps.find do |step|
   step["name"] == "Evaluate ML Intelligence V2 in shadow mode"
 end
 dispatch_input = File.read(".github/workflows/update.yml", encoding: "UTF-8")
+build_script = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
 
 abort "Observation-only mode must be an explicit, opt-in workflow_dispatch input" unless
   dispatch_input.include?("observation_only:") &&
@@ -125,6 +126,8 @@ abort "Observation-only mode must not encode, prepare or publish subscriptions o
         value.include?("publish_light_state.py")
     end
   end
+abort "Observation-only mode must require the ML Intelligence V2 CLI in the build" unless
+  build_script.include?("test -x ./target/release/ml_intelligence_v2")
 abort "Observation-only mode must archive the signed store and aggregate shadow report" unless
   observe_steps.any? { |step| step.dig("with", "name") == "observation-v2-${{ github.run_id }}-${{ github.run_attempt }}" } &&
     observe_steps.any? { |step| step.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" } &&
