@@ -2409,6 +2409,7 @@ struct RecoveryAttemptMetrics {
 
 struct CollectionResultsSummary {
     changed_content: HashSet<String>,
+    #[cfg(test)]
     recovery_attempts: RecoveryAttemptMetrics,
 }
 
@@ -2420,6 +2421,7 @@ async fn record_collection_results_at(
     if results.is_empty() {
         return Ok(CollectionResultsSummary {
             changed_content: HashSet::new(),
+            #[cfg(test)]
             recovery_attempts: RecoveryAttemptMetrics::default(),
         });
     }
@@ -2586,6 +2588,7 @@ async fn record_collection_results_at(
 
     Ok(CollectionResultsSummary {
         changed_content,
+        #[cfg(test)]
         recovery_attempts,
     })
 }
