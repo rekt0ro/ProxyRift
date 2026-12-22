@@ -963,6 +963,7 @@ mod tests {
         ));
         let score = SpeedRankingScores {
             scores: HashMap::from([("candidate".to_string(), 0.75)]),
+            history_covered: HashSet::from(["candidate".to_string()]),
             training_rows: 120,
             model_report: json!({
                 "ranking_strategy": "historical_speed_prior",
@@ -977,6 +978,7 @@ mod tests {
             SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read speed report");
         assert_eq!(loaded.training_rows(), 120);
         assert_eq!(loaded.score("candidate"), 0.75);
+        assert!(loaded.has_candidate_history("candidate"));
         assert_eq!(loaded.len(), 1);
         let _ = std::fs::remove_file(path);
     }
@@ -1026,6 +1028,7 @@ mod tests {
         assert_eq!(loaded.score("one"), 0.5);
         assert_eq!(loaded.score("two"), 0.5);
         assert_eq!(loaded.score("unknown"), 0.5);
+        assert!(!loaded.has_candidate_history("one"));
         assert_eq!(
             loaded
                 .model_report()
