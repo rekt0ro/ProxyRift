@@ -144,7 +144,11 @@ impl SpeedRankingScores {
             );
         }
 
-        let candidate_count = candidates.iter().map(String::as_str).collect::<HashSet<_>>().len();
+        let candidate_count = candidates
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>()
+            .len();
         if scores.len() != candidate_count {
             return Err(format!(
                 "incomplete speed-ranking coverage: expected {candidate_count}, scored {}",
@@ -188,7 +192,11 @@ impl SpeedRankingScores {
             .cloned()
             .map(|candidate| (candidate, DEFAULT_SCORE))
             .collect::<HashMap<_, _>>();
-        let candidate_count = candidates.iter().map(String::as_str).collect::<HashSet<_>>().len();
+        let candidate_count = candidates
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>()
+            .len();
         if scores.len() != candidate_count {
             return Err(format!(
                 "incomplete neutral speed-ranking coverage: expected {candidate_count}, scored {}",
@@ -219,8 +227,9 @@ impl SpeedRankingScores {
 
     fn save(&self, path: &str) -> Result<(), String> {
         if let Some(parent) = std::path::Path::new(path).parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("failed to create speed-ranking report directory: {error}"))?;
+            fs::create_dir_all(parent).map_err(|error| {
+                format!("failed to create speed-ranking report directory: {error}")
+            })?;
         }
         let payload = serde_json::json!({
             "version": 1,
@@ -269,11 +278,15 @@ impl SpeedRankingScores {
         let expected = model_report
             .get("candidate_count")
             .and_then(Value::as_u64)
-            .ok_or_else(|| "speed-ranking report is missing candidate coverage metadata".to_string())?;
+            .ok_or_else(|| {
+                "speed-ranking report is missing candidate coverage metadata".to_string()
+            })?;
         let reported_scored = model_report
             .get("scored_candidate_count")
             .and_then(Value::as_u64)
-            .ok_or_else(|| "speed-ranking report is missing scored-candidate metadata".to_string())?;
+            .ok_or_else(|| {
+                "speed-ranking report is missing scored-candidate metadata".to_string()
+            })?;
         if expected as usize != scores.len() || reported_scored as usize != scores.len() {
             return Err(format!(
                 "incomplete speed-ranking score coverage: expected {expected}, reported {reported_scored}, found {}",
@@ -312,8 +325,6 @@ impl SpeedRankingScores {
         &self.model_report
     }
 }
-
-
 
 fn current_epoch_seconds() -> u64 {
     std::time::SystemTime::now()
@@ -864,12 +875,8 @@ mod tests {
         }
         family_history.insert(family, family_value);
 
-        let predicted = historical_speed_prediction(
-            config,
-            &exact_history,
-            &family_history,
-            8_000.0_f64.ln(),
-        );
+        let predicted =
+            historical_speed_prediction(config, &exact_history, &family_history, 8_000.0_f64.ln());
         let expected = (4_000.0_f64.ln() + 2_000.0_f64.ln()) / 2.0;
         assert!((predicted - expected).abs() < 1e-12);
     }
@@ -910,7 +917,10 @@ mod tests {
     fn structural_feature_contract_remains_stable() {
         let features = config_feature_vector("vless://uuid@example.com:443?security=tls");
         assert_eq!(features.len(), STRUCTURAL_FEATURE_COUNT);
-        assert_eq!(feature_signature(&features).len(), STRUCTURAL_FEATURE_COUNT * 16);
+        assert_eq!(
+            feature_signature(&features).len(),
+            STRUCTURAL_FEATURE_COUNT * 16
+        );
     }
 
     #[test]
@@ -929,8 +939,11 @@ mod tests {
                 "scored_candidate_count": 1
             }),
         };
-        score.save(path.to_str().unwrap()).expect("write speed report");
-        let loaded = SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read speed report");
+        score
+            .save(path.to_str().unwrap())
+            .expect("write speed report");
+        let loaded =
+            SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read speed report");
         assert_eq!(loaded.training_rows(), 120);
         assert_eq!(loaded.score("candidate"), 0.75);
         assert_eq!(loaded.len(), 1);
@@ -977,12 +990,16 @@ mod tests {
             path.to_str().unwrap(),
         )
         .expect("create neutral ranking");
-        let loaded = SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read neutral ranking");
+        let loaded =
+            SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read neutral ranking");
         assert_eq!(loaded.score("one"), 0.5);
         assert_eq!(loaded.score("two"), 0.5);
         assert_eq!(loaded.score("unknown"), 0.5);
         assert_eq!(
-            loaded.model_report().get("reason").and_then(serde_json::Value::as_str),
+            loaded
+                .model_report()
+                .get("reason")
+                .and_then(serde_json::Value::as_str),
             Some("no_recent_speed_history")
         );
         let _ = std::fs::remove_file(path);
