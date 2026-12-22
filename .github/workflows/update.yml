@@ -408,7 +408,7 @@ jobs:
           github_repository: ${{ github.repository }}
 
   observe:
-    if: ${{ inputs.observation_only == true }}
+    if: ${{ inputs.observation_only == true && github.ref == 'refs/heads/test' }}
     concurrency:
       group: proxyrift-github-core-api
       cancel-in-progress: false
@@ -490,6 +490,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
@@ -500,9 +501,13 @@ jobs:
           if not isinstance(count, int) or count < 1:
               raise SystemExit("No verified Observation V2 records were loaded.")
           print(f"Verified Observation V2 records loaded: {count}")
-          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               summary.write("# Observation-only capture\n\n")
               summary.write(f"- Verified signed observations loaded: {count}\n")
+              summary.write(f"- Direct-probe observations: {report.get('direct_probe_records', 0)}\n")
+              summary.write(f"- Phase 4 acceptance status: {report.get('phase4_acceptance_status', 'unknown')}\n")
+              summary.write(f"- Evaluator code SHA: {report.get('code_sha', 'unknown')}\n")
+              summary.write("- Baseline: test-branch pure-Rust SpeedRankingScores historical speed prior; no main LightGBM data is mixed in.\n")
               summary.write(f"- Connectivity/strict/transfer classifiers ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('classifiers', []))}\n")
               summary.write(f"- Stability classifier status: {report.get('stability_classifier', {}).get('status', 'unknown')}\n")
               summary.write(f"- Performance regressors ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('regressors', []))}\n")
