@@ -20,7 +20,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 1. Do not add any new subscription. Do not add new public feeds or new subscription endpoints as part of this roadmap.
 2. Keep the existing subscriptions and their names, paths, formats, schedules, and consumer contracts compatible. Internal implementation may change, but output behavior must not break unexpectedly.
 3. Optimize the quality of the existing subscription outputs rather than increasing the number of subscriptions.
-4. Preserve the current LightGBM speed model and its training compatibility while building better outcome models alongside it. Do not replace a working model without evidence.
+4. Keep the deterministic pure-Rust historical speed prior as a separate ranking component while building evidence-based outcome predictors. Do not describe the history prior as a trained ML model.
 5. Hard validation remains the eligibility gate. AI scores must never turn a failed or untested candidate into a validated one.
 6. Keep `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable` distinct. Missing evidence is not a failure and is not a neutral pass rate.
 7. Do not store raw proxy URIs, usernames, passwords, tokens, full credentials, or user traffic in telemetry or training data. Use privacy-conscious identifiers and synthetic tests.
@@ -224,7 +224,7 @@ Build distinct models only when there is enough representative data. Candidate t
 
 **Tasks:**
 
-1. Keep the current LightGBM speed model, its schema, and its training/evaluation behavior operational while building V2 models alongside it.
+1. Keep the pure-Rust historical speed prior operational as a transparent baseline while building V2 outcome models alongside it; do not reintroduce a native GBDT dependency as a Phase 4 prerequisite.
 2. Use Observation V2 as the canonical source for new outcome models.
 3. Define label windows precisely. For example, stability must state whether it predicts a successful reconnect after a fixed interval or a sustained availability window.
 4. Build structural, protocol, transport, backend, endpoint-family, source-provenance, and historical features that are actually available at prediction time.
@@ -2076,3 +2076,21 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - The closeout commit message intentionally contains neither `[phase3-usable-yield-benchmark]` nor `[phase3-discovery-benchmark]`; it must not trigger another benchmark. No Phase 3 benchmark is to be added to, dispatched on, or run from `main`.
 - At this closeout audit, `main` HEAD was `53634d0144a46cacad3cd12e13e19319b090196f`; the separate routine subscription refreshes on `main) are not Phase 3 promotion. All Phase 3 implementation and handoff work remains on `test`.
 - No Phase 4 work, PR, merge, promotion, production Update Configs dispatch, or subscription publication is authorized by this closeout. The all-phases deployment freeze remains active.
+
+### 14.27 Native LightGBM runtime removal — 2026-12-22
+
+#### Scope and implementation
+
+- This is a separate security cleanup after the Phase 3 closeout in §14.26. It does not reopen Phase 3, authorize another Phase 3 benchmark, or start Phase 4.
+- Removed the Rust `lgbm` dependency and its transitive lockfile packages, the native shared-library installer, and the installer-specific tests.
+- Replaced the GBDT scorer with `SpeedRankingScores`, a deterministic pure-Rust historical prior. It ranks using recent validated throughput observations for the exact candidate and its structural family, with the recent median as the cold-start fallback. It does not train a new ML model or load external model artifacts.
+- Retained the existing privacy-conscious speed-observation dataset and feature extraction so measured history remains available to the fallback. Renamed readiness metadata to describe speed-history coverage, not model readiness.
+- Removed native-runtime installation from validation and update workflows, and removed the obsolete LightGBM-specific report and artifact steps. The update summary now reports history-prior coverage and explicitly states that no trained ML model is used.
+- Strict consumer validation, transfer validation, sustained-stream gates, publication quotas, and selection rules are unchanged. The speed score remains a ranking signal, not a validation result.
+- The user removed the LightGBM paragraph from `SECURITY.md`; this cleanup leaves that file untouched.
+- All implementation changes remain on `test`. `main` is untouched. No Phase 3 benchmark, production update, PR, merge, or promotion was initiated.
+
+#### Verification
+
+- Added regression coverage for historical exact/family blending, bounded ranking scores, structural feature compatibility, score-report versioning and coverage, plus a repository guard against reintroducing the native dependency or installer.
+- Ordinary CI is the final verification gate for this cleanup. Record its result against the exact completed commit; do not treat the optional Phase 3 benchmark jobs as part of this verification.
