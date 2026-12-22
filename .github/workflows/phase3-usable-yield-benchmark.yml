@@ -121,7 +121,7 @@ jobs:
           collection_log = Path(sys.argv[6]).read_text(encoding="utf-8", errors="replace")
           light_log = Path(sys.argv[7]).read_text(encoding="utf-8", errors="replace")
 
-          source_lifecycle = parse_source_lifecycle_metrics(discovery_log, collection_log)
+          source_lifecycle = parse_source_lifecycle_metrics(discovery_log, collection_log, light_log)
 
           subscriptions = root / "subscriptions"
           stats_path = Path("/tmp/proxyrift/light-stats.json")
@@ -270,6 +270,8 @@ jobs:
               "unique_usable_yield": unique_yield,
               "source_attribution": attribution,
               "source_lifecycle": source_lifecycle,
+              "transport_coverage": source_lifecycle["transport"],
+              "light_distribution": source_lifecycle["light_distribution"],
               "limitations": [
                   "One end-to-end run; this report is not a multi-run acceptance result.",
                   "Only aggregate counts and fractional source credits are exported.",

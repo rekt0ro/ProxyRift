@@ -20,6 +20,9 @@ _PATTERNS = {
     "active_diversity": re.compile(
         r"Active-source diversity \| Unique repositories: (\d+) \| Families: ([^|]*) \| Registry age: ([^|]*) \| Transport evidence: (.*)"
     ),
+    "search_lens_diversity": re.compile(
+        r"Search-lens diversity \| Active sources: (\d+) \| With evidence: (\d+) \| Without evidence: (\d+) \| Lenses: (.*)"
+    ),
     "source_lifecycle": re.compile(
         r"Source lifecycle \| Checked: (\d+) \| Fingerprints initialized: (\d+) \| Fingerprints changed: (\d+) \| Reversible quarantine recovered: (\d+) \| Retired sources reactivated: (\d+) \| Permanently failed: (\d+) \| Registry quarantined total: (\d+)"
     ),
@@ -31,6 +34,15 @@ _PATTERNS = {
     ),
     "retirement": re.compile(
         r"Permanently dead sources retired \| Removed (\d+) \| Active (\d+) \| Stale probes (\d+)"
+    ),
+    "transport_plan": re.compile(
+        r"Transport\] Plan \| (\d+) Configs \| TCP (\d+) Configs → (\d+) unique \| Non-TCP (\d+)"
+    ),
+    "transport_complete": re.compile(
+        r"Transport\] Complete \| (\d+) Configs \| (\d+) Reachable"
+    ),
+    "light_distribution": re.compile(
+        r"\[INFO\] \[Light\] Distribution \| Protocols: (.*?) \| Backends: (.*)"
     ),
 }
 
@@ -57,24 +69,49 @@ def _count_map(value: str) -> dict[str, int]:
     return result
 
 
-def parse_source_lifecycle_metrics(discovery_log: str, collection_log: str) -> dict[str, Any]:
+def _label_count_map(value: str) -> dict[str, int]:
+    value = value.strip()
+    if not value or value.lower() == "none":
+        return {}
+    result: dict[str, int] = {}
+    for entry in value.split("|"):
+        key, separator, count = entry.strip().rpartition(" ")
+        if not separator or not key.strip() or not count.strip().isdigit():
+            raise ValueError(f"invalid label/count summary: {value!r}")
+        result[key.strip()] = int(count.strip())
+    return result
+
+
+def parse_source_lifecycle_metrics(
+    discovery_log: str,
+    collection_log: str,
+    light_log: str,
+) -> dict[str, Any]:
     freshness = _last_match("freshness", discovery_log)
     repository_search = _last_match("repository_search", discovery_log)
     source_pool = _last_match("source_pool", discovery_log)
     selection = _last_match("selection_evidence", discovery_log)
     diversity = _last_match("active_diversity", discovery_log)
+    search_lenses = _last_match("search_lens_diversity", discovery_log)
     lifecycle = _last_match("source_lifecycle", collection_log)
     health = _last_match("source_health", collection_log)
     stale = _last_match("stale_probe_results", collection_log, required=False)
     retirement = _last_match("retirement", collection_log, required=False)
+    transport_plan = _last_match("transport_plan", collection_log)
+    transport_complete = _last_match("transport_complete", collection_log)
+    light_distribution = _last_match("light_distribution", light_log)
 
     assert freshness is not None
     assert repository_search is not None
     assert source_pool is not None
     assert selection is not None
     assert diversity is not None
+    assert search_lenses is not None
     assert lifecycle is not None
     assert health is not None
+    assert transport_plan is not None
+    assert transport_complete is not None
+    assert light_distribution is not None
 
     return {
         "discovery": {
@@ -105,7 +142,25 @@ def parse_source_lifecycle_metrics(discovery_log: str, collection_log: str) -> d
                 "families": _count_map(diversity.group(2)),
                 "registry_age": _count_map(diversity.group(3)),
                 "transport_evidence": _count_map(diversity.group(4)),
+                "search_lens_coverage": {
+                    "active_sources": int(search_lenses.group(1)),
+                    "sources_with_evidence": int(search_lenses.group(2)),
+                    "sources_without_evidence": int(search_lenses.group(3)),
+                    "lenses": _count_map(search_lenses.group(4)),
+                },
             },
+        },
+        "transport": {
+            "configs": int(transport_plan.group(1)),
+            "tcp_configs": int(transport_plan.group(2)),
+            "unique_tcp_endpoints": int(transport_plan.group(3)),
+            "non_tcp_configs": int(transport_plan.group(4)),
+            "probed_configs": int(transport_complete.group(1)),
+            "reachable_configs": int(transport_complete.group(2)),
+        },
+        "light_distribution": {
+            "protocols": _label_count_map(light_distribution.group(1)),
+            "backends": _label_count_map(light_distribution.group(2)),
         },
         "collection": {
             "sources_checked": int(lifecycle.group(1)),

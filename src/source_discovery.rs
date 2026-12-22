@@ -2339,6 +2339,13 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         format_count_summary(&diversity.registry_age),
         format_count_summary(&diversity.transport_evidence)
     );
+    println!(
+        "[INFO] [Discovery] Search-lens diversity | Active sources: {} | With evidence: {} | Without evidence: {} | Lenses: {}",
+        ordered.len(),
+        diversity.sources_with_search_lens_evidence,
+        diversity.sources_without_search_lens_evidence,
+        format_count_summary(&diversity.search_lenses)
+    );
 
     Ok((new_candidates.len(), ordered.len()))
 }
@@ -3777,6 +3784,9 @@ struct SourceDiversityStats {
     families: HashMap<&'static str, usize>,
     registry_age: HashMap<&'static str, usize>,
     transport_evidence: HashMap<&'static str, usize>,
+    search_lenses: HashMap<&'static str, usize>,
+    sources_with_search_lens_evidence: usize,
+    sources_without_search_lens_evidence: usize,
 }
 
 fn source_registry_age_bucket(first_seen: Option<u64>, now: u64) -> &'static str {
@@ -3832,6 +3842,27 @@ fn source_diversity_stats(urls: &[String], registry: &Registry, now: u64) -> Sou
             .transport_evidence
             .entry(source_transport_evidence_bucket(record))
             .or_default() += 1;
+
+        let lenses = record
+            .and_then(|value| value.get("search_lenses_last_run"))
+            .and_then(Value::as_array);
+        let mut unique_lenses = HashSet::new();
+        if let Some(lenses) = lenses {
+            for lens in lenses.iter().filter_map(Value::as_str) {
+                if let Some(name) = SEARCH_QUERY_SET_NAMES.iter().copied().find(|name| *name == lens)
+                {
+                    unique_lenses.insert(name);
+                }
+            }
+        }
+        if unique_lenses.is_empty() {
+            stats.sources_without_search_lens_evidence += 1;
+        } else {
+            stats.sources_with_search_lens_evidence += 1;
+            for lens in unique_lenses {
+                *stats.search_lenses.entry(lens).or_default() += 1;
+            }
+        }
     }
 
     stats
@@ -5072,6 +5103,18 @@ mod tests {
                     Value::from(reachable),
                 );
             }
+            match index {
+                0 => registry.record_search_lens_evidence(
+                    &url,
+                    &[
+                        "protocol".to_string(),
+                        "sources".to_string(),
+                        "protocol".to_string(),
+                    ],
+                ),
+                1 => registry.record_search_lens_evidence(&url, &["chinese".to_string()]),
+                _ => {}
+            }
             if index == 3 {
                 registry
                     .sources_mut()
@@ -5096,6 +5139,11 @@ mod tests {
         assert_eq!(stats.transport_evidence.get("insufficient"), Some(&1));
         assert_eq!(stats.transport_evidence.get("low"), Some(&1));
         assert_eq!(stats.transport_evidence.get("unmeasured"), Some(&1));
+        assert_eq!(stats.sources_with_search_lens_evidence, 2);
+        assert_eq!(stats.sources_without_search_lens_evidence, 2);
+        assert_eq!(stats.search_lenses.get("protocol"), Some(&1));
+        assert_eq!(stats.search_lenses.get("sources"), Some(&1));
+        assert_eq!(stats.search_lenses.get("chinese"), Some(&1));
         assert_eq!(
             format_count_summary(&stats.registry_age),
             "7_30d:1,over_30d:1,under_7d:1,unknown:1"
