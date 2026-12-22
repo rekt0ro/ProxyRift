@@ -2606,7 +2606,7 @@ mod tests {
         let small_scores = (0..20).map(|index| index as f64).collect::<Vec<_>>();
         assert!(super::ranking_utility_metrics(&small_labels, &small_scores).is_none());
 
-        let balanced_labels = (0..MIN_TEST_ROWS)
+        let balanced_labels = (0..super::MIN_TEST_ROWS)
             .map(|index| index.is_multiple_of(2))
             .collect::<Vec<_>>();
         let balanced_scores = (0..MIN_TEST_ROWS)
