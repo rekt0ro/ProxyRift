@@ -143,4 +143,3 @@ mod log_tests {
         assert!(!verbose.contains("proxy.example"));
     }
 }
-
