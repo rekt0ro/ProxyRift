@@ -1382,7 +1382,7 @@ async fn write_observation_v2_and_adapt_rows(
         Err(error) => {
             log_observation_v2_fallback(
                 "Observation capture disabled because the system clock is unavailable",
-                &error,
+                &error.to_string(),
             );
             return None;
         }
@@ -1553,7 +1553,7 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(precheck_record);
 
         if let Some(evidence) = precheck_observation_evidence.get(config) {
-            if append_light_probe_attempt_observations(
+            if let Err(error) = append_light_probe_attempt_observations(
                 &store,
                 &mut records,
                 config,
@@ -1658,7 +1658,7 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(stability_record);
 
         if let Some(evidence) = stability_observation_evidence.get(config) {
-            if append_light_probe_attempt_observations(
+            if let Err(error) = append_light_probe_attempt_observations(
                 &store,
                 &mut records,
                 config,
@@ -1721,7 +1721,7 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(stream_record);
 
         if let Some(evidence) = stream_observation_evidence.get(config) {
-            if append_light_probe_attempt_observations(
+            if let Err(error) = append_light_probe_attempt_observations(
                 &store,
                 &mut records,
                 config,
@@ -1788,7 +1788,7 @@ async fn write_observation_v2_and_adapt_rows(
         records.push(reconnect_record);
 
         if let Some(evidence) = strict_evidence {
-            if append_light_probe_attempt_observations(
+            if let Err(error) = append_light_probe_attempt_observations(
                 &store,
                 &mut records,
                 config,
