@@ -281,6 +281,7 @@ pub struct ObservationMetadata {
     pub target_count: Option<u32>,
     pub target_success_count: Option<u32>,
     pub speed_prior_score: Option<f64>,
+    pub speed_prior_available: Option<bool>,
 }
 
 pub struct ObservationKey {
@@ -447,6 +448,7 @@ impl ObservationKey {
             target_count: metadata.target_count,
             target_success_count: metadata.target_success_count,
             speed_prior_score: metadata.speed_prior_score,
+            speed_prior_available: metadata.speed_prior_available,
             run_id,
             observed_at: input.observed_at,
             attempt_index: input.attempt_index,
@@ -530,6 +532,8 @@ pub struct ObservationRecord {
     pub target_success_count: Option<u32>,
     #[serde(default)]
     pub speed_prior_score: Option<f64>,
+    #[serde(default)]
+    pub speed_prior_available: Option<bool>,
     pub run_id: Option<String>,
     pub observed_at: u64,
     pub attempt_index: u32,
@@ -602,10 +606,17 @@ impl ObservationRecord {
                 append_optional_str(&mut identity, vantage.software_version.as_deref());
             }
         }
-        if self.endpoint_fingerprint.is_some() || self.speed_prior_score.is_some() {
+        if self.endpoint_fingerprint.is_some()
+            || self.speed_prior_score.is_some()
+            || self.speed_prior_available.is_some()
+        {
             append_component(&mut identity, b"observation_metadata_v2");
             append_optional_str(&mut identity, self.endpoint_fingerprint.as_deref());
             append_optional_f64(&mut identity, self.speed_prior_score);
+            append_optional_u64(
+                &mut identity,
+                self.speed_prior_available.map(u64::from),
+            );
         }
         append_component(
             &mut identity,
@@ -706,8 +717,9 @@ impl ObservationRecord {
         if self
             .speed_prior_score
             .is_some_and(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
+            || self.speed_prior_score.is_some() != self.speed_prior_available.is_some()
         {
-            return Err("Observation speed-prior score must be finite and between 0 and 1".to_string());
+            return Err("Observation speed-prior score and availability metadata are inconsistent".to_string());
         }
         for (name, value) in [
             ("median latency", self.median_latency_ms),
@@ -1477,7 +1489,7 @@ pub fn key_scoped_store_path(
 pub struct ObservationStore {
     key: ObservationKey,
     path: PathBuf,
-    speed_prior_scores: HashMap<String, f64>,
+    speed_prior_scores: HashMap<String, (f64, bool)>,
 }
 
 impl ObservationStore {
@@ -1499,9 +1511,9 @@ impl ObservationStore {
 
     pub fn set_speed_prior_scores(
         &mut self,
-        scores: HashMap<String, f64>,
+        scores: HashMap<String, (f64, bool)>,
     ) -> Result<(), String> {
-        if scores.iter().any(|(fingerprint, score)| {
+        if scores.iter().any(|(fingerprint, (score, _))| {
             !is_hex(fingerprint, 64)
                 || !score.is_finite()
                 || !(0.0..=1.0).contains(score)
@@ -1518,7 +1530,12 @@ impl ObservationStore {
         mut metadata: ObservationMetadata,
     ) -> ObservationMetadata {
         if metadata.speed_prior_score.is_none() {
-            metadata.speed_prior_score = self.speed_prior_scores.get(candidate_fingerprint).copied();
+            if let Some((score, available)) = self.speed_prior_scores.get(candidate_fingerprint) {
+                metadata.speed_prior_score = Some(*score);
+                metadata.speed_prior_available = Some(*available);
+            }
+        } else if metadata.speed_prior_available.is_none() {
+            metadata.speed_prior_available = Some(true);
         }
         metadata
     }
