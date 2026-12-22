@@ -1346,11 +1346,12 @@ async fn write_observation_v2_and_adapt_rows(
     stability_verified: &HashMap<String, ProxyMetrics>,
     stream_tested: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
+    speed_ranking_scores: &SpeedRankingScores,
 ) -> Option<Vec<TrainingRow>> {
     let base_path =
         Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
             .join("observations-v2.jsonl");
-    let store = match ObservationStore::from_env(&base_path) {
+    let mut store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => return None,
         Err(_) => {
@@ -1403,6 +1404,7 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
         .chain(strict_observation_evidence.keys())
+        .chain(consumer_compatibility_results.iter().map(|(config, _)| config))
     {
         if seen_candidates.insert(config.clone()) {
             candidate_order.push(config.clone());
@@ -1410,6 +1412,20 @@ async fn write_observation_v2_and_adapt_rows(
                 break;
             }
         }
+    }
+
+    let speed_prior_scores = candidate_order
+        .iter()
+        .map(|config| {
+            (
+                store.key().candidate_fingerprint(config),
+                speed_ranking_scores.score(config),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    if let Err(error) = store.set_speed_prior_scores(speed_prior_scores) {
+        println!("[WARN] [Observation V2] Could not attach historical speed-prior scores: {error}");
+        return None;
     }
 
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
@@ -1891,6 +1907,7 @@ async fn persist_light_result(
     transfer_verified: &HashMap<String, ProxyMetrics>,
     stream_tested: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
+    speed_ranking_scores: &SpeedRankingScores,
 ) -> Result<(), String> {
     write_light_lines(output, selected)?;
     let v2_training_rows = write_observation_v2_and_adapt_rows(
@@ -1910,6 +1927,7 @@ async fn persist_light_result(
         stability_verified,
         stream_tested,
         stream_verified,
+        speed_ranking_scores,
     )
     .await;
     persist_light_training_data(
@@ -6381,6 +6399,7 @@ async fn main() -> Result<(), String> {
         &transfer_verified,
         &stream_tested,
         &stream_verified,
+        &speed_ranking_scores,
     )
     .await?;
     let mut fully_validated = HashSet::new();
