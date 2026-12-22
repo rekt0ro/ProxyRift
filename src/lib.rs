@@ -1,10 +1,10 @@
 pub mod backend;
 pub mod clash;
-pub mod speed_ranking;
 pub mod light_training;
 pub mod observation_v2;
 pub mod singbox;
 pub mod source_discovery;
+pub mod speed_ranking;
 pub mod validator;
 
 use std::sync::OnceLock;
