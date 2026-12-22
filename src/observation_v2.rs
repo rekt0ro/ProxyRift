@@ -2420,6 +2420,10 @@ mod tests {
                 ObservationStage::TransportReachability,
                 "transport_reachability",
             ),
+            (
+                ObservationStage::LightConsumerCompatibility,
+                "light_consumer_compatibility",
+            ),
             (ObservationStage::StrictValidation, "strict_validation"),
             (ObservationStage::Reconnect, "reconnect"),
             (

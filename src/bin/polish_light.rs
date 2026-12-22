@@ -9147,11 +9147,22 @@ mod tests {
             target_unavailable,
             unavailable_not_tested,
         ]);
-        assert_eq!(store.append(all_records, now).unwrap(), 21);
+        assert_eq!(store.append(all_records, now).unwrap(), 22);
 
         let stored = store.read(now).unwrap();
-        assert_eq!(stored.len(), 21);
+        assert_eq!(stored.len(), 22);
         proxyrift::observation_v2::validate_stage_transitions(&stored).unwrap();
+        let stored_consumer_compatibility = stored
+            .iter()
+            .find(|record| {
+                record.stage == ObservationStage::LightConsumerCompatibility
+                    && record.attempt_index == 0
+            })
+            .unwrap();
+        assert_eq!(stored_consumer_compatibility.outcome, ObservationOutcome::Pass);
+        assert_eq!(stored_consumer_compatibility.evidence_kind, None);
+        assert_eq!(stored_consumer_compatibility.probe_profile, None);
+        assert_eq!(stored_consumer_compatibility.target_count, None);
         let precheck_record = stored
             .iter()
             .find(|record| {
