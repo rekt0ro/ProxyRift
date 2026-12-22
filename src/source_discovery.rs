@@ -6040,7 +6040,12 @@ mod tests {
 
         assert_eq!(summary.recovery_attempts.reversible_quarantine_checked, 2);
         assert_eq!(summary.recovery_attempts.reversible_quarantine_recovered, 1);
-        assert_eq!(summary.recovery_attempts.reversible_quarantine_not_recovered, 1);
+        assert_eq!(
+            summary
+                .recovery_attempts
+                .reversible_quarantine_not_recovered,
+            1
+        );
         assert_eq!(summary.recovery_attempts.retired_sources_checked, 1);
         assert_eq!(summary.recovery_attempts.retired_sources_reactivated, 1);
         assert_eq!(summary.recovery_attempts.retired_sources_not_reactivated, 0);
@@ -6052,7 +6057,10 @@ mod tests {
             .sources()
             .get(&retired.url)
             .expect("retired source record");
-        assert_eq!(super::source_quarantine_reason(retired_record, retry_at), None);
+        assert_eq!(
+            super::source_quarantine_reason(retired_record, retry_at),
+            None
+        );
         assert_ne!(
             retired_record.get("permanently_failed"),
             Some(&Value::Bool(true))
@@ -6068,7 +6076,9 @@ mod tests {
             None
         );
         assert_eq!(
-            recovered_record.get("failure_streak").and_then(Value::as_u64),
+            recovered_record
+                .get("failure_streak")
+                .and_then(Value::as_u64),
             Some(0)
         );
 
