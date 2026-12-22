@@ -6,8 +6,8 @@ use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub const MODEL_VERSION: &str = "ml-intelligence-v2.1.0";
-pub const FEATURE_SCHEMA_VERSION: u32 = 1;
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.2.0";
+pub const FEATURE_SCHEMA_VERSION: u32 = 2;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
 pub const MIN_TEST_ROWS: usize = 40;
@@ -152,23 +152,29 @@ fn feature_vector(record: &ObservationRecord) -> Vec<f64> {
         TARGET_PROFILES,
         &mut output,
     );
+    output.push(record.speed_prior_score.unwrap_or(0.0));
+    output.push(binary(record.speed_prior_score.is_some()));
     output
 }
 
 fn feature_names() -> Vec<String> {
-    feature_specs()
+    let mut names = feature_specs()
         .into_iter()
         .flat_map(|(name, categories)| {
             categories
                 .iter()
                 .map(move |category| format!("{name}={category}"))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    names.push("speed_prior_score".to_string());
+    names.push("speed_prior_available".to_string());
+    names
 }
 
 #[derive(Clone, Debug)]
 struct Sample {
     candidate: String,
+    endpoint: Option<String>,
     source: Option<String>,
     target: Option<String>,
     run_id: Option<String>,
@@ -179,11 +185,16 @@ struct Sample {
     backend: String,
     transport: String,
     country: Option<String>,
+    region: Option<String>,
+    asn: Option<String>,
+    network_type: Option<String>,
+    speed_prior_score: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
 struct RegressionSample {
     candidate: String,
+    endpoint: Option<String>,
     source: Option<String>,
     target: Option<String>,
     run_id: Option<String>,
@@ -192,12 +203,14 @@ struct RegressionSample {
     value: f64,
     target_log: f64,
     protocol: String,
+    speed_prior_score: Option<f64>,
 }
 
 trait GroupedRow: Clone {
     fn candidate(&self) -> &str;
     fn source(&self) -> Option<&str>;
     fn target(&self) -> Option<&str>;
+    fn endpoint(&self) -> Option<&str>;
     fn run_id(&self) -> Option<&str>;
     fn observed_at(&self) -> u64;
 }
@@ -211,6 +224,9 @@ impl GroupedRow for Sample {
     }
     fn target(&self) -> Option<&str> {
         self.target.as_deref()
+    }
+    fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
     fn run_id(&self) -> Option<&str> {
         self.run_id.as_deref()
@@ -229,6 +245,9 @@ impl GroupedRow for RegressionSample {
     }
     fn target(&self) -> Option<&str> {
         self.target.as_deref()
+    }
+    fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
     fn run_id(&self) -> Option<&str> {
         self.run_id.as_deref()
@@ -281,6 +300,8 @@ pub struct SplitSummary {
     pub source_overlapping_or_missing_test_rows: usize,
     pub target_disjoint_test_rows: usize,
     pub target_overlapping_or_missing_test_rows: usize,
+    pub endpoint_disjoint_test_rows: usize,
+    pub endpoint_overlapping_or_missing_test_rows: usize,
     pub cross_partition_run_rows_excluded: usize,
     pub run_groups_disjoint: bool,
     pub train_sources: usize,
@@ -303,6 +324,7 @@ struct Split<T> {
     test: Vec<T>,
     source_disjoint_test: Vec<T>,
     target_disjoint_test: Vec<T>,
+    endpoint_disjoint_test: Vec<T>,
     summary: SplitSummary,
 }
 
@@ -338,6 +360,24 @@ fn time_bound<T: GroupedRow>(rows: &[T], percent: usize) -> Option<u64> {
     times.get(index).copied()
 }
 
+fn latest_per_candidate<T: GroupedRow>(rows: Vec<T>) -> Vec<T> {
+    let mut latest = HashMap::<String, T>::new();
+    for row in rows {
+        let candidate = row.candidate().to_string();
+        let replace = latest.get(&candidate).is_none_or(|previous| {
+            row.observed_at() > previous.observed_at()
+                || (row.observed_at() == previous.observed_at()
+                    && row.run_id().unwrap_or_default() > previous.run_id().unwrap_or_default())
+        });
+        if replace {
+            latest.insert(candidate, row);
+        }
+    }
+    let mut output = latest.into_values().collect::<Vec<_>>();
+    output.sort_by(|left, right| left.candidate().cmp(right.candidate()));
+    output
+}
+
 fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
     let empty = || Split {
         train: Vec::new(),
@@ -345,6 +385,7 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         test: Vec::new(),
         source_disjoint_test: Vec::new(),
         target_disjoint_test: Vec::new(),
+        endpoint_disjoint_test: Vec::new(),
         summary: SplitSummary::default(),
     };
     let Some(train_cutoff) = time_bound(rows, 60) else {
@@ -427,6 +468,10 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
             .is_none_or(|run| !overlapping_runs.contains(run))
     });
 
+    train = latest_per_candidate(train);
+    calibration = latest_per_candidate(calibration);
+    test = latest_per_candidate(test);
+
     let known_training_sources = train
         .iter()
         .chain(calibration.iter())
@@ -450,6 +495,19 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         .filter(|row| {
             row.target()
                 .is_some_and(|target| !known_training_targets.contains(target))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let known_training_endpoints = train
+        .iter()
+        .chain(calibration.iter())
+        .filter_map(|row| row.endpoint())
+        .collect::<HashSet<_>>();
+    let endpoint_disjoint_test = test
+        .iter()
+        .filter(|row| {
+            row.endpoint()
+                .is_some_and(|endpoint| !known_training_endpoints.contains(endpoint))
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -485,6 +543,10 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         target_overlapping_or_missing_test_rows: test
             .len()
             .saturating_sub(target_disjoint_test.len()),
+        endpoint_disjoint_test_rows: endpoint_disjoint_test.len(),
+        endpoint_overlapping_or_missing_test_rows: test
+            .len()
+            .saturating_sub(endpoint_disjoint_test.len()),
         cross_partition_run_rows_excluded,
         run_groups_disjoint: true,
         train_sources: unique_sources(&train),
@@ -506,6 +568,7 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
         test,
         source_disjoint_test,
         target_disjoint_test,
+        endpoint_disjoint_test,
         summary,
     }
 }
@@ -659,6 +722,7 @@ fn build_classifier_samples(
         }
         samples.push(Sample {
             candidate: record.candidate_fingerprint.clone(),
+            endpoint: record.endpoint_fingerprint.clone(),
             source: record.source_fingerprint.clone(),
             target: record.target_fingerprint.clone(),
             run_id: record.run_id.clone(),
@@ -672,6 +736,20 @@ fn build_classifier_samples(
                 .probe_vantage
                 .as_ref()
                 .and_then(|vantage| vantage.country_code.clone()),
+            region: record
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.region_code.clone()),
+            asn: record
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.asn.clone()),
+            network_type: record
+                .probe_vantage
+                .as_ref()
+                .and_then(|vantage| vantage.network_type.as_ref())
+                .and_then(enum_name),
+            speed_prior_score: record.speed_prior_score,
         });
     }
     audit.finish(&candidates, &sources, &runs);
@@ -734,6 +812,15 @@ pub struct ClassifierModelArtifact {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RankingUtilityMetrics {
+    pub samples: usize,
+    pub positives: usize,
+    pub negatives: usize,
+    pub precision_at_top_10_percent: f64,
+    pub lift_at_top_10_percent: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SubgroupMetrics {
     pub dimension: String,
     pub group: String,
@@ -754,6 +841,10 @@ pub struct ClassifierTaskReport {
     pub source_prior_metrics: Option<ClassificationMetrics>,
     pub source_disjoint_holdout_metrics: Option<ClassificationMetrics>,
     pub target_disjoint_holdout_metrics: Option<ClassificationMetrics>,
+    pub endpoint_disjoint_holdout_metrics: Option<ClassificationMetrics>,
+    pub model_top_10_percent_metrics: Option<RankingUtilityMetrics>,
+    pub speed_prior_top_10_percent_metrics: Option<RankingUtilityMetrics>,
+    pub beats_speed_prior_at_top_10_percent: Option<bool>,
     pub subgroup_metrics: Vec<SubgroupMetrics>,
     pub beats_protocol_prior: Option<bool>,
     pub beats_source_prior: Option<bool>,
@@ -1050,6 +1141,9 @@ fn subgroup_reports(samples: &[Sample], probabilities: &[f64]) -> Vec<SubgroupMe
             ("backend", Some(sample.backend.as_str())),
             ("transport", Some(sample.transport.as_str())),
             ("country", sample.country.as_deref()),
+            ("region", sample.region.as_deref()),
+            ("asn", sample.asn.as_deref()),
+            ("network_type", sample.network_type.as_deref()),
         ] {
             if let Some(value) = value {
                 groups
@@ -1243,6 +1337,8 @@ pub struct RegressionMetrics {
     pub source_mean_baseline_rmse: f64,
     pub model_top_10_percent_lift: Option<f64>,
     pub protocol_prior_top_10_percent_lift: Option<f64>,
+    pub model_top_10_percent_lift_on_speed_prior_cohort: Option<f64>,
+    pub speed_prior_top_10_percent_lift: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1274,8 +1370,10 @@ pub struct RegressionTaskReport {
     pub holdout_metrics: Option<RegressionMetrics>,
     pub source_disjoint_holdout_rows: usize,
     pub target_disjoint_holdout_rows: usize,
+    pub endpoint_disjoint_holdout_rows: usize,
     pub source_disjoint_holdout_metrics: Option<RegressionMetrics>,
     pub target_disjoint_holdout_metrics: Option<RegressionMetrics>,
+    pub endpoint_disjoint_holdout_metrics: Option<RegressionMetrics>,
     pub beats_protocol_prior: Option<bool>,
     pub beats_source_prior: Option<bool>,
 }
@@ -1383,6 +1481,7 @@ fn build_regression_samples(
         audit.positive_samples += 1;
         samples.push(RegressionSample {
             candidate: record.candidate_fingerprint.clone(),
+            endpoint: record.endpoint_fingerprint.clone(),
             source: record.source_fingerprint.clone(),
             target: record.target_fingerprint.clone(),
             run_id: record.run_id.clone(),
@@ -1391,6 +1490,7 @@ fn build_regression_samples(
             value,
             target_log: value.ln_1p(),
             protocol: protocol_name(record),
+            speed_prior_score: record.speed_prior_score,
         });
     }
     audit.finish(&candidates, &sources, &runs);
