@@ -100,6 +100,7 @@ fn median(values: &[f64]) -> Option<f64> {
 #[derive(Clone, Debug, Default)]
 pub struct SpeedRankingScores {
     scores: HashMap<String, f64>,
+    history_covered: HashSet<String>,
     training_rows: usize,
     model_report: Value,
 }
@@ -126,7 +127,19 @@ impl SpeedRankingScores {
         let family_history = speed_history_by_key(&observations, |row| row.family.clone());
 
         let mut scores = HashMap::with_capacity(candidates.len());
+        let mut history_covered = HashSet::with_capacity(candidates.len());
         for config in candidates {
+            let fingerprint = candidate_fingerprint(config);
+            let family = feature_signature(&config_feature_vector(config));
+            if exact_history
+                .get(&fingerprint)
+                .is_some_and(|history| history.count > 0)
+                || family_history
+                    .get(&family)
+                    .is_some_and(|history| history.count >= 3)
+            {
+                history_covered.insert(config.clone());
+            }
             let predicted = historical_speed_prediction(
                 config,
                 &exact_history,
@@ -166,6 +179,7 @@ impl SpeedRankingScores {
             "target": "log(stream_throughput_kbps)",
             "target_unit": "kbps",
             "speed_samples": observations.len(),
+            "history_covered_candidates": history_covered.len(),
             "unique_candidates": observations.iter().map(|row| row.fingerprint.as_str()).collect::<HashSet<_>>().len(),
             "unique_timestamps": observations.iter().map(|row| row.observed_at).collect::<HashSet<_>>().len(),
             "candidate_count": candidate_count,
@@ -175,6 +189,7 @@ impl SpeedRankingScores {
 
         let result = Self {
             scores,
+            history_covered,
             training_rows: observations.len(),
             model_report,
         };
@@ -205,6 +220,7 @@ impl SpeedRankingScores {
         }
         let result = Self {
             scores,
+            history_covered: HashSet::new(),
             training_rows: 0,
             model_report: serde_json::json!({
                 "ranking_strategy": "neutral_default",
@@ -237,6 +253,7 @@ impl SpeedRankingScores {
             "feature_count": STRUCTURAL_FEATURE_COUNT,
             "model_report": self.model_report,
             "scores": self.scores,
+            "history_covered_candidates": self.history_covered,
         });
         let body = serde_json::to_vec(&payload)
             .map_err(|error| format!("failed to serialize speed-ranking scores: {error}"))?;
@@ -294,8 +311,18 @@ impl SpeedRankingScores {
             ));
         }
 
+        let history_covered = value
+            .get("history_covered_candidates")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+
         Ok(Self {
             scores,
+            history_covered,
             training_rows,
             model_report,
         })
@@ -307,6 +334,10 @@ impl SpeedRankingScores {
             .copied()
             .unwrap_or(DEFAULT_SCORE)
             .clamp(MIN_SCORE, MAX_SCORE)
+    }
+
+    pub fn has_candidate_history(&self, config: &str) -> bool {
+        self.history_covered.contains(config)
     }
 
     pub fn len(&self) -> usize {
