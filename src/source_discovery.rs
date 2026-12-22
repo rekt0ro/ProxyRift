@@ -5870,14 +5870,10 @@ mod tests {
         let before_cooldown = 2 + RETIRED_SOURCE_COOLDOWN_SECS - 1;
         let not_yet_recoverable =
             select_known_refresh_candidates(&discovered, &registry, before_cooldown);
-        assert!(select_active_sources(
-            &registry,
-            &[],
-            &not_yet_recoverable,
-            before_cooldown,
-            1
-        )
-        .is_empty());
+        assert!(
+            select_active_sources(&registry, &[], &not_yet_recoverable, before_cooldown, 1)
+                .is_empty()
+        );
 
         let retry_at = 2 + RETIRED_SOURCE_COOLDOWN_SECS + 1;
         let recoverable = select_known_refresh_candidates(&discovered, &registry, retry_at);
@@ -5911,10 +5907,7 @@ mod tests {
             ),
             Some("not_found")
         );
-        assert_ne!(
-            current.get("permanently_failed"),
-            Some(&Value::Bool(true))
-        );
+        assert_ne!(current.get("permanently_failed"), Some(&Value::Bool(true)));
     }
 
     #[test]
