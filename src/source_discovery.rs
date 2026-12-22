@@ -3849,7 +3849,10 @@ fn source_diversity_stats(urls: &[String], registry: &Registry, now: u64) -> Sou
         let mut unique_lenses = HashSet::new();
         if let Some(lenses) = lenses {
             for lens in lenses.iter().filter_map(Value::as_str) {
-                if let Some(name) = SEARCH_QUERY_SET_NAMES.iter().copied().find(|name| *name == lens)
+                if let Some(name) = SEARCH_QUERY_SET_NAMES
+                    .iter()
+                    .copied()
+                    .find(|name| *name == lens)
                 {
                     unique_lenses.insert(name);
                 }
