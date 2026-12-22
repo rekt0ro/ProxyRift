@@ -100,6 +100,7 @@ def _latest_previous_artifact(
     repository: str,
     token: str,
     current_run_id: int,
+    branch: str,
     now: float,
 ) -> dict[str, object] | None:
     cutoff = now - RETENTION_SECONDS
@@ -130,7 +131,7 @@ def _latest_previous_artifact(
             if (
                 artifact_run_id != workflow_run_id
                 or artifact_run_id >= current_run_id
-                or workflow_run.get("head_branch") != "main"
+                or workflow_run.get("head_branch") != branch
                 or repository_id != head_repository_id
                 or created_at < cutoff
                 or size <= 0
@@ -163,8 +164,9 @@ def _extract_store(payload: bytes, key_id: str) -> bytes:
 
 def restore(environ: dict[str, str] | None = None, now: float | None = None) -> int:
     env = os.environ if environ is None else environ
-    if env.get("GITHUB_REF_NAME") != "main":
-        print("[INFO] [Observation V2] Restore skipped outside the main Update Configs branch.")
+    branch = env.get("GITHUB_REF_NAME", "")
+    if branch not in {"main", "test"}:
+        print("[INFO] [Observation V2] Restore skipped outside the allowlisted main/test branches.")
         return 0
     token = env.get("GH_TOKEN", "")
     repository = env.get("GITHUB_REPOSITORY", "")
@@ -192,6 +194,7 @@ def restore(environ: dict[str, str] | None = None, now: float | None = None) -> 
             repository,
             token,
             current_run_id,
+            branch,
             time.time() if now is None else now,
         )
         if artifact is None:
