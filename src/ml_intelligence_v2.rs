@@ -2389,16 +2389,30 @@ mod tests {
         let config = format!("vless://user@stable-node-{index}.example:443?type=tcp&security=tls");
         let source = format!("stable-source-{index}");
         let target = format!("https://stable-target-{index}.example/check");
-        let (probe_profile, bytes_transferred, throughput_kbps, duration_ms) =
-            if stage == ObservationStage::SustainedStream9MiB {
-                (
+        let (probe_profile, target_profile, bytes_transferred, throughput_kbps, duration_ms) =
+            match stage {
+                ObservationStage::SustainedStream9MiB => (
                     ProbeProfile::SustainedStream9MiB,
+                    TargetProfile::SustainedStreamTargetPool,
                     passed.then_some(NINE_MIB_BYTES),
                     passed.then_some(12_000.0),
                     passed.then_some(4_000.0),
-                )
-            } else {
-                (ProbeProfile::Reconnect, None, None, None)
+                ),
+                ObservationStage::Reconnect => (
+                    ProbeProfile::Reconnect,
+                    TargetProfile::SustainedStreamTargetPool,
+                    None,
+                    None,
+                    None,
+                ),
+                ObservationStage::StrictValidation => (
+                    ProbeProfile::HttpHandshake204,
+                    TargetProfile::HttpHandshakePrimary,
+                    None,
+                    None,
+                    None,
+                ),
+                _ => unreachable!(),
             };
         key.create_record_with_metadata(
             ObservationInput {
@@ -2419,12 +2433,12 @@ mod tests {
                 } else {
                     ObservationOutcome::Fail
                 },
-                target_profile: TargetProfile::SustainedStreamTargetPool,
+                target_profile,
                 target_health: TargetHealth::Healthy,
                 backend: Some(Backend::SingBox),
                 failure_category: if passed { None } else { failure_category },
                 attempts: 1,
-                successes: u32::from(passed),
+                successes: if passed { 1 } else { 0 },
                 median_latency_ms: Some(80.0),
                 jitter_ms: Some(4.0),
                 throughput_kbps,
