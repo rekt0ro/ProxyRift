@@ -15,9 +15,9 @@ pub const FEATURE_COUNT: usize = 19;
 
 const MAX_ROWS: usize = 50_000;
 const RETENTION_SECS: u64 = 3 * 24 * 60 * 60;
-const MIN_ROWS_FOR_SPEED_MODEL: usize = 60;
-const MIN_UNIQUE_RUNS_FOR_SPEED_MODEL: usize = 6;
-const MIN_UNIQUE_CANDIDATES_FOR_SPEED_MODEL: usize = 40;
+const MIN_ROWS_FOR_SPEED_HISTORY: usize = 60;
+const MIN_UNIQUE_RUNS_FOR_SPEED_HISTORY: usize = 6;
+const MIN_UNIQUE_CANDIDATES_FOR_SPEED_HISTORY: usize = 40;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DatasetStats {
@@ -36,18 +36,18 @@ pub struct DatasetStats {
 }
 
 impl DatasetStats {
-    pub fn speed_model_ready(&self) -> bool {
-        self.rows >= MIN_ROWS_FOR_SPEED_MODEL
-            && self.unique_runs >= MIN_UNIQUE_RUNS_FOR_SPEED_MODEL
-            && self.unique_candidates >= MIN_UNIQUE_CANDIDATES_FOR_SPEED_MODEL
+    pub fn speed_history_ready(&self) -> bool {
+        self.rows >= MIN_ROWS_FOR_SPEED_HISTORY
+            && self.unique_runs >= MIN_UNIQUE_RUNS_FOR_SPEED_HISTORY
+            && self.unique_candidates >= MIN_UNIQUE_CANDIDATES_FOR_SPEED_HISTORY
     }
 
     pub fn strict_model_ready(&self) -> bool {
-        self.speed_model_ready()
+        self.speed_history_ready()
     }
 
     pub fn end_to_end_model_ready(&self) -> bool {
-        self.speed_model_ready()
+        self.speed_history_ready()
     }
 }
 
@@ -158,7 +158,7 @@ fn ordered_stored_values(by_id: BTreeMap<String, Value>) -> Vec<Value> {
 
 pub(crate) fn load_compatible_rows_for_training(path: &str) -> Result<Vec<Value>, String> {
     File::open(path)
-        .map_err(|error| format!("failed to open LightGBM training data {path}: {error}"))?;
+        .map_err(|error| format!("failed to open speed history data {path}: {error}"))?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -293,7 +293,7 @@ pub fn write_readiness_report(path: &str, stats: &DatasetStats) -> Result<(), St
     let document = serde_json::json!({
         "schema_version": DATASET_VERSION,
         "feature_extraction_version": FEATURE_EXTRACTION_VERSION,
-        "training_objective": "validated_stream_throughput_regression",
+        "training_objective": "validated_stream_throughput_history",
         "retention_seconds": RETENTION_SECS,
         "dataset": {
             "speed_samples": stats.rows,
@@ -305,10 +305,10 @@ pub fn write_readiness_report(path: &str, stats: &DatasetStats) -> Result<(), St
             "stream_passes": stats.stream_passes,
         },
         "readiness": {
-            "speed_model_ready": stats.speed_model_ready(),
-            "minimum_speed_samples": MIN_ROWS_FOR_SPEED_MODEL,
-            "minimum_unique_runs": MIN_UNIQUE_RUNS_FOR_SPEED_MODEL,
-            "minimum_unique_candidates": MIN_UNIQUE_CANDIDATES_FOR_SPEED_MODEL,
+            "speed_history_ready": stats.speed_history_ready(),
+            "minimum_speed_samples": MIN_ROWS_FOR_SPEED_HISTORY,
+            "minimum_unique_runs": MIN_UNIQUE_RUNS_FOR_SPEED_HISTORY,
+            "minimum_unique_candidates": MIN_UNIQUE_CANDIDATES_FOR_SPEED_HISTORY,
         }
     });
     let body = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
@@ -1094,7 +1094,7 @@ mod tests {
         assert_eq!(stats.strict_passes, 1);
         assert_eq!(stats.transfer_passes, 1);
         assert_eq!(stats.stream_passes, 1);
-        assert!(!stats.speed_model_ready());
+        assert!(!stats.speed_history_ready());
 
         let body = fs::read_to_string(&path).expect("read dataset");
         assert_eq!(body.lines().count(), 1);
@@ -1170,7 +1170,7 @@ mod tests {
             unique_candidates: 40,
             ..super::DatasetStats::default()
         };
-        assert!(!not_ready.speed_model_ready());
+        assert!(!not_ready.speed_history_ready());
 
         let ready = super::DatasetStats {
             rows: 60,
@@ -1178,7 +1178,7 @@ mod tests {
             unique_candidates: 40,
             ..super::DatasetStats::default()
         };
-        assert!(ready.speed_model_ready());
+        assert!(ready.speed_history_ready());
         assert!(ready.strict_model_ready());
         assert!(ready.end_to_end_model_ready());
     }
