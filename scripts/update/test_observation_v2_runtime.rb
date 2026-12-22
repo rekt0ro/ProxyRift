@@ -4,6 +4,7 @@ require "yaml"
 
 update = YAML.load_file(".github/workflows/update.yml")
 collect = update.fetch("jobs").fetch("collect")
+update_status = update.fetch("jobs").fetch("update-status")
 steps = collect.fetch("steps")
 restore_observations = steps.find do |step|
   step["name"] == "Restore prior signed Observation V2 history"
@@ -100,7 +101,7 @@ abort "Observation-only mode must be an explicit, opt-in workflow_dispatch input
     observe["if"] == "${{ inputs.observation_only == true }}"
 abort "Normal collection, cache cleanup and final status must be skipped in observation-only mode" unless
   collect["if"] == "${{ inputs.observation_only != true }}" &&
-    workflow.dig("jobs", "cleanup", "if") == "${{ always() && inputs.observation_only != true }}" &&
+    update.dig("jobs", "cleanup", "if") == "${{ always() && inputs.observation_only != true }}" &&
     update_status["if"] == "${{ always() && inputs.observation_only != true }}"
 abort "Observation-only mode must not have repository write or status permissions" unless
   observe.dig("permissions", "contents") == "read" &&
