@@ -10,14 +10,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from lightgbm_report import (
-    format_count,
-    format_decimal,
-    format_mae_change,
-    format_multiplier,
-    format_score_coverage,
-    nested_value,
-)
+def nested_value(data: Any, dotted_path: str, fallback: str = "n/a") -> str:
+    value = data
+    for key in dotted_path.split("."):
+        if not isinstance(value, dict) or key not in value:
+            return fallback
+        value = value[key]
+    if value is None:
+        return fallback
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def format_count(value: Any) -> str:
+    text = str(value)
+    if not re.fullmatch(r"[0-9]+", text):
+        return text
+    return f"{int(text):,}"
 
 UNKNOWN = "unknown"
 
@@ -47,89 +57,6 @@ def read_json(path: Path) -> Any:
 
 def value(data: Any, dotted_path: str, fallback: str = "n/a") -> str:
     return nested_value(data, dotted_path, fallback)
-
-
-def format_ranking_strategy(strategy: str) -> str:
-    return {
-        "stream_speed_regression": "Speed model",
-        "historical_stream_speed_prior_fallback": "Recent speed estimates",
-    }.get(strategy, "Neutral ranking")
-
-
-def format_percentage(value_text: str) -> str:
-    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value_text):
-        return value_text
-    return f"{float(value_text) * 100:.1f}%"
-
-
-def format_compact_number(value_text: str) -> str:
-    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value_text):
-        return value_text
-    number = float(value_text)
-    return str(int(number)) if number.is_integer() else f"{number:g}"
-
-
-def format_model_decision(accepted: str, reason: str, minimum_lift: str) -> str:
-    if accepted.lower() == "true":
-        return "Active"
-    messages = {
-        "insufficient_speed_samples_or_temporal_coverage": "Not enabled — collecting more recent speed measurements",
-        "insufficient_distinct_timestamps": "Not enabled — not enough separate test runs",
-        "insufficient_unseen_candidate_holdout": "Not enabled — not enough unseen configs to validate",
-        "model_did_not_beat_temporal_speed_baseline": "Not enabled — MAE did not improve on the temporal baseline by at least 1%",
-        "top_20pct_speed_ranking_did_not_improve": "Not enabled — top-20% speed lift did not exceed the baseline",
-        "final_model_fit_failed": "Not enabled — model training failed",
-        "holdout_model_fit_failed": "Not enabled — model training failed",
-    }
-    if reason == "top_20pct_speed_lift_below_minimum":
-        return f"Not enabled — top-20% holdout speed lift did not reach the required {format_multiplier(minimum_lift)} minimum"
-    if reason in messages:
-        return messages[reason]
-    return f"Not evaluated — {reason.replace('_', ' ') or 'no evaluation report'}."
-
-
-def format_model_evaluation(
-    reason: str,
-    model_mae: str,
-    baseline_mae: str,
-    improvement: str,
-    speed_lift: str,
-    speed_samples: str,
-    unique_candidates: str,
-    unique_timestamps: str,
-    train_rows: str,
-    holdout_rows: str,
-    minimum_lift: str,
-) -> str:
-    number = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
-    if all(number.fullmatch(item) for item in (model_mae, baseline_mae, improvement)):
-        return (
-            f"Evaluated — model MAE {format_decimal(model_mae)} vs baseline {format_decimal(baseline_mae)} "
-            f"({format_mae_change(improvement)}); top-20% holdout speed lift {format_multiplier(speed_lift)} "
-            f"(minimum {format_multiplier(minimum_lift)})."
-        )
-    if reason == "insufficient_speed_samples_or_temporal_coverage":
-        return (
-            "Not evaluated — insufficient speed samples or temporal coverage "
-            f"(samples: {format_count(speed_samples)}; candidates: {format_count(unique_candidates)}; "
-            f"timestamps: {format_count(unique_timestamps)})."
-        )
-    if reason == "insufficient_distinct_timestamps":
-        return f"Not evaluated — fewer than two distinct measurement timestamps (found {format_count(unique_timestamps)})."
-    if reason == "insufficient_unseen_candidate_holdout":
-        return (
-            "Not evaluated — insufficient unseen-candidate holdout "
-            f"(train rows: {format_count(train_rows)}; holdout rows: {format_count(holdout_rows)})."
-        )
-    if reason == "model_did_not_beat_temporal_speed_baseline":
-        return "Metrics unavailable, but the artifact reports that the model did not beat the temporal baseline."
-    if reason == "top_20pct_speed_lift_below_minimum":
-        return "Metrics unavailable, but the artifact reports that the top-20% holdout speed lift did not reach the required minimum."
-    if reason == "top_20pct_speed_ranking_did_not_improve":
-        return "Metrics unavailable, but the artifact reports that the top-20% speed ranking did not improve."
-    if reason in ("final_model_fit_failed", "holdout_model_fit_failed"):
-        return "Not evaluated — model fitting failed."
-    return f"Not evaluated — {reason.replace('_', ' ') or 'no evaluation report'}."
 
 
 def parse_timestamp(text: Any) -> int | None:
@@ -243,32 +170,24 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     all_count = count_configs(subscriptions / "all.txt")
     light_count = count_configs(subscriptions / "light.txt")
 
-    score_path = tmp_dir / "lightgbm-scores.json"
+    score_path = tmp_dir / "speed-ranking-scores.json"
     score_doc = read_json(score_path)
     training_stats = read_json(subscriptions / "light-training-stats.json")
     model_report = score_doc.get("model_report", {}) if isinstance(score_doc, dict) else {}
     if not isinstance(model_report, dict):
         model_report = {}
-    trained = str(score_doc.get("trained", False)).lower() if isinstance(score_doc, dict) else "false"
-    raw_strategy = str(model_report.get("ranking_strategy", "neutral_default"))
-    ranking_strategy = "stream_speed_regression" if trained == "true" else raw_strategy
 
-    ml_rows = value(training_stats, "dataset.speed_samples") if training_stats else "n/a"
-    ml_new_rows = value(training_stats, "dataset.new_speed_samples") if training_stats else "n/a"
-    speed_samples = value(score_doc, "model_report.speed_samples", "n/a")
-    unique_candidates = value(score_doc, "model_report.unique_candidates", "n/a")
-    unique_timestamps = value(score_doc, "model_report.unique_timestamps", "n/a")
-    train_rows = value(score_doc, "model_report.train_rows", "n/a")
-    holdout_rows = value(score_doc, "model_report.holdout_rows", "n/a")
-    candidate_count = value(score_doc, "model_report.candidate_count", "n/a")
-    scored_candidate_count = value(score_doc, "model_report.scored_candidate_count", "n/a")
-    model_mae = value(score_doc, "model_report.model_log_mae", "n/a")
-    baseline_mae = value(score_doc, "model_report.baseline_log_mae", "n/a")
-    improvement = value(score_doc, "model_report.relative_mae_improvement", "n/a")
-    speed_lift = value(score_doc, "model_report.top_20pct_speed_lift", "n/a")
-    accepted = value(score_doc, "model_report.accepted", "false")
-    reason = value(score_doc, "model_report.reason", "not_evaluated")
-    minimum_lift = value(score_doc, "model_report.minimum_top_20pct_speed_lift", "1.05")
+    speed_samples = value(score_doc, "model_report.speed_samples")
+    new_speed_samples = value(training_stats, "dataset.new_speed_samples")
+    unique_candidates = value(score_doc, "model_report.unique_candidates")
+    unique_timestamps = value(score_doc, "model_report.unique_timestamps")
+    candidate_count = value(score_doc, "model_report.candidate_count")
+    scored_candidate_count = value(score_doc, "model_report.scored_candidate_count")
+    ranking_strategy = str(model_report.get("ranking_strategy", "neutral_default"))
+    ranking_label = {
+        "historical_speed_prior": "Historical speed prior",
+        "neutral_default": "Neutral ranking",
+    }.get(ranking_strategy, "Neutral ranking")
 
     light_stats = read_json(tmp_dir / "light-stats.json")
     metric_names = (
@@ -341,11 +260,6 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     collect_delta_display = format_delta(collect_elapsed, previous_collect_elapsed)
     light_delta_display = format_delta(light_elapsed, previous_light_elapsed)
 
-    if train_rows.isdigit() and holdout_rows.isdigit() and (int(train_rows) > 0 or int(holdout_rows) > 0):
-        validation_split = f"{format_count(train_rows)} training rows / {format_count(holdout_rows)} holdout rows"
-    else:
-        validation_split = "Not available — validation data requirements were not met"
-
     rows = [
         "# ProxyRift Update",
         "",
@@ -412,16 +326,15 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         "",
         "_New means the candidate was not found in retained validation history or prior Light subscription revisions. Revalidation-expired means it was previously known but had not been fully validated within the last 24 hours. Unseen-family coverage measures diversity of published configs, not candidate age; it is a separate dimension._",
         "",
-        "## Speed ranking (LightGBM)",
+        "## Speed ranking (historical prior)",
         "",
         "| Measure | Result |",
         "|---|---|",
-        f"| Ranking mode | {format_ranking_strategy(ranking_strategy)} |",
-        f"| Candidate score coverage | {format_score_coverage(scored_candidate_count, candidate_count)} |",
-        f"| Recent speed data | {format_count(speed_samples)} speed measurements in the last 72 hours; {format_count(ml_new_rows)} new this run; {format_count(unique_candidates)} candidate identities across {format_count(unique_timestamps)} timestamps |",
-        f"| Temporal validation split | {validation_split} |",
-        f"| Evaluation | {format_model_evaluation(reason, model_mae, baseline_mae, improvement, speed_lift, speed_samples, unique_candidates, unique_timestamps, train_rows, holdout_rows, minimum_lift)} |",
-        f"| Decision | {format_model_decision(accepted, reason, minimum_lift)} |",
+        f"| Ranking method | {ranking_label} |",
+        f"| Candidate score coverage | {format_count(scored_candidate_count)} / {format_count(candidate_count)} |",
+        f"| Recent speed history | {format_count(speed_samples)} validated measurements in the last 72 hours; {format_count(new_speed_samples)} new this run; {format_count(unique_candidates)} candidate identities across {format_count(unique_timestamps)} timestamps |",
+        "| Scoring rule | Exact-candidate history blended with family history; otherwise the recent median is used. |",
+        "| Trained ML model | Not used; scoring is deterministic and implemented in Rust. |",
         "",
         "<details>",
         "<summary>Validation tool versions</summary>",
