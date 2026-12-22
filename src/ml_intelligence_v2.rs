@@ -2377,6 +2377,72 @@ mod tests {
         .unwrap()
     }
 
+    fn make_stability_record(
+        key: &ObservationKey,
+        index: usize,
+        stage: ObservationStage,
+        run_id: &str,
+        observed_at: u64,
+        passed: bool,
+        failure_category: Option<FailureCategory>,
+    ) -> ObservationRecord {
+        let config = format!("vless://user@stable-node-{index}.example:443?type=tcp&security=tls");
+        let source = format!("stable-source-{index}");
+        let target = format!("https://stable-target-{index}.example/check");
+        let (probe_profile, bytes_transferred, throughput_kbps, duration_ms) =
+            if stage == ObservationStage::SustainedStream9MiB {
+                (
+                    ProbeProfile::SustainedStream9MiB,
+                    passed.then_some(NINE_MIB_BYTES),
+                    passed.then_some(12_000.0),
+                    passed.then_some(4_000.0),
+                )
+            } else {
+                (ProbeProfile::Reconnect, None, None, None)
+            };
+        key.create_record_with_metadata(
+            ObservationInput {
+                config: &config,
+                source_identity: Some(&source),
+                target_identity: Some(&target),
+                pipeline_version: Some("2"),
+                validator_version: Some("2.5.0"),
+                model_version: None,
+                target_version: None,
+                probe_profile: Some(probe_profile),
+                run_id: Some(run_id),
+                observed_at,
+                attempt_index: 0,
+                stage,
+                outcome: if passed {
+                    ObservationOutcome::Pass
+                } else {
+                    ObservationOutcome::Fail
+                },
+                target_profile: TargetProfile::SustainedStreamTargetPool,
+                target_health: TargetHealth::Healthy,
+                backend: Some(Backend::SingBox),
+                failure_category: if passed { None } else { failure_category },
+                attempts: 1,
+                successes: u32::from(passed),
+                median_latency_ms: Some(80.0),
+                jitter_ms: Some(4.0),
+                throughput_kbps,
+                bytes_transferred,
+                duration_ms,
+            },
+            ObservationMetadata {
+                evidence_kind: Some(EvidenceKind::DirectProbe),
+                target_count: Some(2),
+                target_success_count: Some(2),
+                speed_prior_score: Some(0.7),
+                speed_prior_available: Some(true),
+                ..ObservationMetadata::default()
+            },
+        )
+        .unwrap()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn make_outcome_record(
         key: &ObservationKey,
@@ -2501,7 +2567,7 @@ mod tests {
         assert_eq!(report.classifiers.len(), 3);
         for task in report.classifiers {
             assert_eq!(task.status, "shadow_ready");
-                assert!(task.split.candidate_groups_disjoint);
+            assert!(task.split.candidate_groups_disjoint);
             assert!(task.split.run_groups_disjoint);
             assert!(task.model.is_some());
             assert!(task.holdout_metrics.is_some());
@@ -2559,6 +2625,118 @@ mod tests {
             true
         );
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
+    }
+
+    #[test]
+    fn stability_labels_require_a_delayed_reconnect_in_a_different_run() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let base = make_stability_record(
+            &key,
+            1,
+            ObservationStage::SustainedStream9MiB,
+            "stable-base-run",
+            now,
+            true,
+            None,
+        );
+        let reconnect = make_stability_record(
+            &key,
+            1,
+            ObservationStage::Reconnect,
+            "stable-followup-run",
+            now + 30 * 60,
+            true,
+            None,
+        );
+        let (samples, audit) = super::build_stability_samples(
+            &[base.clone(), reconnect.clone()],
+            now + 30 * 60,
+        );
+        assert_eq!(samples.len(), 1);
+        assert!(samples[0].label);
+        assert_eq!(samples[0].run_id.as_deref(), Some("stable-followup-run"));
+        assert_eq!(samples[0].secondary_run_id.as_deref(), Some("stable-base-run"));
+        assert_eq!(audit.unique_runs, 2);
+
+        let same_run = make_stability_record(
+            &key,
+            1,
+            ObservationStage::Reconnect,
+            "stable-base-run",
+            now + 30 * 60,
+            true,
+            None,
+        );
+        let (same_run_samples, same_run_audit) =
+            super::build_stability_samples(&[base, same_run], now + 30 * 60);
+        assert!(same_run_samples.is_empty());
+        assert_eq!(
+            same_run_audit
+                .excluded
+                .get("no_matching_25_35_minute_sustained_pass"),
+            Some(&1)
+        );
+    }
+
+    #[test]
+    fn stability_failure_labels_require_healthy_target_and_no_intervening_failure() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let base = make_stability_record(
+            &key,
+            2,
+            ObservationStage::SustainedStream9MiB,
+            "stability-base-run",
+            now,
+            true,
+            None,
+        );
+        let reconnect_failure = make_stability_record(
+            &key,
+            2,
+            ObservationStage::Reconnect,
+            "stability-reconnect-run",
+            now + 30 * 60,
+            false,
+            Some(FailureCategory::ConnectionTimeout),
+        );
+        let (failed_samples, _) = super::build_stability_samples(
+            &[base.clone(), reconnect_failure],
+            now + 30 * 60,
+        );
+        assert_eq!(failed_samples.len(), 1);
+        assert!(!failed_samples[0].label);
+
+        let intervening_failure = make_stability_record(
+            &key,
+            2,
+            ObservationStage::StrictValidation,
+            "stability-intervening-run",
+            now + 15 * 60,
+            false,
+            Some(FailureCategory::HardValidationFailed),
+        );
+        let reconnect_pass = make_stability_record(
+            &key,
+            2,
+            ObservationStage::Reconnect,
+            "stability-later-reconnect-run",
+            now + 30 * 60,
+            true,
+            None,
+        );
+        let (interrupted_samples, interrupted_audit) = super::build_stability_samples(
+            &[base, intervening_failure, reconnect_pass],
+            now + 30 * 60,
+        );
+        assert!(interrupted_samples.is_empty());
+        assert_eq!(
+            interrupted_audit
+                .excluded
+                .get("candidate_failed_before_reconnect"),
+            Some(&1)
+        );
     }
 
     #[test]
@@ -2633,7 +2811,15 @@ mod tests {
             report.phase4_acceptance_status,
             "not_accepted_requires_representative_live_evidence"
         );
-        assert_eq!(report.stability.status, "deferred_no_windowed_labels");
+        assert_eq!(
+            report.stability.status,
+            "not_ready_waiting_for_25_35_minute_followups"
+        );
+        assert_eq!(report.stability_classifier.status, "not_ready");
+        assert_eq!(
+            report.stability_classifier.task,
+            "stability_30m_usability_probability"
+        );
         assert_eq!(
             report.regional_model.status,
             "deferred_insufficient_opt_in_coverage"
