@@ -2602,7 +2602,7 @@ mod tests {
 
     #[test]
     fn matched_speed_prior_metrics_require_minimum_sample_and_class_coverage() {
-        let small_labels = (0..20)
+        let small_labels = (0_usize..20)
             .map(|index| index.is_multiple_of(2))
             .collect::<Vec<_>>();
         let small_scores = (0..20).map(|index| index as f64).collect::<Vec<_>>();
@@ -2755,7 +2755,7 @@ mod tests {
         let key = test_key();
         let base_time = 1_800_000_000;
         let mut records = Vec::new();
-        for index in 0..300 {
+        for index in 0_usize..300 {
             let passed = index.is_multiple_of(2);
             records.push(make_stability_record(
                 &key,
