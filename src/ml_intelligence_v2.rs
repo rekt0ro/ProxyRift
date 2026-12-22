@@ -1433,7 +1433,7 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
             candidate: base.candidate_fingerprint.clone(),
             endpoint: base.endpoint_fingerprint.clone(),
             source: base.source_fingerprint.clone(),
-            target: reconnect.target_fingerprint.clone(),
+            target: base.target_fingerprint.clone(),
             run_id: reconnect.run_id.clone(),
             secondary_run_id: base.run_id.clone(),
             observed_at: base.observed_at,
@@ -2413,7 +2413,18 @@ mod tests {
     ) -> ObservationRecord {
         let config = format!("vless://user@stable-node-{index}.example:443?type=tcp&security=tls");
         let source = format!("stable-source-{index}");
-        let target = format!("https://stable-target-{index}.example/check");
+        let target = match stage {
+            ObservationStage::SustainedStream9MiB => {
+                format!("https://stable-stream-target-{index}.example/check")
+            }
+            ObservationStage::Reconnect => {
+                format!("https://stable-reconnect-target-{index}.example/check")
+            }
+            ObservationStage::StrictValidation => {
+                format!("https://stable-strict-target-{index}.example/check")
+            }
+            _ => unreachable!(),
+        };
         let (probe_profile, target_profile, bytes_transferred, throughput_kbps, duration_ms) =
             match stage {
                 ObservationStage::SustainedStream9MiB => (
@@ -2694,6 +2705,8 @@ mod tests {
             super::build_stability_samples(&[base.clone(), reconnect.clone()], now + 30 * 60);
         assert_eq!(samples.len(), 1);
         assert!(samples[0].label);
+        assert_eq!(samples[0].target, base.target_fingerprint);
+        assert_ne!(samples[0].target, reconnect.target_fingerprint);
         assert_eq!(samples[0].run_id.as_deref(), Some("stable-followup-run"));
         assert_eq!(
             samples[0].secondary_run_id.as_deref(),
