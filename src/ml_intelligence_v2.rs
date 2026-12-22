@@ -1242,7 +1242,7 @@ fn ranking_utility_metrics(labels: &[bool], scores: &[f64]) -> Option<RankingUti
     }
     let positives = labels.iter().filter(|label| **label).count();
     let negatives = labels.len().saturating_sub(positives);
-    if positives == 0 || negatives == 0 {
+    if labels.len() < MIN_TEST_ROWS || positives < 10 || negatives < 10 {
         return None;
     }
     let mut ranked = scores
