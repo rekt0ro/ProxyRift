@@ -429,6 +429,7 @@ jobs:
       - name: Prepare observation environment
         uses: ./.github/actions/prepare-update
         with:
+          save_caches: "false"
           lock_hash: ${{ hashFiles('Cargo.lock') }}
           source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
           runner_os: ${{ runner.os }}
