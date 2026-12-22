@@ -160,7 +160,17 @@ jobs:
           '
 
       - name: Validate Python script syntax
-        run: python3 -m py_compile scripts/*.py scripts/update/*.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import py_compile
+
+          paths = sorted(Path("scripts").glob("*.py")) + sorted(Path("scripts/update").glob("*.py"))
+          if not paths:
+              raise SystemExit("No Python scripts found")
+          for path in paths:
+              py_compile.compile(str(path), doraise=True)
+          PY
 
       - name: Run all Python tests
         shell: bash
