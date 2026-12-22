@@ -4,7 +4,7 @@ use blake2::{digest::consts::U32, Blake2b, Digest};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
-use proxyrift::light_gbm::LightGbmScores;
+use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::observation_v2::{
     Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
     ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
@@ -1822,29 +1822,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         HTTP_HANDSHAKE_TIMEOUT_SECS
     );
 
-    let light_gbm_candidates = ranked_working_configs
+    let speed_ranking_candidates = ranked_working_configs
         .iter()
         .map(|(config, _)| config.clone())
         .collect::<Vec<_>>();
-    let light_gbm = match LightGbmScores::train_and_score(&light_gbm_candidates) {
+    let speed_ranking = match SpeedRankingScores::train_and_score(&speed_ranking_candidates) {
         Ok(scores) => {
             println!(
-                "[INFO] [LightGBM] Post-handshake candidate model | Trained: {} | Candidates: {}",
-                scores.trained(),
-                light_gbm_candidates.len()
+                "[INFO] [Speed ranking] Historical speed prior | Samples: {} | Candidates: {}",
+                scores.training_rows(),
+                speed_ranking_candidates.len()
             );
             scores
         }
         Err(error) => {
-            println!("[WARN] [LightGBM] Candidate ranking unavailable: {error}");
-            LightGbmScores::default()
+            println!("[WARN] [Speed ranking] Candidate ranking unavailable: {error}");
+            SpeedRankingScores::default()
         }
     };
 
     ranked_working_configs.sort_unstable_by(|(config_a, latency_a), (config_b, latency_b)| {
-        light_gbm
+        speed_ranking
             .score(config_b)
-            .total_cmp(&light_gbm.score(config_a))
+            .total_cmp(&speed_ranking.score(config_a))
             .then_with(|| latency_a.cmp(latency_b))
             .then_with(|| config_a.cmp(config_b))
     });
