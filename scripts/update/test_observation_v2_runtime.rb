@@ -95,6 +95,8 @@ observe_evaluator = observe_steps.find do |step|
 end
 dispatch_input = File.read(".github/workflows/update.yml", encoding: "UTF-8")
 build_script = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
+prepare_action = YAML.load_file(".github/actions/prepare-update/action.yml")
+observe_prepare = observe_steps.find { |step| step["name"] == "Prepare observation environment" }
 
 abort "Observation-only mode must be an explicit, opt-in workflow_dispatch input" unless
   dispatch_input.include?("observation_only:") &&
@@ -126,6 +128,12 @@ abort "Observation-only mode must not encode, prepare or publish subscriptions o
         value.include?("publish_light_state.py")
     end
   end
+abort "Observation-only mode must restore but not persist build caches" unless
+  prepare_action.dig("inputs", "save_caches", "default") == "true" &&
+    observe_prepare.dig("with", "save_caches") == "false" &&
+    prepare_action.fetch("runs").fetch("steps").select { |step| step.dig("uses").to_s == "actions/cache/save@v6.1.0" }.all? do |step|
+      step.fetch("if", "").include?("inputs.save_caches == 'true'")
+    end
 abort "Observation-only mode must require the ML Intelligence V2 CLI in the build" unless
   build_script.include?("test -x ./target/release/ml_intelligence_v2")
 abort "Observation-only mode must archive the signed store and aggregate shadow report" unless
