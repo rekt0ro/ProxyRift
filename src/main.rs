@@ -155,8 +155,7 @@ impl RuntimeObservationEvent {
                     stage,
                     ObservationStage::ProtocolCompatibility
                         | ObservationStage::CandidateEligibility
-                )
-            {
+                ) {
                 None
             } else {
                 evidence_kind
