@@ -1841,3 +1841,53 @@ The preceding window in §14.17 (rounds 2795–2799) measured 5,629 incremental 
 - Validate source freshness/content-change probes, reversible quarantine and recovery, pruning, and source/repository diversity using the E2E multi-run evidence. Keep unmeasured transport evidence as a visible gap until the collection/Light funnel populates it.
 - **Phase 3 remains IN PROGRESS and is not accepted. Phase 4 remains blocked.** The all-phases deployment freeze remains ACTIVE.
 - All implementation and handoff changes remain on `test`. Live `main` HEAD at this update is `de76869a97a1189fc70586fac0cbcd273ca313c7`; no PR, merge, promotion, production Update Configs dispatch, subscription publication, or main-branch change was initiated.
+
+
+
+### 14.21 Phase 3 comparable end-to-end usable-yield runs 23–24 — 2026-12-22
+
+Both read-only E2E runs used the same implementation tree (the signed tree at `7cafd9db9c1f6dabb867fd0238bb39c6ba0fd2ea`). Each run independently discovered and collected sources, mapped candidate configs to source URLs, exercised transport, and ran Light's 9 MiB sustained-stream validation and selection. Both ran in isolated scratch worktrees; neither published or changed repository subscription files.
+
+#### Per-run funnel
+
+| Metric | Run 23 — workflow `50922677010` | Run 24 — workflow `50922906342` |
+|---|---:|---:|
+| Active source URLs | 248 | 346 |
+| HTTP-eligible collected configs | 2,000 | 2,000 |
+| Light input candidate configs | 6,981 | 8,659 |
+| Candidate configs with multi-source attribution | 3,169 | 5,937 |
+| Candidate configs without source attribution | 0 | 0 |
+| HTTP-prevalidated configs | 6,708 | 8,150 |
+| Full-path tested / verified | 286 / 228 | 268 / 231 |
+| Transfer-stability tested / passed | 450 / 438 | 450 / 437 |
+| 9 MiB sustained tested / passed | 274 / 228 | 255 / 231 |
+| Sustained pass rate | 83.2% | 90.6% |
+| Fractionally attributed sustained passes | 223.0 | 225.0 |
+| Exclusive sustained passes | 113 | 58 |
+| Shared sustained-pass source occurrences | 288 | 523 |
+| Final selected / target | 194 / 200 | 195 / 200 |
+| Selection shortfall | 6 | 5 |
+| Fractionally attributed selected configs | 189.0 | 189.0 |
+| Sources with sustained tests | 31 | 83 |
+
+#### Two-run aggregate
+
+- 529 unique configs entered the 9 MiB sustained test denominator; 459 passed (86.8% combined).
+- 389 configs were selected against a combined target of 400; the remaining shortfall is 11. Neither run reached the target.
+- Fractional source credit totals 448.0 sustained passes and 378.0 selected configs across the two runs. There were 171 exclusive pass counts and 811 shared pass-source occurrences. These are additive per-run attribution observations, not unique cross-run source counts.
+- The measured-source count sums to 114 run-level source observations (31 + 83), not 114 proven distinct URLs across both runs.
+- Both runs mapped every Light candidate config to at least one source URL. The multi-source mapping counts are per run; a config shared by several source URLs is counted once in the unique config denominator and fractionally among its sources.
+
+#### Interpretation and remaining evidence
+
+- Run 24 had a higher sustained pass rate (90.6% vs 83.2%) and one more selected config (195 vs 194), but both runs remained 5–6 below the 200 target. Two observations are not enough to claim stable yield improvement or to tune thresholds.
+- The large difference in candidate count and measured-source count shows material run-to-run variation in source composition. Keep explicit denominators and fractional attribution; do not use raw source URL totals as usable yield.
+- These E2E artifacts do not expose source-level freshness transitions, reversible-quarantine recovery counts, or registry-pruning decisions. Those remain separate source-registry evidence requirements; unit tests alone do not prove live recovery/pruning behavior.
+- A third comparable E2E run is triggered by this handoff update. Continue the same read-only workflow and aggregate-only artifact policy. Do not lower the selection minimum, relax validation, increase quotas, or publish to improve the 200-config target.
+
+**Phase 3 remains IN PROGRESS.** The current E2E sample has two runs and a combined 459/529 sustained-pass result, but the 200-config target was missed in both runs and live source-freshness/quarantine-recovery/pruning evidence is still incomplete. Phase 4 remains blocked; the all-phases deployment freeze remains ACTIVE.
+
+#### Rollout and branch state
+
+- Implementation and benchmark evidence remain on `test`. Live `main` HEAD at this update: `fd59d05e31883fc42c787f81bade7c491281e370`. No PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
+- No local Git worktree is mounted in this environment; the GitHub `test` ref and exact commit diff were inspected before this handoff-only change.
