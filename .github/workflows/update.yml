@@ -3,9 +3,15 @@ name: Update Configs
 # External scheduler: cron-job.org triggers workflow_dispatch on the desired cadence.
 on:
   workflow_dispatch:
+    inputs:
+      observation_only:
+        description: "Run discovery and measurement without subscription or repository publication."
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
-  group: update-configs
+  group: update-configs-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -21,6 +27,7 @@ env:
 
 jobs:
   collect:
+    if: ${{ inputs.observation_only != true }}
     concurrency:
       group: proxyrift-github-core-api
       cancel-in-progress: false
@@ -400,8 +407,127 @@ jobs:
           github_token: ${{ github.token }}
           github_repository: ${{ github.repository }}
 
+  observe:
+    if: ${{ inputs.observation_only == true }}
+    concurrency:
+      group: proxyrift-github-core-api
+      cancel-in-progress: false
+    name: "Observation-only Capture"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 16
+          show-progress: false
+
+      - name: Prepare observation environment
+        uses: ./.github/actions/prepare-update
+        with:
+          lock_hash: ${{ hashFiles('Cargo.lock') }}
+          source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
+          runner_os: ${{ runner.os }}
+          runner_arch: ${{ runner.arch }}
+
+      - name: Verify Observation V2 signing key
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+        run: |
+          PYTHONPATH=scripts/update python3 -c 'import os; from sync_observation_v2 import observation_key_id; observation_key_id(os.environ["PROXYRIFT_OBSERVATION_HMAC_KEY"])'
+
+      - name: Discover GitHub subscription sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./target/release/discover_sources
+
+      - name: Restore prior signed Observation V2 history
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: python3 scripts/update/sync_observation_v2.py restore
+
+      - name: Collect and transport-test configs
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
+          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
+          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
+          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
+          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
+          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: ./target/release/ProxyRift
+
+      - name: Build Light validation measurements
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
+          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
+          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
+          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
+          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
+          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: python3 scripts/update/build_light_subscription.py
+
+      - name: Evaluate ML Intelligence V2 in shadow mode
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: ./target/release/ml_intelligence_v2
+
+      - name: Verify signed observations were loaded
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          if report.get("input_status") != "verified_observation_records_loaded":
+              raise SystemExit(f"Observation V2 input is not verified: {report.get('input_status')}")
+          count = report.get("observation_records", 0)
+          if not isinstance(count, int) or count < 1:
+              raise SystemExit("No verified Observation V2 records were loaded.")
+          print(f"Verified Observation V2 records loaded: {count}")
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("# Observation-only capture\\n\\n")
+              summary.write(f"- Verified signed observations loaded: {count}\\n")
+              summary.write(f"- Connectivity/strict/transfer classifiers ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('classifiers', []))}\\n")
+              summary.write(f"- Stability classifier status: {report.get('stability_classifier', {}).get('status', 'unknown')}\\n")
+              summary.write(f"- Performance regressors ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('regressors', []))}\\n")
+          PY
+
+      - name: Archive signed Observation V2 history
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: observation-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Archive aggregate ML Intelligence V2 report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/proxyrift/ml-intelligence-v2-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
   cleanup:
-    if: always()
+    if: ${{ always() && inputs.observation_only != true }}
     name: "Cleanup Caches"
     needs: collect
     runs-on: ubuntu-latest
@@ -432,7 +558,7 @@ jobs:
         run: bash scripts/update/cleanup_caches.sh
 
   update-status:
-    if: always()
+    if: ${{ always() && inputs.observation_only != true }}
     concurrency:
       group: proxyrift-github-core-api
       cancel-in-progress: false
