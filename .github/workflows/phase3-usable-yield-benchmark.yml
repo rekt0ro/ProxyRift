@@ -47,6 +47,24 @@ jobs:
           PROXYRIFT_GITHUB_CORE_REQUIRED: "1400"
         run: python3 scripts/update/check_github_core_api_budget.py
 
+      - name: Fetch and validate production source state
+        id: production-state
+        if: steps.core-api-budget.outputs.allowed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_dir="${RUNNER_TEMP}/phase3-production-state"
+          rm -rf "$snapshot_dir"
+          mkdir -p "$snapshot_dir"
+          git fetch --no-tags --depth=1 origin main
+          production_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+          git archive "$production_sha" subscriptions | tar -x -C "$snapshot_dir"
+          python3 scripts/update/validate_phase3_production_state.py \
+            --registry "$snapshot_dir/subscriptions/source-registry.json" \
+            --commit-sha "$production_sha" \
+            --output "$GITHUB_OUTPUT"
+          echo "PHASE3_PRODUCTION_STATE_DIR=$snapshot_dir" >> "$GITHUB_ENV"
+
       - name: Prepare validation environment
         if: steps.core-api-budget.outputs.allowed == 'true'
         uses: ./.github/actions/prepare-update
@@ -66,6 +84,9 @@ jobs:
           rm -rf "$scratch_dir" /tmp/proxyrift
           git clone --shared --no-checkout "$GITHUB_WORKSPACE" "$scratch_dir" >/dev/null 2>&1
           git -C "$scratch_dir" checkout --detach "$GITHUB_SHA" >/dev/null 2>&1
+          rm -rf "$scratch_dir/subscriptions"
+          cp -a "$PHASE3_PRODUCTION_STATE_DIR/subscriptions" "$scratch_dir/subscriptions"
+          rm -f "$scratch_dir/sources.txt"
           mkdir -p "$scratch_dir/target/release" /tmp/proxyrift
           for binary in discover_sources ProxyRift polish_light; do
             test -x "$GITHUB_WORKSPACE/target/release/$binary"
@@ -103,7 +124,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - "$PHASE3_SCRATCH_DIR" "${RUNNER_TEMP}/phase3-usable-yield-summary.json" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "${RUNNER_TEMP}/phase3-discovery.log" "${RUNNER_TEMP}/phase3-collection.log" "${RUNNER_TEMP}/phase3-light.log" <<'PY'
+          python3 - "$PHASE3_SCRATCH_DIR" "${RUNNER_TEMP}/phase3-usable-yield-summary.json" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "${{ steps.production-state.outputs.commit_sha }}" "${{ steps.production-state.outputs.registry_updated_at }}" "${{ steps.production-state.outputs.registry_age_seconds }}" "${{ steps.production-state.outputs.source_count }}" "${RUNNER_TEMP}/phase3-discovery.log" "${RUNNER_TEMP}/phase3-collection.log" "${RUNNER_TEMP}/phase3-light.log" <<'PY'
           import json
           import os
           import re
@@ -117,9 +138,17 @@ jobs:
           output_path = Path(sys.argv[2])
           commit_sha = sys.argv[3]
           run_number = int(sys.argv[4])
-          discovery_log = Path(sys.argv[5]).read_text(encoding="utf-8", errors="replace")
-          collection_log = Path(sys.argv[6]).read_text(encoding="utf-8", errors="replace")
-          light_log = Path(sys.argv[7]).read_text(encoding="utf-8", errors="replace")
+          production_state = {
+              "commit_sha": sys.argv[5],
+              "registry_updated_at": int(sys.argv[6]),
+              "registry_age_seconds_at_start": int(sys.argv[7]),
+              "registry_source_count": int(sys.argv[8]),
+          }
+          if not re.fullmatch(r"[0-9a-f]{40}", production_state["commit_sha"]):
+              raise SystemExit("production source-state commit SHA is invalid")
+          discovery_log = Path(sys.argv[9]).read_text(encoding="utf-8", errors="replace")
+          collection_log = Path(sys.argv[10]).read_text(encoding="utf-8", errors="replace")
+          light_log = Path(sys.argv[11]).read_text(encoding="utf-8", errors="replace")
 
           source_lifecycle = parse_source_lifecycle_metrics(discovery_log, collection_log, light_log)
 
@@ -257,6 +286,7 @@ jobs:
               "mode": "read_only_scratch_no_publication",
               "commit_sha": commit_sha,
               "run_number": run_number,
+              "production_state": production_state,
               "discovery_and_collection": {
                   "active_source_urls": count_lines(root / "sources.txt"),
                   "collected_http_eligible_configs": count_lines(subscriptions / "all.txt"),
@@ -288,6 +318,7 @@ jobs:
           with summary_path.open("a", encoding="utf-8") as summary:
               summary.write("# Phase 3 usable-yield benchmark\n\n")
               summary.write(f"Commit: {commit_sha}; run: {run_number}.\n\n")
+              summary.write(f"- Production snapshot: {production_state['commit_sha']} (registry age {production_state['registry_age_seconds_at_start']}s; {production_state['registry_source_count']} records)\n")
               summary.write(f"- Active sources: {report['discovery_and_collection']['active_source_urls']}\n")
               summary.write(f"- Light candidates: {report['discovery_and_collection']['light_candidate_configs']}\n")
               summary.write(f"- 9 MiB tested: {None if unique_yield is None else unique_yield['sustained_tested_configs']}\n")
@@ -325,5 +356,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -rf "${RUNNER_TEMP}/phase3-usable-yield" /tmp/proxyrift
+          rm -rf "${RUNNER_TEMP}/phase3-usable-yield" "${RUNNER_TEMP}/phase3-production-state" /tmp/proxyrift
           rm -f "${RUNNER_TEMP}/phase3-discovery.log" "${RUNNER_TEMP}/phase3-collection.log" "${RUNNER_TEMP}/phase3-light.log"

@@ -380,6 +380,24 @@ jobs:
           PROXYRIFT_GITHUB_CORE_REQUIRED: "2000"
         run: python3 scripts/update/check_github_core_api_budget.py
 
+      - name: Fetch and validate production source state
+        id: production-state
+        if: steps.core-api-budget.outputs.allowed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_dir="${RUNNER_TEMP}/phase3-discovery-production-state"
+          rm -rf "$snapshot_dir"
+          mkdir -p "$snapshot_dir"
+          git fetch --no-tags --depth=1 origin main
+          production_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+          git archive "$production_sha" subscriptions | tar -x -C "$snapshot_dir"
+          python3 scripts/update/validate_phase3_production_state.py \
+            --registry "$snapshot_dir/subscriptions/source-registry.json" \
+            --commit-sha "$production_sha" \
+            --output "$GITHUB_OUTPUT"
+          echo "PHASE3_PRODUCTION_STATE_DIR=$snapshot_dir" >> "$GITHUB_ENV"
+
       - name: Read pinned Rust toolchain
         id: rust-toolchain
         shell: bash
@@ -448,6 +466,13 @@ jobs:
             fi
           }
           trap restore_generated_files EXIT
+          cp "$PHASE3_PRODUCTION_STATE_DIR/subscriptions/source-registry.json" subscriptions/source-registry.json
+          if [[ -f "$PHASE3_PRODUCTION_STATE_DIR/subscriptions/.stale-source-probes.txt" ]]; then
+            cp "$PHASE3_PRODUCTION_STATE_DIR/subscriptions/.stale-source-probes.txt" subscriptions/.stale-source-probes.txt
+          else
+            rm -f subscriptions/.stale-source-probes.txt
+          fi
+          rm -f sources.txt
           log_file="${RUNNER_TEMP}/phase3-source-discovery.log"
           summary_file="${RUNNER_TEMP}/phase3-source-discovery-summary.json"
           : > "$log_file"
@@ -462,13 +487,21 @@ jobs:
               sleep 65
             fi
           done
-          python3 - "$log_file" "$summary_file" <<'PY'
+          python3 - "$log_file" "$summary_file" "${{ steps.production-state.outputs.commit_sha }}" "${{ steps.production-state.outputs.registry_updated_at }}" "${{ steps.production-state.outputs.registry_age_seconds }}" "${{ steps.production-state.outputs.source_count }}" <<'PY'
           import json
           import re
           import sys
           from pathlib import Path
 
           log_text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          production_state = {
+              "commit_sha": sys.argv[3],
+              "registry_updated_at": int(sys.argv[4]),
+              "registry_age_seconds_at_start": int(sys.argv[5]),
+              "registry_source_count": int(sys.argv[6]),
+          }
+          if not re.fullmatch(r"[0-9a-f]{40}", production_state["commit_sha"]):
+              raise SystemExit("production source-state commit SHA is invalid")
           rounds = []
           current = None
           patterns = {
@@ -696,6 +729,7 @@ jobs:
               "mode": "read_only_no_publication",
               "round_count": len(rounds),
               "search_requests_per_round": 16,
+              "production_state": production_state,
               "lens_totals": lens_totals,
               "rounds": rounds,
               "limitations": [
@@ -706,6 +740,7 @@ jobs:
           }
           Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
           print("PHASE3_DISCOVERY_SUMMARY " + json.dumps(report, separators=(",", ":")))
+          print("Production source snapshot: " + production_state["commit_sha"] + " (registry age " + str(production_state["registry_age_seconds_at_start"]) + "s; " + str(production_state["registry_source_count"]) + " records)")
           PY
           cat "$summary_file"
           restore_generated_files
@@ -727,3 +762,8 @@ jobs:
             ${{ runner.temp }}/phase3-source-discovery-summary.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Remove production state snapshot
+        if: always()
+        shell: bash
+        run: rm -rf "${RUNNER_TEMP}/phase3-discovery-production-state"

@@ -75,3 +75,44 @@ abort "E2E aggregate report must receive the discovery and collection logs" unle
     report_run.include?("parse_source_lifecycle_metrics")
 
 puts "Phase 3 benchmarks reserve Core API headroom, serialize quota-heavy jobs, and export source lifecycle metrics."
+
+
+production_state_step_name = "Fetch and validate production source state"
+[["discovery", validate_steps], ["usable-yield", e2e_steps]].each do |benchmark_name, steps|
+  step = steps.find { |item| item["name"] == production_state_step_name }
+  run = step&.fetch("run", "").to_s
+  abort "#{benchmark_name} benchmark must fetch the latest main snapshot read-only" unless
+    step && step["id"] == "production-state" &&
+      step["if"].to_s.strip == "steps.core-api-budget.outputs.allowed == 'true'" &&
+      run.include?("git fetch --no-tags --depth=1 origin main") &&
+      run.include?("git archive") &&
+      run.include?("validate_phase3_production_state.py") &&
+      run.include?("--output \"$GITHUB_OUTPUT\"")
+end
+
+e2e_seed = e2e_steps.find { |item| item["name"] == "Create isolated benchmark worktree" }&.fetch("run", "").to_s
+abort "End-to-end benchmark must seed its scratch subscriptions from production main" unless
+  e2e_seed.include?('rm -rf "$scratch_dir/subscriptions"') &&
+    e2e_seed.include?('cp -a "$PHASE3_PRODUCTION_STATE_DIR/subscriptions" "$scratch_dir/subscriptions"') &&
+    e2e_seed.include?('rm -f "$scratch_dir/sources.txt"')
+
+discovery_run = validate_steps.find { |item| item["name"] == "Run five discovery rounds without publishing" }&.fetch("run", "").to_s
+abort "Discovery benchmark must seed the production registry and stale-source probes, not test-branch state" unless
+  discovery_run.include?('cp "$PHASE3_PRODUCTION_STATE_DIR/subscriptions/source-registry.json" subscriptions/source-registry.json') &&
+    discovery_run.include?('subscriptions/.stale-source-probes.txt') &&
+    discovery_run.include?("rm -f sources.txt") &&
+    discovery_run.include?("trap restore_generated_files EXIT")
+
+abort "Discovery benchmark summary must record production snapshot provenance" unless
+  discovery_run.include?('"production_state": production_state') &&
+    discovery_run.include?("steps.production-state.outputs.commit_sha")
+
+abort "E2E benchmark summary must record production snapshot provenance" unless
+  report_run.include?('"production_state": production_state') &&
+    report_run.include?("steps.production-state.outputs.commit_sha")
+
+abort "Both benchmark workflows must retain read-only repository permissions" unless
+  validate["permissions"] == {"contents" => "read"} &&
+    e2e["permissions"] == {"contents" => "read"}
+
+puts "Phase 3 benchmarks now use a fresh, validated, read-only production-main registry snapshot and record its provenance."

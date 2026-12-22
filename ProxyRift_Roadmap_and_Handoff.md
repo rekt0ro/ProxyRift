@@ -1989,3 +1989,27 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 
 - All changes remain on `test`. Live `main` HEAD at this update: `2c75c2d0c8a8b8b610f196d03195535c64d7847f`. No PR, merge, promotion, production Update Configs dispatch, subscription publication, or `main` change was initiated.
 - No local Git worktree is mounted in this environment; the GitHub `test` ref and exact commit diff were inspected before this handoff-only update.
+
+
+### 14.24 Phase 3 benchmark source-state correction — 2026-12-22
+
+#### Cause of the invalid discovery-only evidence
+
+- The five-round discovery benchmark run 2845–2849 completed its API/search/probe work, but seeded the test branch's subscriptions/source-registry.json rather than the current production registry. The test snapshot was older than the production snapshot; the active set consequently reported all selected entries as under-seven-day and transport-unmeasured, with zero scored/productive-retained sources.
+- Those search and candidate counts remain valid observations of that run's discovery volume and API-budget behavior. Its active-source composition and selection-quality diagnostics are **not valid acceptance evidence** for the current production registry lifecycle. Do not treat this as proof that source ranking is broken.
+
+#### Read-only production snapshot correction
+
+- Both Phase 3 benchmark workflows now fetch the latest main commit at run time, archive only its tracked subscriptions/ directory into a runner-temporary directory, and validate source-registry.json before using it. They do not check out, write, commit, or publish to main.
+- The validator requires schema version 1, a non-empty source object, a valid 40-character production commit SHA, a positive integer updated_at, no future timestamp, and registry age no greater than 7,200 seconds. If the production snapshot is stale or malformed, the benchmark fails closed rather than silently reverting to stale test state.
+- The E2E benchmark replaces only its isolated scratch worktree's subscriptions/ directory with the production snapshot and removes any test-branch sources.txt before discovery. The five-round discovery benchmark temporarily seeds the production registry and stale-probe state, removes the test-branch source list, then restores every generated test-worktree file on exit.
+- Both aggregate reports record production commit SHA, registry timestamp, registry age at benchmark start, and source-record count. No raw source URI, proxy config, credential, source map, registry contents, or subscription payload is added to the artifact.
+- Added unit cases for fresh, boundary-age, stale, future, malformed-schema, empty-source, invalid-timestamp, and malformed-commit inputs; extended workflow assertions for read-only permissions, main-snapshot seeding, restoration, and report provenance.
+
+#### Acceptance state and branch safety
+
+- This correction repairs the evidence input; it does not itself pass Phase 3 acceptance. Continue with comparable E2E observations on the same implementation tree, and evaluate sustained usable yield, final selected yield, stale-content transitions, quarantine recovery, retired-source reactivation, pruning, and source/repository diversity using explicit denominators.
+- Phase 3 remains **IN PROGRESS** until those live multi-run acceptance requirements pass. Phase 4 remains blocked.
+- Phase 0, Phase 1, and Phase 2 remain accepted under the later superseding entries; this update does not reopen them.
+- All changes remain on test. The production snapshot is read-only benchmark input; no production Update Configs dispatch, subscription publication, PR, merge, or main-branch change is authorized or performed.
+- No local Git worktree is mounted in this environment; GitHub branch/ref state and the exact changed-file set were inspected before mutation.
