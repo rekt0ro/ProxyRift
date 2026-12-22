@@ -482,7 +482,6 @@ pub fn adapt_observation_v2_speed_row(
         record.candidate_fingerprint != first.candidate_fingerprint
             || record.source_fingerprint != first.source_fingerprint
             || record.run_id.as_deref() != Some(run_id)
-            || record.attempt_index != first.attempt_index
             || record.pipeline_version != first.pipeline_version
             || record.validator_version != first.validator_version
     }) {
@@ -492,7 +491,7 @@ pub fn adapt_observation_v2_speed_row(
     let mut strict = None;
     let mut stability = None;
     let mut sustained = None;
-    for record in records {
+    for record in records.iter().filter(|record| record.attempt_index == 0) {
         let slot = match record.stage {
             ObservationStage::LightPrecheck => &mut strict,
             ObservationStage::Stability1MiB => &mut stability,
@@ -866,6 +865,79 @@ mod tests {
         .unwrap()
     }
 
+    fn observation_attempt_record(
+        key: &super::ObservationKey,
+        config: &str,
+        run_id: &str,
+        observed_at: u64,
+        stage: super::ObservationStage,
+        outcome: super::ObservationOutcome,
+        attempt_index: u32,
+    ) -> super::ObservationRecord {
+        let is_pass = outcome == super::ObservationOutcome::Pass;
+        let (attempts, successes, target_health, failure_category) = if is_pass {
+            (1, 1, super::TargetHealth::Healthy, None)
+        } else {
+            (
+                1,
+                0,
+                super::TargetHealth::Unknown,
+                Some(crate::observation_v2::FailureCategory::MeasurementIncomplete),
+            )
+        };
+        let probe_profile = match stage {
+            super::ObservationStage::Stability1MiB => {
+                Some(crate::observation_v2::ProbeProfile::Stability1MiB)
+            }
+            super::ObservationStage::SustainedStream9MiB => {
+                Some(crate::observation_v2::ProbeProfile::SustainedStream9MiB)
+            }
+            _ => None,
+        };
+        let bytes_transferred = if !is_pass {
+            None
+        } else {
+            match stage {
+                super::ObservationStage::Stability1MiB => Some(1_048_576),
+                super::ObservationStage::SustainedStream9MiB => Some(9 * 1_048_576),
+                _ => None,
+            }
+        };
+        key.create_record_with_metadata(
+            crate::observation_v2::ObservationInput {
+                config,
+                source_identity: Some("source-identity"),
+                target_identity: None,
+                pipeline_version: Some("pipeline-1"),
+                validator_version: Some("validator-1"),
+                model_version: None,
+                target_version: None,
+                probe_profile,
+                run_id: Some(run_id),
+                observed_at,
+                attempt_index,
+                stage,
+                outcome,
+                target_profile: crate::observation_v2::TargetProfile::None,
+                target_health,
+                backend: Some(crate::observation_v2::Backend::SingBox),
+                failure_category,
+                attempts,
+                successes,
+                median_latency_ms: is_pass.then_some(50.0),
+                jitter_ms: None,
+                throughput_kbps: is_pass.then_some(9_000.0),
+                bytes_transferred,
+                duration_ms: is_pass.then_some(1_200.0),
+            },
+            crate::observation_v2::ObservationMetadata {
+                evidence_kind: Some(crate::observation_v2::EvidenceKind::DirectProbe),
+                ..crate::observation_v2::ObservationMetadata::default()
+            },
+        )
+        .unwrap()
+    }
+
     fn successful_observation_records(
         key: &super::ObservationKey,
         config: &str,
@@ -970,6 +1042,68 @@ mod tests {
             assert!(!stored.contains(secret));
         }
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn observation_v2_adapter_uses_aggregate_rows_with_stage_local_attempts() {
+        let key = super::ObservationKey::from_secret(&"a".repeat(48)).unwrap();
+        let config = "socks5://node.example:1080";
+        let run_id = "test-run-attempts";
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let features = row("attempt-details", now).features;
+        let mut records = successful_observation_records(&key, config, run_id, now);
+        records.push(observation_attempt_record(
+            &key,
+            config,
+            run_id,
+            now,
+            super::ObservationStage::Stability1MiB,
+            super::ObservationOutcome::Unknown,
+            1,
+        ));
+        records.push(observation_attempt_record(
+            &key,
+            config,
+            run_id,
+            now,
+            super::ObservationStage::Stability1MiB,
+            super::ObservationOutcome::Pass,
+            2,
+        ));
+        records.push(observation_attempt_record(
+            &key,
+            config,
+            run_id,
+            now,
+            super::ObservationStage::SustainedStream9MiB,
+            super::ObservationOutcome::Pass,
+            1,
+        ));
+        let aggregate_stream = records
+            .iter()
+            .find(|record| {
+                record.stage == super::ObservationStage::SustainedStream9MiB
+                    && record.attempt_index == 0
+            })
+            .unwrap();
+
+        let adapted = super::adapt_observation_v2_speed_row(
+            &key,
+            &records,
+            features,
+            legacy_fingerprint(),
+            3,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(adapted.observation_id, aggregate_stream.observation_id);
+        assert_eq!(adapted.stream_throughput_kbps, 42_000.0);
+        assert_eq!(adapted.stream_duration_ms, 1_800.0);
+        assert_eq!(adapted.strict_checks, 3);
     }
 
     #[test]
