@@ -9159,7 +9159,10 @@ mod tests {
                     && record.attempt_index == 0
             })
             .unwrap();
-        assert_eq!(stored_consumer_compatibility.outcome, ObservationOutcome::Pass);
+        assert_eq!(
+            stored_consumer_compatibility.outcome,
+            ObservationOutcome::Pass
+        );
         assert_eq!(stored_consumer_compatibility.evidence_kind, None);
         assert_eq!(stored_consumer_compatibility.probe_profile, None);
         assert_eq!(stored_consumer_compatibility.target_count, None);
