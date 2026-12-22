@@ -367,7 +367,9 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(value) => value,
         Err(error) => {
-            println!("[WARN] [Observation V2] Optional probe-vantage metadata omitted | reason: {error}");
+            println!(
+                "[WARN] [Observation V2] Optional probe-vantage metadata omitted | reason: {error}"
+            );
             None
         }
     };
@@ -456,14 +458,19 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
         }
     }
 
-    let rejected = rejected_by_stage.values().map(|(count, _)| count).sum::<usize>();
+    let rejected = rejected_by_stage
+        .values()
+        .map(|(count, _)| count)
+        .sum::<usize>();
     if rejected > 0 {
         let by_stage = rejected_by_stage
             .iter()
             .map(|(stage, (count, reason))| format!("{stage}:{count} ({reason})"))
             .collect::<Vec<_>>()
             .join(", ");
-        println!("[WARN] [Observation V2] Rejected {rejected} pipeline records | by stage: {by_stage}");
+        println!(
+            "[WARN] [Observation V2] Rejected {rejected} pipeline records | by stage: {by_stage}"
+        );
     }
     if truncated > 0 {
         println!("[WARN] [Observation V2] Observation event cap reached | retained: {} | omitted: {truncated}", bounded_events.len());
@@ -844,7 +851,11 @@ fn append_transport_observations(
     probe_vantage: Option<&ProbeVantage>,
 ) {
     if configs.len() != transport_results.len() {
-        println!("[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}", configs.len(), transport_results.len());
+        println!(
+            "[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}",
+            configs.len(),
+            transport_results.len()
+        );
         return;
     }
 
@@ -884,7 +895,9 @@ fn append_transport_observations(
     }
     match store.append(records, observed_at) {
         Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
-        Err(error) => println!("[ERROR] [Observation V2] Transport observation append failed | reason: {error}"),
+        Err(error) => println!(
+            "[ERROR] [Observation V2] Transport observation append failed | reason: {error}"
+        ),
     }
 }
 fn write_transport_observations(
@@ -893,7 +906,11 @@ fn write_transport_observations(
     source_map: &HashMap<String, HashSet<String>>,
 ) {
     if configs.len() != transport_results.len() {
-        println!("[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}", configs.len(), transport_results.len());
+        println!(
+            "[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}",
+            configs.len(),
+            transport_results.len()
+        );
         return;
     }
     let base_path =

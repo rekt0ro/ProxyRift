@@ -1865,7 +1865,6 @@ mod tests {
         cleanup_store(store.path());
     }
 
-
     #[test]
     fn signed_float_metrics_survive_json_round_trip_and_subsequent_appends() {
         let path = temp_path("float-roundtrip");

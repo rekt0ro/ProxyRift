@@ -1333,7 +1333,9 @@ fn classify_candidate_validation_stage(
 }
 
 fn log_observation_v2_fallback(stage: &str, error: &str) {
-    println!("[ERROR] [Observation V2] {stage} | retaining legacy Light training path | reason: {error}");
+    println!(
+        "[ERROR] [Observation V2] {stage} | retaining legacy Light training path | reason: {error}"
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1378,7 +1380,10 @@ async fn write_observation_v2_and_adapt_rows(
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
         Err(error) => {
-            log_observation_v2_fallback("Observation capture disabled because the system clock is unavailable", &error);
+            log_observation_v2_fallback(
+                "Observation capture disabled because the system clock is unavailable",
+                &error,
+            );
             return None;
         }
     };
@@ -1477,7 +1482,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Light consumer compatibility evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Light consumer compatibility evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1535,7 +1543,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Light precheck evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Light precheck evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1555,7 +1566,10 @@ async fn write_observation_v2_and_adapt_rows(
                 Some(ProbeProfile::LightPrecheck),
                 probe_vantage.as_ref(),
             ) {
-                log_observation_v2_fallback("Per-attempt Light precheck evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Per-attempt Light precheck evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         }
@@ -1593,7 +1607,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Strict-validation state could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Strict-validation state could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1631,7 +1648,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Light stability evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Light stability evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1651,7 +1671,10 @@ async fn write_observation_v2_and_adapt_rows(
                 Some(ProbeProfile::Stability1MiB),
                 probe_vantage.as_ref(),
             ) {
-                log_observation_v2_fallback("Per-attempt Light stability evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Per-attempt Light stability evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         }
@@ -1688,7 +1711,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Light sustained-stream evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Light sustained-stream evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1708,7 +1734,10 @@ async fn write_observation_v2_and_adapt_rows(
                 Some(ProbeProfile::SustainedStream9MiB),
                 probe_vantage.as_ref(),
             ) {
-                log_observation_v2_fallback("Per-attempt sustained-stream evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Per-attempt sustained-stream evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         }
@@ -1772,7 +1801,10 @@ async fn write_observation_v2_and_adapt_rows(
                 None,
                 probe_vantage.as_ref(),
             ) {
-                log_observation_v2_fallback("Per-attempt strict-validation evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Per-attempt strict-validation evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         }
@@ -1817,7 +1849,10 @@ async fn write_observation_v2_and_adapt_rows(
         ) {
             Ok(record) => record,
             Err(error) => {
-                log_observation_v2_fallback("Publication eligibility evidence could not be normalized", &error);
+                log_observation_v2_fallback(
+                    "Publication eligibility evidence could not be normalized",
+                    &error,
+                );
                 return None;
             }
         };
@@ -1834,7 +1869,10 @@ async fn write_observation_v2_and_adapt_rows(
     let stored_records = match store.read(observed_at) {
         Ok(records) => records,
         Err(error) => {
-            log_observation_v2_fallback("Stored observations failed integrity verification", &error);
+            log_observation_v2_fallback(
+                "Stored observations failed integrity verification",
+                &error,
+            );
             return None;
         }
     };
@@ -1873,7 +1911,10 @@ async fn write_observation_v2_and_adapt_rows(
             Ok(Some(row)) => rows.push(row),
             Ok(None) => {}
             Err(error) => {
-                log_observation_v2_fallback("Observation V2 training adapter rejected a row", &error);
+                log_observation_v2_fallback(
+                    "Observation V2 training adapter rejected a row",
+                    &error,
+                );
                 return None;
             }
         }
@@ -8565,9 +8606,15 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(consumer_compatibility_record.stage, ObservationStage::LightConsumerCompatibility);
+        assert_eq!(
+            consumer_compatibility_record.stage,
+            ObservationStage::LightConsumerCompatibility
+        );
         assert_eq!(consumer_compatibility_record.evidence_kind, None);
-        store.key().verify_record(&consumer_compatibility_record).unwrap();
+        store
+            .key()
+            .verify_record(&consumer_compatibility_record)
+            .unwrap();
 
         let mut records = vec![
             consumer_compatibility_record,

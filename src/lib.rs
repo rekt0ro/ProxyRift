@@ -70,7 +70,14 @@ pub fn sanitize_core_log_text(contents: &str) -> String {
 
 pub fn compact_core_log_summary(contents: &str) -> String {
     let markers = [
-        "fatal", "error", "failed", "invalid", "panic", "timeout", "refused", "unsupported",
+        "fatal",
+        "error",
+        "failed",
+        "invalid",
+        "panic",
+        "timeout",
+        "refused",
+        "unsupported",
     ];
     let mut selected = Vec::new();
 
