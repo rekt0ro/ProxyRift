@@ -341,7 +341,7 @@ jobs:
 
           report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           assert report["input_status"] == "hmac_key_unavailable"
-          assert report["report_schema_version"] == 2
+          assert report["report_schema_version"] == 3
           assert report["mode"] == "shadow_only"
           assert report["phase4_acceptance_status"] == "not_accepted_requires_representative_live_evidence"
           assert report["stability_classifier"]["task"] == "stability_30m_usability_probability"
