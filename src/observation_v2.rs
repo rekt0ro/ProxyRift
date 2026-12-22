@@ -613,10 +613,7 @@ impl ObservationRecord {
             append_component(&mut identity, b"observation_metadata_v2");
             append_optional_str(&mut identity, self.endpoint_fingerprint.as_deref());
             append_optional_f64(&mut identity, self.speed_prior_score);
-            append_optional_u64(
-                &mut identity,
-                self.speed_prior_available.map(u64::from),
-            );
+            append_optional_u64(&mut identity, self.speed_prior_available.map(u64::from));
         }
         append_component(
             &mut identity,
@@ -719,7 +716,10 @@ impl ObservationRecord {
             .is_some_and(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
             || self.speed_prior_score.is_some() != self.speed_prior_available.is_some()
         {
-            return Err("Observation speed-prior score and availability metadata are inconsistent".to_string());
+            return Err(
+                "Observation speed-prior score and availability metadata are inconsistent"
+                    .to_string(),
+            );
         }
         for (name, value) in [
             ("median latency", self.median_latency_ms),
@@ -1514,11 +1514,11 @@ impl ObservationStore {
         scores: HashMap<String, (f64, bool)>,
     ) -> Result<(), String> {
         if scores.iter().any(|(fingerprint, (score, _))| {
-            !is_hex(fingerprint, 64)
-                || !score.is_finite()
-                || !(0.0..=1.0).contains(score)
+            !is_hex(fingerprint, 64) || !score.is_finite() || !(0.0..=1.0).contains(score)
         }) {
-            return Err("Speed-prior score map contains an invalid fingerprint or score".to_string());
+            return Err(
+                "Speed-prior score map contains an invalid fingerprint or score".to_string(),
+            );
         }
         self.speed_prior_scores = scores;
         Ok(())
@@ -2447,9 +2447,14 @@ mod tests {
         assert_ne!(fingerprint, first.endpoint_fingerprint(config_c).unwrap());
         assert_ne!(fingerprint, second.endpoint_fingerprint(config_a).unwrap());
 
-        let record = first.create_record(test_input(config_a, 1_800_000_000)).unwrap();
+        let record = first
+            .create_record(test_input(config_a, 1_800_000_000))
+            .unwrap();
         let serialized = serde_json::to_string(&record).unwrap();
-        assert_eq!(record.endpoint_fingerprint.as_deref(), Some(fingerprint.as_str()));
+        assert_eq!(
+            record.endpoint_fingerprint.as_deref(),
+            Some(fingerprint.as_str())
+        );
         for private_value in ["NODE.example", "node.example", "user", "password"] {
             assert!(!serialized.contains(private_value));
         }

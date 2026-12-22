@@ -1404,7 +1404,11 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
         .chain(strict_observation_evidence.keys())
-        .chain(consumer_compatibility_results.iter().map(|(config, _)| config))
+        .chain(
+            consumer_compatibility_results
+                .iter()
+                .map(|(config, _)| config),
+        )
     {
         if seen_candidates.insert(config.clone()) {
             candidate_order.push(config.clone());

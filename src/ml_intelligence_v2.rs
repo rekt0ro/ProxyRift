@@ -1208,10 +1208,7 @@ fn class_counts(samples: &[Sample]) -> (usize, usize) {
     (positives, samples.len().saturating_sub(positives))
 }
 
-fn ranking_utility_metrics(
-    labels: &[bool],
-    scores: &[f64],
-) -> Option<RankingUtilityMetrics> {
+fn ranking_utility_metrics(labels: &[bool], scores: &[f64]) -> Option<RankingUtilityMetrics> {
     if labels.is_empty() || labels.len() != scores.len() {
         return None;
     }
@@ -1336,16 +1333,11 @@ fn intervening_stability_disruption(
             ObservationOutcome::Fail => Some("ambiguous_intervening_failure"),
             ObservationOutcome::NotTested
             | ObservationOutcome::Unknown
-            | ObservationOutcome::TargetUnavailable => {
-                Some("ambiguous_intervening_evidence")
-            }
+            | ObservationOutcome::TargetUnavailable => Some("ambiguous_intervening_evidence"),
         })
 }
 
-fn build_stability_samples(
-    records: &[ObservationRecord],
-    now: u64,
-) -> (Vec<Sample>, DatasetAudit) {
+fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Sample>, DatasetAudit) {
     const MIN_DELAY_SECONDS: u64 = 25 * 60;
     const MAX_DELAY_SECONDS: u64 = 35 * 60;
 
@@ -1932,8 +1924,7 @@ fn regression_metrics(
         .iter()
         .zip(&model_predictions)
         .filter_map(|(sample, prediction)| {
-            (sample.speed_prior_available == Some(true))
-                .then_some(*prediction)
+            (sample.speed_prior_available == Some(true)).then_some(*prediction)
         })
         .collect::<Vec<_>>();
     let speed_prior_predictions = samples
@@ -2587,7 +2578,10 @@ mod tests {
             assert!(task.holdout_metrics.is_some());
             assert!(task.endpoint_disjoint_holdout_metrics.is_some());
             assert_eq!(
-                task.speed_prior_top_10_percent_metrics.as_ref().unwrap().samples,
+                task.speed_prior_top_10_percent_metrics
+                    .as_ref()
+                    .unwrap()
+                    .samples,
                 task.split.test_rows
             );
             assert_eq!(
@@ -2663,14 +2657,15 @@ mod tests {
             true,
             None,
         );
-        let (samples, audit) = super::build_stability_samples(
-            &[base.clone(), reconnect.clone()],
-            now + 30 * 60,
-        );
+        let (samples, audit) =
+            super::build_stability_samples(&[base.clone(), reconnect.clone()], now + 30 * 60);
         assert_eq!(samples.len(), 1);
         assert!(samples[0].label);
         assert_eq!(samples[0].run_id.as_deref(), Some("stable-followup-run"));
-        assert_eq!(samples[0].secondary_run_id.as_deref(), Some("stable-base-run"));
+        assert_eq!(
+            samples[0].secondary_run_id.as_deref(),
+            Some("stable-base-run")
+        );
         assert_eq!(audit.unique_runs, 2);
 
         let same_run = make_stability_record(
@@ -2715,10 +2710,8 @@ mod tests {
             false,
             Some(FailureCategory::ConnectionTimeout),
         );
-        let (failed_samples, _) = super::build_stability_samples(
-            &[base.clone(), reconnect_failure],
-            now + 30 * 60,
-        );
+        let (failed_samples, _) =
+            super::build_stability_samples(&[base.clone(), reconnect_failure], now + 30 * 60);
         assert_eq!(failed_samples.len(), 1);
         assert!(!failed_samples[0].label);
 
