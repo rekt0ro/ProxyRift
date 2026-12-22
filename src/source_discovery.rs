@@ -588,7 +588,9 @@ impl Registry {
                 .and_then(Value::as_u64)
                 .unwrap_or_default();
 
-            if record.get("permanently_failed").and_then(Value::as_bool) == Some(true) {
+            if record.get("permanently_failed").and_then(Value::as_bool) == Some(true)
+                && !recoverable.contains(url)
+            {
                 continue;
             }
 
@@ -771,7 +773,9 @@ impl Registry {
         url: &str,
         recoverable: &HashSet<String>,
     ) -> bool {
-        if record.get("permanently_failed").and_then(Value::as_bool) == Some(true) {
+        if record.get("permanently_failed").and_then(Value::as_bool) == Some(true)
+            && !recoverable.contains(url)
+        {
             return false;
         }
         if recoverable.contains(url) || source_manual_override(record) {
@@ -2398,18 +2402,36 @@ pub async fn record_collection_results(
     let mut permanently_failed = HashSet::new();
     let mut changed_content = HashSet::new();
     let mut fingerprints_initialized = 0usize;
-    let mut reversible_quarantine_recovered = 0usize;
-    let mut retired_sources_reactivated = 0usize;
+    let mut reversible_quarantine_checked = HashSet::new();
+    let mut reversible_quarantine_recovered = HashSet::new();
+    let mut retired_sources_checked = HashSet::new();
+    let mut retired_sources_reactivated = HashSet::new();
 
     for (url, outcome, fingerprint) in results {
         let previous = registry.sources().get(url).cloned();
+        let previous_reason = previous
+            .as_ref()
+            .and_then(|record| source_quarantine_reason(record, now));
+        match previous_reason {
+            Some("not_found") => {
+                retired_sources_checked.insert(url.clone());
+            }
+            Some(_) => {
+                reversible_quarantine_checked.insert(url.clone());
+            }
+            None => {}
+        }
         if registry.record_outcome(url, *outcome, now) {
             permanently_failed.insert(url.clone());
         }
         if let (Some(previous), Some(current)) = (previous.as_ref(), registry.sources().get(url)) {
             match recovered_quarantine_reason(previous, current, *outcome, now) {
-                Some("not_found") => retired_sources_reactivated += 1,
-                Some(_) => reversible_quarantine_recovered += 1,
+                Some("not_found") => {
+                    retired_sources_reactivated.insert(url.clone());
+                }
+                Some(_) => {
+                    reversible_quarantine_recovered.insert(url.clone());
+                }
                 None => {}
             }
         }
@@ -2431,6 +2453,12 @@ pub async fn record_collection_results(
     }
 
     let quarantined = registry.quarantined_sources();
+    let reversible_quarantine_not_recovered = reversible_quarantine_checked
+        .len()
+        .saturating_sub(reversible_quarantine_recovered.len());
+    let retired_sources_not_reactivated = retired_sources_checked
+        .len()
+        .saturating_sub(retired_sources_reactivated.len());
     write_registry(&registry_path, &registry).await?;
 
     if !permanently_failed.is_empty() {
@@ -2493,10 +2521,19 @@ pub async fn record_collection_results(
         results.len(),
         fingerprints_initialized,
         changed_content.len(),
-        reversible_quarantine_recovered,
-        retired_sources_reactivated,
+        reversible_quarantine_recovered.len(),
+        retired_sources_reactivated.len(),
         permanently_failed.len(),
         quarantined
+    );
+    println!(
+        "[INFO] [Discovery] Source recovery attempts | Reversible quarantine checked: {} | Recovered: {} | Not recovered: {} | Retired sources checked: {} | Reactivated: {} | Not reactivated: {}",
+        reversible_quarantine_checked.len(),
+        reversible_quarantine_recovered.len(),
+        reversible_quarantine_not_recovered,
+        retired_sources_checked.len(),
+        retired_sources_reactivated.len(),
+        retired_sources_not_reactivated
     );
     println!(
         "[INFO] [Discovery] Source health updated | Checked: {} | Transient failures: {} | Permanently failed this run: {} | Registry quarantined total: {}",
@@ -5804,6 +5841,80 @@ mod tests {
         assert!(selected
             .iter()
             .any(|candidate| candidate.url == retired.url));
+    }
+
+    #[test]
+    fn permanently_retired_sources_reenter_active_selection_after_cooldown() {
+        let mut registry = Registry::new(1);
+        let retired = Candidate {
+            url: "https://raw.githubusercontent.com/example/retired/recover.txt".to_string(),
+            repo: "example/retired".to_string(),
+            repo_rank: 0,
+            priority: 100,
+        };
+        registry.add_candidate(&retired, 1);
+        for _ in 0..MAX_CONSECUTIVE_NOT_FOUND {
+            registry.record_outcome(&retired.url, CollectionOutcome::NotFound(410), 2);
+        }
+
+        assert_eq!(
+            registry
+                .sources()
+                .get(&retired.url)
+                .and_then(|record| record.get("permanently_failed"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let discovered = vec![retired.clone()];
+        let before_cooldown = 2 + RETIRED_SOURCE_COOLDOWN_SECS - 1;
+        let not_yet_recoverable =
+            select_known_refresh_candidates(&discovered, &registry, before_cooldown);
+        assert!(select_active_sources(
+            &registry,
+            &[],
+            &not_yet_recoverable,
+            before_cooldown,
+            1
+        )
+        .is_empty());
+
+        let retry_at = 2 + RETIRED_SOURCE_COOLDOWN_SECS + 1;
+        let recoverable = select_known_refresh_candidates(&discovered, &registry, retry_at);
+        let active = select_active_sources(&registry, &[], &recoverable, retry_at, 1);
+        assert_eq!(active, vec![retired.url.clone()]);
+        assert_eq!(
+            registry
+                .sources()
+                .get(&retired.url)
+                .and_then(|record| record.get("permanently_failed"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let previous = registry
+            .sources()
+            .get(&retired.url)
+            .cloned()
+            .expect("retired source remains in the registry");
+        registry.record_outcome(&retired.url, CollectionOutcome::Success(1), retry_at + 1);
+        let current = registry
+            .sources()
+            .get(&retired.url)
+            .expect("recovered source remains in the registry");
+        assert_eq!(
+            recovered_quarantine_reason(
+                &previous,
+                current,
+                CollectionOutcome::Success(1),
+                retry_at + 1
+            ),
+            Some("not_found")
+        );
+        assert_ne!(
+            current.get("permanently_failed"),
+            Some(&Value::Bool(true))
+        );
     }
 
     #[test]

@@ -26,6 +26,9 @@ _PATTERNS = {
     "source_lifecycle": re.compile(
         r"Source lifecycle \| Checked: (\d+) \| Fingerprints initialized: (\d+) \| Fingerprints changed: (\d+) \| Reversible quarantine recovered: (\d+) \| Retired sources reactivated: (\d+) \| Permanently failed: (\d+) \| Registry quarantined total: (\d+)"
     ),
+    "source_recovery_attempts": re.compile(
+        r"Source recovery attempts \| Reversible quarantine checked: (\d+) \| Recovered: (\d+) \| Not recovered: (\d+) \| Retired sources checked: (\d+) \| Reactivated: (\d+) \| Not reactivated: (\d+)"
+    ),
     "source_health": re.compile(
         r"Source health updated \| Checked: (\d+) \| Transient failures: (\d+) \| Permanently failed this run: (\d+) \| Registry quarantined total: (\d+)"
     ),
@@ -94,6 +97,7 @@ def parse_source_lifecycle_metrics(
     diversity = _last_match("active_diversity", discovery_log)
     search_lenses = _last_match("search_lens_diversity", discovery_log)
     lifecycle = _last_match("source_lifecycle", collection_log)
+    recovery_attempts = _last_match("source_recovery_attempts", collection_log)
     health = _last_match("source_health", collection_log)
     stale = _last_match("stale_probe_results", collection_log, required=False)
     retirement = _last_match("retirement", collection_log, required=False)
@@ -108,10 +112,22 @@ def parse_source_lifecycle_metrics(
     assert diversity is not None
     assert search_lenses is not None
     assert lifecycle is not None
+    assert recovery_attempts is not None
     assert health is not None
     assert transport_plan is not None
     assert transport_complete is not None
     assert light_distribution is not None
+
+    reversible_checked = int(recovery_attempts.group(1))
+    reversible_recovered = int(recovery_attempts.group(2))
+    reversible_not_recovered = int(recovery_attempts.group(3))
+    retired_checked = int(recovery_attempts.group(4))
+    retired_reactivated = int(recovery_attempts.group(5))
+    retired_not_reactivated = int(recovery_attempts.group(6))
+    if reversible_checked != reversible_recovered + reversible_not_recovered:
+        raise ValueError("reversible quarantine recovery counts do not match checked denominator")
+    if retired_checked != retired_reactivated + retired_not_reactivated:
+        raise ValueError("retired-source reactivation counts do not match checked denominator")
 
     return {
         "discovery": {
@@ -175,5 +191,17 @@ def parse_source_lifecycle_metrics(
             "stale_probes_unchanged": int(stale.group(2)) if stale else 0,
             "stale_probes_reactivated": int(stale.group(3)) if stale else 0,
             "permanently_retired_removed": int(retirement.group(1)) if retirement else 0,
+            "recovery_attempts": {
+                "reversible_quarantine": {
+                    "checked": reversible_checked,
+                    "recovered": reversible_recovered,
+                    "not_recovered": reversible_not_recovered,
+                },
+                "retired_sources": {
+                    "checked": retired_checked,
+                    "reactivated": retired_reactivated,
+                    "not_reactivated": retired_not_reactivated,
+                },
+            },
         },
     }

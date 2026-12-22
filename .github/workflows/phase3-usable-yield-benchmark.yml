@@ -326,8 +326,11 @@ jobs:
               summary.write(f"- Selected: {light_metrics.get('selected_configs', 0)}\n")
               lifecycle = report["source_lifecycle"]
               summary.write(f"- Content fingerprints changed: {lifecycle['collection']['fingerprints_changed']}\n")
-              summary.write(f"- Reversible quarantines recovered: {lifecycle['collection']['reversible_quarantine_recovered']}\n")
-              summary.write(f"- Retired sources reactivated: {lifecycle['collection']['retired_sources_reactivated']}\n")
+              recovery = lifecycle["collection"]["recovery_attempts"]
+              reversible = recovery["reversible_quarantine"]
+              retired = recovery["retired_sources"]
+              summary.write(f"- Reversible quarantine recovery: {reversible['recovered']}/{reversible['checked']} checked; {reversible['not_recovered']} not recovered\n")
+              summary.write(f"- Retired-source reactivation: {retired['reactivated']}/{retired['checked']} checked; {retired['not_reactivated']} not reactivated\n")
               summary.write(f"- Registry entries pruned: {lifecycle['discovery']['registry_pruned']}\n")
               summary.write("\nNo raw proxy URIs, source maps, registries, or subscription files are included in the artifact.\n")
           PY

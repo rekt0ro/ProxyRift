@@ -20,6 +20,7 @@ COLLECTION_LOG = "\n".join(
     [
         "[INFO] [Discovery] Source lifecycle | Checked: 34 | Fingerprints initialized: 5 | Fingerprints changed: 7 | Reversible quarantine recovered: 2 | Retired sources reactivated: 1 | Permanently failed: 3 | Registry quarantined total: 9",
         "[INFO] [Discovery] Source health updated | Checked: 34 | Transient failures: 4 | Permanently failed this run: 3 | Registry quarantined total: 9",
+        "[INFO] [Discovery] Source recovery attempts | Reversible quarantine checked: 4 | Recovered: 2 | Not recovered: 2 | Retired sources checked: 3 | Reactivated: 1 | Not reactivated: 2",
         "[INFO] [Sources] Stale-content probe results | Checked: 6 | Still unchanged: 4 | Content changed, re-enabled for collection: 2",
         "[INFO] [Discovery] Permanently dead sources retired | Removed 3 | Active 28 | Stale probes 6",
         "[INFO] [Transport] Plan | 1000 Configs | TCP 800 Configs → 700 unique | Non-TCP 200",
@@ -63,6 +64,18 @@ class SourceLifecycleMetricTests(unittest.TestCase):
         self.assertEqual(report["collection"]["fingerprints_changed"], 7)
         self.assertEqual(report["collection"]["reversible_quarantine_recovered"], 2)
         self.assertEqual(report["collection"]["retired_sources_reactivated"], 1)
+        self.assertEqual(report["collection"]["recovery_attempts"], {
+            "reversible_quarantine": {
+                "checked": 4,
+                "recovered": 2,
+                "not_recovered": 2,
+            },
+            "retired_sources": {
+                "checked": 3,
+                "reactivated": 1,
+                "not_reactivated": 2,
+            },
+        })
         self.assertEqual(report["collection"]["stale_probes_reactivated"], 2)
         self.assertEqual(report["collection"]["permanently_retired_removed"], 3)
 
@@ -71,6 +84,7 @@ class SourceLifecycleMetricTests(unittest.TestCase):
             [
                 "[INFO] [Discovery] Source lifecycle | Checked: 1 | Fingerprints initialized: 1 | Fingerprints changed: 0 | Reversible quarantine recovered: 0 | Retired sources reactivated: 0 | Permanently failed: 0 | Registry quarantined total: 0",
                 "[INFO] [Discovery] Source health updated | Checked: 1 | Transient failures: 0 | Permanently failed this run: 0 | Registry quarantined total: 0",
+                "[INFO] [Discovery] Source recovery attempts | Reversible quarantine checked: 0 | Recovered: 0 | Not recovered: 0 | Retired sources checked: 0 | Reactivated: 0 | Not reactivated: 0",
                 "[INFO] [Transport] Plan | 0 Configs | TCP 0 Configs → 0 unique | Non-TCP 0",
                 "[INFO] [Transport] Complete | 0 Configs | 0 Reachable",
             ]
@@ -78,6 +92,26 @@ class SourceLifecycleMetricTests(unittest.TestCase):
         report = parse_source_lifecycle_metrics(DISCOVERY_LOG, collection_log, LIGHT_LOG)
         self.assertEqual(report["collection"]["stale_probes_checked"], 0)
         self.assertEqual(report["collection"]["permanently_retired_removed"], 0)
+        self.assertEqual(report["collection"]["recovery_attempts"], {
+            "reversible_quarantine": {"checked": 0, "recovered": 0, "not_recovered": 0},
+            "retired_sources": {"checked": 0, "reactivated": 0, "not_reactivated": 0},
+        })
+
+    def test_rejects_recovery_counts_that_do_not_match_attempt_denominators(self):
+        malformed = COLLECTION_LOG.replace(
+            "Reversible quarantine checked: 4 | Recovered: 2 | Not recovered: 2",
+            "Reversible quarantine checked: 4 | Recovered: 2 | Not recovered: 1",
+        )
+        with self.assertRaisesRegex(ValueError, "do not match checked denominator"):
+            parse_source_lifecycle_metrics(DISCOVERY_LOG, malformed, LIGHT_LOG)
+
+    def test_rejects_missing_recovery_attempt_diagnostics(self):
+        missing = COLLECTION_LOG.replace(
+            "[INFO] [Discovery] Source recovery attempts | Reversible quarantine checked: 4 | Recovered: 2 | Not recovered: 2 | Retired sources checked: 3 | Reactivated: 1 | Not reactivated: 2",
+            "",
+        )
+        with self.assertRaisesRegex(ValueError, "source_recovery_attempts"):
+            parse_source_lifecycle_metrics(DISCOVERY_LOG, missing, LIGHT_LOG)
 
     def test_rejects_missing_core_lifecycle_diagnostics(self):
         missing = DISCOVERY_LOG.replace(
