@@ -501,11 +501,11 @@ jobs:
               raise SystemExit("No verified Observation V2 records were loaded.")
           print(f"Verified Observation V2 records loaded: {count}")
           with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("# Observation-only capture\\n\\n")
-              summary.write(f"- Verified signed observations loaded: {count}\\n")
-              summary.write(f"- Connectivity/strict/transfer classifiers ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('classifiers', []))}\\n")
-              summary.write(f"- Stability classifier status: {report.get('stability_classifier', {}).get('status', 'unknown')}\\n")
-              summary.write(f"- Performance regressors ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('regressors', []))}\\n")
+              summary.write("# Observation-only capture\n\n")
+              summary.write(f"- Verified signed observations loaded: {count}\n")
+              summary.write(f"- Connectivity/strict/transfer classifiers ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('classifiers', []))}\n")
+              summary.write(f"- Stability classifier status: {report.get('stability_classifier', {}).get('status', 'unknown')}\n")
+              summary.write(f"- Performance regressors ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('regressors', []))}\n")
           PY
 
       - name: Archive signed Observation V2 history
