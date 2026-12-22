@@ -500,10 +500,7 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
             .all(|run| !overlapping_runs.contains(run))
     });
 
-    let calibration_prediction_start = calibration
-        .iter()
-        .map(|row| row.observed_at())
-        .min();
+    let calibration_prediction_start = calibration.iter().map(|row| row.observed_at()).min();
     let test_prediction_start = test.iter().map(|row| row.observed_at()).min();
     let mut label_maturity_rows_excluded = 0;
     if let Some(prediction_start) = calibration_prediction_start {
@@ -1002,7 +999,7 @@ fn classification_metrics(labels: &[bool], probabilities: &[f64]) -> Option<Clas
     }
     let positives = labels.iter().filter(|label| **label).count();
     let negatives = labels.len() - positives;
-    if positives == 0 || negatives == 0 {
+    if labels.len() < MIN_TEST_ROWS || positives < 10 || negatives < 10 {
         return None;
     }
 
@@ -1989,12 +1986,16 @@ fn regression_metrics(
         } else {
             None
         },
-        model_top_10_percent_lift_on_speed_prior_cohort: if rank_high_is_good {
+        model_top_10_percent_lift_on_speed_prior_cohort: if rank_high_is_good
+            && matched_model_predictions.len() >= MIN_TEST_ROWS
+        {
             top_group_mean(&matched_model_predictions, true)
         } else {
             None
         },
-        speed_prior_top_10_percent_lift: if rank_high_is_good {
+        speed_prior_top_10_percent_lift: if rank_high_is_good
+            && speed_prior_predictions.len() >= MIN_TEST_ROWS
+        {
             top_group_mean(&speed_prior_predictions, true)
         } else {
             None
@@ -2600,6 +2601,21 @@ mod tests {
     }
 
     #[test]
+    fn matched_speed_prior_metrics_require_minimum_sample_and_class_coverage() {
+        let small_labels = (0..20).map(|index| index.is_multiple_of(2)).collect::<Vec<_>>();
+        let small_scores = (0..20).map(|index| index as f64).collect::<Vec<_>>();
+        assert!(super::ranking_utility_metrics(&small_labels, &small_scores).is_none());
+
+        let balanced_labels = (0..MIN_TEST_ROWS)
+            .map(|index| index.is_multiple_of(2))
+            .collect::<Vec<_>>();
+        let balanced_scores = (0..MIN_TEST_ROWS)
+            .map(|index| index as f64)
+            .collect::<Vec<_>>();
+        assert!(super::ranking_utility_metrics(&balanced_labels, &balanced_scores).is_some());
+    }
+
+    #[test]
     fn classifiers_train_on_candidate_disjoint_chronological_holdouts() {
         let key = test_key();
         let now = 1_800_000_000;
@@ -2668,14 +2684,12 @@ mod tests {
         assert_eq!(throughput.status, "shadow_ready");
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
-        assert!(
-            throughput
-                .holdout_metrics
-                .as_ref()
-                .unwrap()
-                .speed_prior_top_10_percent_lift
-                .is_some()
-        );
+        assert!(throughput
+            .holdout_metrics
+            .as_ref()
+            .unwrap()
+            .speed_prior_top_10_percent_lift
+            .is_some());
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
     }
 
