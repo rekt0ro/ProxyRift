@@ -1919,3 +1919,73 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - The LightGBM boundary guard changes only CI/security documentation; no scoring algorithm, validation threshold, quota, selected subscription, or production workflow was changed.
 - Phase 3 remains IN PROGRESS pending the three-run usable-yield evidence and live source-lifecycle measurements. Phase 4 remains blocked, and the all-phases deployment freeze remains ACTIVE.
 - All changes remain on `test`; no PR, merge, promotion, production Update Configs dispatch, or subscription publication was initiated.
+
+### 14.23 Instrumented source-lifecycle and usable-yield run 49 — 2026-12-22
+
+#### Exact-SHA verification
+
+- Signed implementation SHA: `22e0f52bdc9ea9cc44068f29f0faa8919e2ba030`.
+- Read-only E2E workflow run [`51021774664`](https://github.com/rekt0ro/ProxyRift/actions/runs/51021774664), run number 49, completed successfully. Environment preparation, isolated scratch worktree, discovery, collection/transport, 9 MiB sustained validation, aggregate-only report creation, artifact upload, and scratch cleanup all passed.
+- Aggregate-only artifact: `phase3-usable-yield-51021774664-1`. No raw proxy URIs, credentials, source maps, registry, or subscription outputs were included; no publication or repository worktree mutation occurred.
+- Exact-SHA functional CI run [`51021774577`](https://github.com/rekt0ro/ProxyRift/actions/runs/51021774577) succeeded on the same signed SHA. `cargo fmt --all -- --check`, all 613 Rust tests, Clippy with `-D warnings`, Python/Ruby tests, workflow-policy checks, and the eight consumer-contract golden fixtures passed.
+- The dependent five-round source-discovery benchmark was **skipped by its opt-in workflow condition**: this push message did not contain `[phase3-discovery-benchmark]`. This was not an API-budget failure. The next handoff-only commit uses the required marker to run that separate read-only benchmark.
+
+#### Source-to-Light usable-yield funnel
+
+| Metric | Run 49 |
+|---|---:|
+| Active source URLs | 214 |
+| Repositories searched | 500 |
+| New source URLs | 193 |
+| HTTP-eligible collected configs | 2,000 |
+| Light candidate configs | 7,197 |
+| Candidate source URLs mapped | 52 |
+| Candidates with multiple source URLs | 3,967 |
+| Candidates without source attribution | 0 |
+| HTTP-prevalidated configs | 6,897 |
+| Full-path tested / verified | 229 / 198 |
+| Transfer-stability tested / passed | 450 / 444 |
+| 9 MiB sustained tested / passed | 223 / 198 |
+| Sustained pass rate | 88.8% |
+| Fractionally attributed sustained passes | 198.0 |
+| Exclusive sustained passes | 117 |
+| Shared sustained-pass source occurrences | 188 |
+| Final selected / target | 159 / 200 |
+| Selection shortfall | 41 |
+| Fractionally attributed selected configs | 159.0 |
+| Sources with sustained tests | 24 |
+
+- The final selection of 159 is above the existing Light publication minimum of 50, but it did not reach the 200 selection target. Do not lower the minimum or relax hard validation to close the 41-config shortfall.
+- The selected output distribution was VLESS 102, VMess 38, Shadowsocks 18, and Trojan 1; backend routing was sing-box 61 and fallback 98. These protocol/backend counts sum to the 159 selected configs.
+- Transport coverage used a separate denominator: 16,977 configs planned and probed, including 16,298 TCP configs across 9,734 unique TCP endpoints and 679 non-TCP configs; 12,781 configs were reachable (75.3%). This is not the 9 MiB sustained denominator.
+- Source attribution covered all 52 mapped source URLs. The 198 unique sustained passes received 198.0 fractional source credits; shared-source occurrences are not additional unique passing configs.
+
+#### Live source freshness, diversity, and registry lifecycle
+
+- Discovery selected 214 active sources from a registry at its 10,000-record cap. The registry had 800 known refresh candidates, pruned 193 records, and remained at 10,000 records after replacement/refresh. The active-source cap was 600.
+- Active sources represented 37 unique repositories. All 214 were in the under-7-day registry-age bucket; all 214 still had unmeasured source-level transport evidence. None qualified as a proven-core source or a productive retained source in this run; all 214 remained unscored/unknown at source-selection time.
+- Search-lens evidence was present for 138/214 active sources; 76 had no recorded lens evidence. Per-lens source counts were protocol 51, sources 20, fresh-low-star 44, Chinese 14, Persian 46. These lens counts overlap because one source can carry multiple lens labels; they are not meant to sum to the active-source denominator.
+- The registry reported 701 quarantined sources: 697 repeated-empty and 4 low-quality. No manual overrides were used.
+- Collection checked 314 sources, initialized 209 fingerprints, observed 74 changed fingerprints, recorded 3 transient fetch failures and zero permanent failures. Of 100 stale-content probes, 26 were unchanged and 74 changed and were re-enabled for collection.
+- No reversible-quarantine recovery or retired-source reactivation was observed in this run. That is a measured zero for this sample, not proof that recovery is absent or broken. The live recovery/pruning behavior still needs repeated observations under different source outcomes.
+
+#### Labeled path-classifier fixture
+
+- The curated path-classifier fixture contains 17 positive source paths and 22 labeled noise paths.
+- Exact fixture result: 17 true positives, 0 false positives, 0 false negatives, and 22 true negatives; fixture precision 100%, recall 100%, and false-positive rate 0%.
+- This satisfies the fixture gates (precision at least 95%, recall at least 90%, false-positive rate at most 5%). These are curated fixture results, not estimates of precision/recall over all GitHub repositories.
+
+#### Baseline comparison and acceptance interpretation
+
+- Earlier comparable usable-yield runs 23–25 used the same selection/validation implementation tree; the only tree change between runs 24 and 25 was this handoff document. Their aggregate baseline was 691/791 sustained passes (87.4%) and 589/600 selected against three 200-config targets (11 total shortfall). These baseline measurements remain separate from run 49's instrumented-build observation; the run 49 source-lifecycle counters were not present in the older artifacts.
+- Run 49 provides the first complete live measurement of the newly exported lifecycle fields, search-lens coverage, transport coverage, and selected protocol/backend distribution. It is one observation of those new counters, not yet multi-run lifecycle evidence.
+- The result shows useful stale-content refresh: 74/100 stale probes had changed content and were re-enabled. It also shows important gaps: 76 active sources lacked search-lens evidence, all active sources were unmeasured for source-level transport, there were no proven-core sources, and no reversible-quarantine recovery was observed.
+- Continue at least two more comparable E2E observations on this instrumentation, with explicit denominators for changed content, stale-probe reactivation, reversible-quarantine recovery, retired-source reactivation, registry pruning, source/repository diversity, transport outcomes, sustained passes, and final selection. Compare per-lens discovery yield/request using the separate five-round discovery benchmark.
+- Do not aggregate additive source-attribution counts across runs as unique global sources, and do not infer a production-wide population from one Actions-runner vantage.
+
+**Phase 3 remains IN PROGRESS and is not accepted.** Run 49 completed end-to-end with 198/223 sustained passes and 159/200 selected, but the current instrumentation has only one live lifecycle observation and the five-round discovery benchmark on this SHA was not opted in. Phase 4 remains blocked. The all-phases deployment freeze remains ACTIVE.
+
+#### Rollout and branch state
+
+- All changes remain on `test`. Live `main` HEAD at this update: `2c75c2d0c8a8b8b610f196d03195535c64d7847f`. No PR, merge, promotion, production Update Configs dispatch, subscription publication, or `main` change was initiated.
+- No local Git worktree is mounted in this environment; the GitHub `test` ref and exact commit diff were inspected before this handoff-only update.
