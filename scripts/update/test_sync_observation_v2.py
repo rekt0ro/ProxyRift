@@ -74,15 +74,15 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         ).digest()[:8].hex()
         self.assertEqual(sync.observation_key_id(self.secret), expected)
 
-    def test_restore_uses_latest_previous_main_artifact(self) -> None:
+    def test_restore_prefers_largest_previous_main_artifact(self) -> None:
         artifacts = [
             self.artifact(501, self.now - 60),
             self.artifact(500, self.now - 120),
             self.artifact(499, self.now - 180, branch="test"),
             self.artifact(498, self.now - 240, expired=True),
             self.artifact(497, self.now - sync.RETENTION_SECONDS - 60),
-            self.artifact(496, self.now - 3600),
-            self.artifact(495, self.now - 7200),
+            self.artifact(496, self.now - 3600, size=1024),
+            self.artifact(495, self.now - 7200, size=2048),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
@@ -94,7 +94,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
 
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"signed"}\n')
-        self.assertEqual(download.call_args.args[0], artifacts[-2]["archive_download_url"])
+        self.assertEqual(download.call_args.args[0], artifacts[-1]["archive_download_url"])
         self.assertEqual(api.call_count, 1)
 
     def test_restore_uses_only_the_current_test_branch_history(self) -> None:
@@ -171,6 +171,28 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             self.assertEqual(sync.restore(missing, self.now), 0)
         api.assert_not_called()
 
+
+    def test_extract_store_accepts_a_store_above_the_legacy_32_mib_limit(self) -> None:
+        store = b"x" * (40 * 1024 * 1024)
+        payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
+        self.assertEqual(sync._extract_store(payload, self.key_id), store)
+
+    def test_restore_falls_back_when_the_largest_artifact_is_invalid(self) -> None:
+        artifacts = [
+            self.artifact(499, self.now - 7200, size=2048),
+            self.artifact(498, self.now - 3600, size=1024),
+        ]
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b'{"schema_version":2,"record":"fallback"}\\n',
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+            with patch.object(sync, "_download_artifact", side_effect=[b"invalid zip", payload]) as download:
+                self.assertEqual(sync.restore(self.env, self.now), 0)
+
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"fallback"}\\n')
+        self.assertEqual(download.call_count, 2)
 
 if __name__ == "__main__":
     unittest.main()

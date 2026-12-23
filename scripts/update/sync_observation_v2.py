@@ -22,7 +22,7 @@ API_VERSION = "2022-11-28"
 KEY_ID_MESSAGE = b"ProxyRift observation V2 key identifier"
 ARTIFACT_NAME = re.compile(r"observation-v2-(\d+)-(\d+)\Z")
 RETENTION_SECONDS = 7 * 24 * 60 * 60
-MAX_STORE_BYTES = 32 * 1024 * 1024
+MAX_STORE_BYTES = 96 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
 ARTIFACT_PAGES = 10
 
@@ -96,13 +96,13 @@ def _download_artifact(url: str, token: str) -> bytes:
     return payload
 
 
-def _latest_previous_artifact(
+def _previous_artifacts_by_size(
     repository: str,
     token: str,
     current_run_id: int,
     branch: str,
     now: float,
-) -> dict[str, object] | None:
+) -> list[dict[str, object]]:
     cutoff = now - RETENTION_SECONDS
     candidates: list[dict[str, object]] = []
     for page in range(1, ARTIFACT_PAGES + 1):
@@ -142,9 +142,11 @@ def _latest_previous_artifact(
             candidates.append({**artifact, "_created_at": created_at})
         if len(artifacts) < 100:
             break
-    if not candidates:
-        return None
-    return max(candidates, key=lambda artifact: float(artifact["_created_at"]))
+    return sorted(
+        candidates,
+        key=lambda artifact: (int(artifact["size_in_bytes"]), float(artifact["_created_at"])),
+        reverse=True,
+    )
 
 
 def _extract_store(payload: bytes, key_id: str) -> bytes:
@@ -190,18 +192,29 @@ def restore(environ: dict[str, str] | None = None, now: float | None = None) -> 
         print("[INFO] [Observation V2] A local store already exists; no artifact restore is needed.")
         return 0
     try:
-        artifact = _latest_previous_artifact(
+        artifacts = _previous_artifacts_by_size(
             repository,
             token,
             current_run_id,
             branch,
             time.time() if now is None else now,
         )
-        if artifact is None:
+        if not artifacts:
             print("[INFO] [Observation V2] No previous seven-day Update Configs artifact is available.")
             return 0
-        archive = _download_artifact(str(artifact["archive_download_url"]), token)
-        store = _extract_store(archive, key_id)
+        artifact = None
+        store = None
+        last_error = None
+        for candidate in artifacts:
+            try:
+                archive = _download_artifact(str(candidate["archive_download_url"]), token)
+                store = _extract_store(archive, key_id)
+                artifact = candidate
+                break
+            except Exception as error:
+                last_error = error
+        if artifact is None or store is None:
+            raise ValueError("No valid previous Observation V2 artifact could be restored") from last_error
         temp_root.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{target.name}.restore.",
