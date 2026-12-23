@@ -24,6 +24,7 @@ ARTIFACT_NAME = re.compile(r"observation-v2-(\d+)-(\d+)\Z")
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_STORE_BYTES = 96 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
+RESTORE_SIZE_TOLERANCE_PERCENT = 99
 ARTIFACT_PAGES = 10
 
 
@@ -142,11 +143,26 @@ def _previous_artifacts_by_size(
             candidates.append({**artifact, "_created_at": created_at})
         if len(artifacts) < 100:
             break
-    return sorted(
-        candidates,
+    if not candidates:
+        return []
+    largest_size = max(int(artifact["size_in_bytes"]) for artifact in candidates)
+    tolerance_floor = largest_size * RESTORE_SIZE_TOLERANCE_PERCENT
+    preferred = [
+        artifact
+        for artifact in candidates
+        if int(artifact["size_in_bytes"]) * 100 >= tolerance_floor
+    ]
+    fallback = [
+        artifact
+        for artifact in candidates
+        if int(artifact["size_in_bytes"]) * 100 < tolerance_floor
+    ]
+    preferred.sort(key=lambda artifact: float(artifact["_created_at"]), reverse=True)
+    fallback.sort(
         key=lambda artifact: (int(artifact["size_in_bytes"]), float(artifact["_created_at"])),
         reverse=True,
     )
+    return preferred + fallback
 
 
 def _extract_store(payload: bytes, key_id: str) -> bytes:

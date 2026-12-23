@@ -97,6 +97,25 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertEqual(download.call_args.args[0], artifacts[-1]["archive_download_url"])
         self.assertEqual(api.call_count, 1)
 
+    def test_restore_prefers_the_newest_artifact_within_one_percent_of_largest(self) -> None:
+        artifacts = [
+            self.artifact(499, self.now - 7200, size=2048),
+            self.artifact(498, self.now - 3600, size=2030),
+            self.artifact(497, self.now - 60, size=1024),
+        ]
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b'{"schema_version":2,"record":"preferred"}\\n',
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(self.env, self.now), 0)
+
+        self.assertEqual(
+            download.call_args.args[0],
+            artifacts[1]["archive_download_url"],
+        )
+
     def test_restore_uses_only_the_current_test_branch_history(self) -> None:
         env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="600")
         artifacts = [
