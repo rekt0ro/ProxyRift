@@ -396,7 +396,10 @@ fn stability_followup_candidates_by_age(
                     && record.attempt_index == 0
                     && record.candidate_fingerprint == candidate_fingerprint
                     && record.source_fingerprint.as_deref() == Some(source_fingerprint.as_str())
-                    && record.run_id.as_deref().is_some_and(|run_id| run_id != current_run_id)
+                    && record
+                        .run_id
+                        .as_deref()
+                        .is_some_and(|run_id| run_id != current_run_id)
                     && record.outcome == ObservationOutcome::Pass
                     && record.target_health == TargetHealth::Healthy
                     && record.successes > 0
@@ -416,12 +419,12 @@ fn stability_followup_candidates_by_age(
                         && record.attempt_index == 0
                         && record.candidate_fingerprint == base.candidate_fingerprint
                         && record.source_fingerprint == base.source_fingerprint
-                        && record.run_id.as_deref().is_some_and(|run_id| {
-                            run_id != base_run_id && run_id != current_run_id
-                        })
+                        && record
+                            .run_id
+                            .as_deref()
+                            .is_some_and(|run_id| run_id != base_run_id && run_id != current_run_id)
                         && record.observed_at > base.observed_at
-                        && (STABILITY_FOLLOWUP_MIN_AGE_SECS
-                            ..=STABILITY_FOLLOWUP_MAX_AGE_SECS)
+                        && (STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS)
                             .contains(&(record.observed_at - base.observed_at))
                 });
                 let intervening_disruption = records.iter().any(|record| {
@@ -1844,21 +1847,19 @@ async fn write_observation_v2_and_adapt_rows(
         let reconnect_evidence = stability_followup_evidence.get(config);
         let reconnect_stage =
             classify_candidate_validation_stage(reconnect_evidence, &strict_target_health, false);
-        let reconnect_metrics =
-            reconnect_evidence.and_then(|evidence| evidence.metrics.as_ref());
+        let reconnect_metrics = reconnect_evidence.and_then(|evidence| evidence.metrics.as_ref());
         let reconnect_probe_profile = reconnect_evidence
             .is_some_and(|evidence| {
                 evidence.attempts > 0 || evidence.failure_category.is_some() || evidence.passed
             })
             .then_some(ProbeProfile::Reconnect);
-        let reconnect_measurement = reconnect_evidence.map(|evidence| {
-            ObservationMeasurementOverride {
+        let reconnect_measurement =
+            reconnect_evidence.map(|evidence| ObservationMeasurementOverride {
                 attempts: Some(evidence.attempts),
                 successes: Some(evidence.successes),
                 bytes_transferred: Some(evidence.bytes_transferred),
                 duration_ms: Some(evidence.duration_ms),
-            }
-        });
+            });
         let reconnect_vantage = reconnect_probe_profile
             .is_some()
             .then_some(probe_vantage.as_ref())
@@ -2065,10 +2066,9 @@ async fn persist_light_result(
     let run_id = observation_run_id(run_started_at);
     let mut strict_observation_evidence = HashMap::new();
     let mut stability_followup_evidence = HashMap::new();
-    let base_path = Path::new(
-        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
-    )
-    .join("observations-v2.jsonl");
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
     let observation_store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => Some(store),
         Ok(None) => None,
@@ -7075,9 +7075,7 @@ mod tests {
     fn shadow_observation_sample_covers_the_discovery_pool_with_diversity() {
         let candidates = (0..80)
             .map(|index| {
-                format!(
-                    "vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443"
-                )
+                format!("vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443")
             })
             .collect::<Vec<_>>();
         let first = select_observation_sample(&candidates, 32, 12345);
@@ -7096,9 +7094,7 @@ mod tests {
 
     #[test]
     fn stability_followups_require_a_matching_cross_run_base_and_delay() {
-        use proxyrift::observation_v2::{
-            ObservationKey, ObservationMetadata, ObservationInput,
-        };
+        use proxyrift::observation_v2::{ObservationInput, ObservationKey, ObservationMetadata};
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -7111,8 +7107,7 @@ mod tests {
         let key = ObservationKey::from_secret(&"stability-followup-test-key-".repeat(2)).unwrap();
         let store = ObservationStore::with_key(&path, key).unwrap();
         let now = 1_800_000_000u64;
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@stable-node.example:443";
+        let config = "vless://00000000-0000-0000-0000-000000000001@stable-node.example:443";
         let source_identity = "stable-source-identity";
         let base = store
             .create_record_with_metadata(
@@ -7150,8 +7145,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let source_identities =
-            HashMap::from([(config.to_string(), source_identity.to_string())]);
+        let source_identities = HashMap::from([(config.to_string(), source_identity.to_string())]);
         let records = vec![base];
 
         let eligible = stability_followup_candidates_by_age(

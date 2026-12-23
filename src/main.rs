@@ -850,6 +850,96 @@ fn create_transport_observation_record(
     )
 }
 
+fn transport_observation_rank(run_id: &str, value: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in run_id.bytes().chain([0]).chain(value.bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn transport_observation_sample_indices(
+    configs: &[String],
+    transport_results: &[TransportProbeResult],
+    source_map: &HashMap<String, HashSet<String>>,
+    run_id: &str,
+    limit: usize,
+) -> Vec<usize> {
+    if configs.len() != transport_results.len() || limit == 0 {
+        return Vec::new();
+    }
+
+    let mut representatives = HashMap::<TransportProbeKey, (u64, usize)>::new();
+    for (index, (config, result)) in configs.iter().zip(transport_results).enumerate() {
+        if *result == TransportProbeResult::NotTested {
+            continue;
+        }
+        let Some(key) = transport_probe_key(config) else {
+            continue;
+        };
+        let rank = transport_observation_rank(run_id, config);
+        if representatives
+            .get(&key)
+            .is_none_or(|(current_rank, _)| rank < *current_rank)
+        {
+            representatives.insert(key, (rank, index));
+        }
+    }
+
+    let mut buckets = BTreeMap::<(String, String), Vec<(u64, usize)>>::new();
+    for (_, (rank, index)) in representatives {
+        let config = &configs[index];
+        let mut protocol = config_scheme(config);
+        if protocol == "hy2" {
+            protocol = "hysteria2".to_string();
+        }
+        let source = observation_source_identity(source_map.get(config))
+            .unwrap_or_else(|| "unsourced".to_string());
+        buckets
+            .entry((protocol, source))
+            .or_default()
+            .push((rank, index));
+    }
+
+    for candidates in buckets.values_mut() {
+        candidates.sort_unstable();
+    }
+
+    let mut bucket_order = buckets.keys().cloned().collect::<Vec<_>>();
+    bucket_order.sort_unstable_by_key(|(protocol, source)| {
+        (
+            transport_observation_rank(run_id, &format!("{protocol}:{source}")),
+            protocol.clone(),
+            source.clone(),
+        )
+    });
+
+    let mut selected = Vec::with_capacity(limit.min(
+        buckets.values().map(Vec::len).sum::<usize>(),
+    ));
+    let mut depth = 0usize;
+    loop {
+        let mut found_at_depth = false;
+        for key in &bucket_order {
+            if let Some((_, index)) = buckets.get(key).and_then(|candidates| candidates.get(depth))
+            {
+                selected.push(*index);
+                if selected.len() == limit {
+                    return selected;
+                }
+                found_at_depth = true;
+            }
+        }
+        if !found_at_depth {
+            break;
+        }
+        depth += 1;
+    }
+
+    selected
+}
+
 fn append_transport_observations(
     store: &ObservationStore,
     configs: &[String],
@@ -868,14 +958,25 @@ fn append_transport_observations(
         return;
     }
 
+    let selected = transport_observation_sample_indices(
+        configs,
+        transport_results,
+        source_map,
+        run_id,
+        MAX_MAIN_OBSERVATION_CANDIDATES,
+    );
+    println!(
+        "[INFO] [Observation V2] Transport observations sampled across source/protocol groups | selected: {} | population: {}",
+        selected.len(),
+        configs.len()
+    );
+
     let mut records = Vec::new();
     let mut rejected = 0usize;
     let mut first_error = None;
-    for (config, probe_result) in configs
-        .iter()
-        .zip(transport_results.iter())
-        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
-    {
+    for index in selected {
+        let config = &configs[index];
+        let probe_result = &transport_results[index];
         let source_identity = observation_source_identity(source_map.get(config));
         match create_transport_observation_record(
             store,
@@ -5830,7 +5931,8 @@ mod transport_observation_tests {
     use super::{
         append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
         append_transport_observations, classify_http_handshake_observation, dedup_key,
-        http_candidate_is_eligible, tcp_latency_addresses, FailureCategory,
+        http_candidate_is_eligible, tcp_latency_addresses, transport_observation_sample_indices,
+        FailureCategory,
         HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
         TransportProbeResult,
     };
@@ -5842,6 +5944,69 @@ mod transport_observation_tests {
     use std::net::SocketAddr;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn transport_observation_sample_is_endpoint_unique_and_balanced_across_sources_and_protocols() {
+        let mut configs = Vec::new();
+        let mut source_map = HashMap::new();
+        let mut results = Vec::new();
+
+        for index in 0..240 {
+            let group = index % 6;
+            let source = format!("source-{}", group / 2);
+            let config = if group % 2 == 0 {
+                format!("socks5://user:password@node-{index}.example:1080")
+            } else {
+                format!(
+                    "vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443"
+                )
+            };
+            source_map.insert(config.clone(), HashSet::from([source]));
+            configs.push(config);
+            results.push(TransportProbeResult::Pass(10));
+        }
+
+        let duplicate_endpoint = "socks5://another-user:another-password@node-0.example:1080";
+        source_map.insert(
+            duplicate_endpoint.to_string(),
+            HashSet::from(["source-0".to_string()]),
+        );
+        configs.push(duplicate_endpoint.to_string());
+        results.push(TransportProbeResult::Pass(11));
+
+        configs.push("socks5://user:password@not-tested.example:1080".to_string());
+        results.push(TransportProbeResult::NotTested);
+
+        let selected =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-a", 90);
+        let repeated =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-a", 90);
+        assert_eq!(selected.len(), 90);
+        assert_eq!(selected, repeated);
+
+        let selected_keys = selected
+            .iter()
+            .map(|index| transport_probe_key(&configs[*index]).unwrap())
+            .collect::<HashSet<_>>();
+        assert_eq!(selected_keys.len(), selected.len());
+
+        let mut groups = HashMap::<(String, String), usize>::new();
+        for index in &selected {
+            let config = &configs[*index];
+            let mut protocol = super::config_scheme(config);
+            if protocol == "hy2" {
+                protocol = "hysteria2".to_string();
+            }
+            let source = super::observation_source_identity(source_map.get(config)).unwrap();
+            *groups.entry((protocol, source)).or_default() += 1;
+        }
+        assert_eq!(groups.len(), 6);
+        assert!(groups.values().all(|count| *count == 15));
+
+        let next_run =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-b", 90);
+        assert_ne!(selected, next_run);
+    }
 
     #[test]
     fn http_rejected_candidates_have_explicit_not_tested_light_stages() {
