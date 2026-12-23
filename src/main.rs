@@ -3671,6 +3671,15 @@ mod tests {
         .expect("store should be valid");
         let config = "socks5://private-user:private-password@proxy-secret.invalid:1080";
         let source_identity = "a".repeat(64);
+        let not_evaluated_target_health = TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
         let pass = super::create_transport_observation_record(
             &store,
             config,
@@ -3678,6 +3687,7 @@ mod tests {
             "transport-observation-test_1",
             1_800_000_000,
             TransportProbeResult::Pass(42),
+            &not_evaluated_target_health,
             None,
         )
         .expect("successful transport observation should be valid");
@@ -3688,6 +3698,7 @@ mod tests {
             "transport-observation-test_1",
             1_800_000_001,
             TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+            &not_evaluated_target_health,
             None,
         )
         .expect("unknown transport observation should be valid");

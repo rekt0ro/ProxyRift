@@ -2163,13 +2163,9 @@ async fn persist_light_result(
                     let failed = evidence
                         .values()
                         .filter(|value| {
-                            classify_candidate_validation_stage(
-                                Some(value),
-                                &strict_target_health,
-                                false,
-                            )
-                            .outcome
-                                == ObservationOutcome::Fail
+                            !value.passed
+                                && value.successes == 0
+                                && value.failure_category.is_some()
                         })
                         .count();
                     strict_observation_evidence = evidence;
