@@ -344,10 +344,10 @@ jobs:
           assert report["report_schema_version"] == 3
           assert report["mode"] == "shadow_only"
           assert report["phase4_acceptance_status"] == "not_accepted_requires_representative_live_evidence"
-          assert report["stability_classifier"]["task"] == "stability_30m_usability_probability"
+          assert report["stability_classifier"]["task"] == "stability_usability_probability_at_observed_elapsed_time"
           assert report["stability_classifier"]["status"] == "not_ready"
           assert report["stability_classifier"]["model"] is None
-          assert report["stability"]["status"] == "not_ready_waiting_for_25_35_minute_followups"
+          assert report["stability"]["status"] == "not_ready_waiting_for_cross_run_followups"
           assert len(report["classifiers"]) == 3
           assert len(report["regressors"]) == 3
           assert all(task["status"] == "not_ready" for task in report["classifiers"])
