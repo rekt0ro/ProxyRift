@@ -2762,7 +2762,7 @@ mod tests {
         assert_eq!(
             same_run_audit
                 .excluded
-                .get("no_matching_25_35_minute_sustained_pass"),
+                .get("no_matching_cross_run_elapsed_window"),
             Some(&1)
         );
     }
