@@ -6,8 +6,8 @@ use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub const MODEL_VERSION: &str = "ml-intelligence-v2.4.0";
-pub const FEATURE_SCHEMA_VERSION: u32 = 2;
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.5.0";
+pub const FEATURE_SCHEMA_VERSION: u32 = 3;
 pub const REPORT_SCHEMA_VERSION: u32 = 3;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
@@ -18,6 +18,8 @@ const RIDGE_ITERATIONS: usize = 800;
 const CLASSIFIER_L2: f64 = 0.02;
 const REGRESSOR_L2: f64 = 0.03;
 const NINE_MIB_BYTES: u64 = 9 * 1_048_576;
+const STABILITY_MIN_DELAY_SECONDS: u64 = 25 * 60;
+const STABILITY_MAX_DELAY_SECONDS: u64 = 24 * 60 * 60;
 
 const PROTOCOLS: &[&str] = &[
     "vless",
@@ -169,6 +171,22 @@ fn feature_names() -> Vec<String> {
         .collect::<Vec<_>>();
     names.push("speed_prior_score".to_string());
     names.push("speed_prior_available".to_string());
+    names
+}
+
+fn stability_feature_vector(record: &ObservationRecord, elapsed_seconds: u64) -> Vec<f64> {
+    let mut features = feature_vector(record);
+    let elapsed_minutes = elapsed_seconds as f64 / 60.0;
+    features.push(
+        elapsed_minutes.ln_1p()
+            / (STABILITY_MAX_DELAY_SECONDS as f64 / 60.0).ln_1p(),
+    );
+    features
+}
+
+fn stability_feature_names() -> Vec<String> {
+    let mut names = feature_names();
+    names.push("elapsed_time_log_minutes_normalized".to_string());
     names
 }
 
@@ -1366,8 +1384,6 @@ fn intervening_stability_disruption(
 }
 
 fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Sample>, DatasetAudit) {
-    const MIN_DELAY_SECONDS: u64 = 25 * 60;
-    const MAX_DELAY_SECONDS: u64 = 35 * 60;
 
     let bases = records
         .iter()
@@ -1404,12 +1420,12 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
                     && base.source_fingerprint.as_deref() == Some(source)
                     && base.run_id != reconnect.run_id
                     && reconnect.observed_at > base.observed_at
-                    && (MIN_DELAY_SECONDS..=MAX_DELAY_SECONDS)
+                    && (STABILITY_MIN_DELAY_SECONDS..=STABILITY_MAX_DELAY_SECONDS)
                         .contains(&(reconnect.observed_at - base.observed_at))
             })
             .max_by_key(|base| base.observed_at);
         let Some(base) = base else {
-            audit.exclude("no_matching_25_35_minute_sustained_pass");
+            audit.exclude("no_matching_cross_run_elapsed_window");
             continue;
         };
         if let Some(reason) = intervening_stability_disruption(records, base, reconnect) {
@@ -1426,6 +1442,7 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
         } else {
             audit.negative_samples += 1;
         }
+        let elapsed_seconds = reconnect.observed_at.saturating_sub(base.observed_at);
         samples.push(Sample {
             candidate: base.candidate_fingerprint.clone(),
             endpoint: base.endpoint_fingerprint.clone(),
@@ -1435,7 +1452,7 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
             secondary_run_id: base.run_id.clone(),
             observed_at: base.observed_at,
             label_observed_at: reconnect.observed_at,
-            features: feature_vector(base),
+            features: stability_feature_vector(base, elapsed_seconds),
             label,
             protocol: protocol_name(base),
             backend: backend_name(base),
@@ -1503,7 +1520,7 @@ fn stability_classifier_report(
     let (samples, dataset) = build_stability_samples(records, now);
     classifier_report_from_samples(
         ObservationStage::Reconnect,
-        "stability_30m_usability_probability",
+        "stability_usability_probability_at_observed_elapsed_time",
         samples,
         dataset,
         dataset_fingerprint,
@@ -1639,7 +1656,11 @@ fn classifier_report_from_samples(
         .map(|(model, baseline)| {
             model.brier_score < baseline.brier_score && model.log_loss < baseline.log_loss
         });
-    let names = feature_names();
+    let names = if task == "stability_usability_probability_at_observed_elapsed_time" {
+        stability_feature_names()
+    } else {
+        feature_names()
+    };
     let (train_positive, train_negative) = class_counts(&split.train);
     let model_artifact = ClassifierModelArtifact {
         model_version: MODEL_VERSION.to_string(),
@@ -2247,12 +2268,12 @@ pub fn evaluate(
     ];
     let stability_classifier = stability_classifier_report(records, now, &fingerprint);
     let stability_status = if stability_classifier.status == "shadow_ready" {
-        "windowed_labels_available_shadow_only"
+        "time_aware_labels_available_shadow_only"
     } else {
-        "not_ready_waiting_for_25_35_minute_followups"
+        "not_ready_waiting_for_cross_run_followups"
     };
     let stability_reason = format!(
-        "The stability classifier uses only direct same-candidate/same-source reconnect observations from a different run 25-35 minutes after a completed 9 MiB pass; current eligible pairs: {}.",
+        "The stability classifier uses direct same-candidate/same-source reconnect observations from a different run 25 minutes to 24 hours after a completed 9 MiB pass; actual elapsed time is included as a predictor and missed runs create no proxy labels; current eligible pairs: {}.",
         stability_classifier.dataset.accepted_samples
     );
 
@@ -2275,7 +2296,7 @@ pub fn evaluate(
         stability_classifier,
         stability: DeferredTaskStatus {
             status: stability_status.to_string(),
-            label_definition: "A direct reconnect pass/fail in a different run, 25-35 minutes after a completed direct 9 MiB stream pass for the same candidate and source, with no intervening failure or ambiguous evidence.".to_string(),
+            label_definition: "A direct reconnect pass/fail in a different run, 25 minutes to 24 hours after a completed direct 9 MiB stream pass for the same candidate and source, with actual elapsed time as a model feature and no intervening failure or ambiguous evidence.".to_string(),
             reason: stability_reason,
         },
         regional_model: DeferredTaskStatus {
@@ -2290,7 +2311,7 @@ pub fn evaluate(
             "Historical speed-prior comparisons use the exact test candidates with confirmed candidate/family history; neutral fallback scores are never counted as history-backed comparisons.".to_string(),
             "Endpoint-disjoint holdouts use keyed HMAC endpoint-family fingerprints; raw hosts and proxy credentials are not stored.".to_string(),
             "Stability holdouts use the base stream timestamp as prediction time; train and calibration labels are excluded unless the delayed reconnect outcome was available before the next cohort's first prediction.".to_string(),
-            "A stability label requires a separate direct reconnect run 25-35 minutes after the base stream pass; same-run reconnect sidecars and ambiguous intervening evidence are excluded.".to_string(),
+            "A stability label requires a separate direct reconnect run 25 minutes to 24 hours after the base stream pass; actual elapsed time is a model feature, while skipped or unavailable workflow runs create no proxy labels.".to_string(),
             "No model in this report changes candidate ranking, eligibility, quotas, validation, or publication.".to_string(),
             "A shadow-ready model is not accepted until repeated holdout windows demonstrate calibrated improvement over baselines without material subgroup regressions.".to_string(),
         ],
@@ -2751,6 +2772,48 @@ mod tests {
     }
 
     #[test]
+    fn stability_labels_accept_hourly_and_catchup_delays_and_encode_elapsed_time() {
+        let key = test_key();
+        let base_time = 1_800_000_000;
+        let delays = [60 * 60, 2 * 60 * 60, 3 * 60 * 60, 25 * 60 * 60];
+        let mut records = Vec::new();
+        for (index, delay) in delays.into_iter().enumerate() {
+            records.push(make_stability_record(
+                &key,
+                index + 20,
+                ObservationStage::SustainedStream9MiB,
+                &format!("hourly-base-run-{index}"),
+                base_time + index as u64 * 60,
+                true,
+                None,
+            ));
+            records.push(make_stability_record(
+                &key,
+                index + 20,
+                ObservationStage::Reconnect,
+                &format!("hourly-reconnect-run-{index}"),
+                base_time + index as u64 * 60 + delay,
+                index != 1,
+                (index == 1).then_some(FailureCategory::ConnectionTimeout),
+            ));
+        }
+
+        let now = base_time + 25 * 60 * 60 + 10 * 60;
+        let (samples, audit) = super::build_stability_samples(&records, now);
+        assert_eq!(samples.len(), 3);
+        assert_eq!(audit.accepted_samples, 3);
+        assert_eq!(audit.positive_samples, 2);
+        assert_eq!(audit.negative_samples, 1);
+        assert_eq!(audit.excluded.get("no_matching_cross_run_elapsed_window"), Some(&1));
+        let elapsed_features = samples
+            .iter()
+            .map(|sample| *sample.features.last().unwrap())
+            .collect::<Vec<_>>();
+        assert!(elapsed_features.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(elapsed_features.iter().all(|value| *value > 0.0 && *value <= 1.0));
+    }
+
+    #[test]
     fn delayed_stability_holdouts_use_prediction_time_and_matured_labels() {
         let key = test_key();
         let base_time = 1_800_000_000;
@@ -2943,12 +3006,12 @@ mod tests {
         );
         assert_eq!(
             report.stability.status,
-            "not_ready_waiting_for_25_35_minute_followups"
+            "not_ready_waiting_for_cross_run_followups"
         );
         assert_eq!(report.stability_classifier.status, "not_ready");
         assert_eq!(
             report.stability_classifier.task,
-            "stability_30m_usability_probability"
+            "stability_usability_probability_at_observed_elapsed_time"
         );
         assert_eq!(
             report.regional_model.status,

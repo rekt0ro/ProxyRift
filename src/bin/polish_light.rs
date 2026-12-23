@@ -105,7 +105,7 @@ const STRICT_OBSERVATION_BUDGET: usize = 32;
 const STABILITY_FOLLOWUP_BUDGET: usize = 24;
 const STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS: u64 = 20 * 60;
 const STABILITY_FOLLOWUP_MIN_AGE_SECS: u64 = 25 * 60;
-const STABILITY_FOLLOWUP_MAX_AGE_SECS: u64 = 35 * 60;
+const STABILITY_FOLLOWUP_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 const STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS: u64 = 5 * 60;
 const STRICT_OBSERVATION_WORKERS_MAX: usize = 4;
 const STRICT_OBSERVATION_TIMEOUT_SECS: f64 = 5.0;
@@ -2208,7 +2208,7 @@ async fn persist_light_result(
                         &records,
                         now,
                         &run_id,
-                        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS..=30 * 60,
+                        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
                     );
                     let eligible_candidates = eligible
                         .iter()
@@ -2237,7 +2237,7 @@ async fn persist_light_result(
 
                     if wait_seconds > 0 && !selected_followups.is_empty() {
                         println!(
-                            "[INFO] [ML Stability] Waiting {}s so follow-up probes enter the real 25-35 minute window",
+                            "[INFO] [ML Stability] Waiting {}s so follow-up probes meet the minimum elapsed delay",
                             wait_seconds
                         );
                         tokio::time::sleep(Duration::from_secs(wait_seconds)).await;
@@ -2304,7 +2304,7 @@ async fn persist_light_result(
                         }
                     } else {
                         println!(
-                            "[INFO] [ML Stability] No candidates remained inside the guarded 25-35 minute follow-up window"
+                            "[INFO] [ML Stability] No candidates remained inside the guarded elapsed-time follow-up window"
                         );
                     }
                 }
@@ -5789,7 +5789,7 @@ async fn run_stability_followup_only(
 
     if selected.is_empty() {
         println!(
-            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 | no candidates fit the guarded 25-35 minute window",
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 | no candidates fit the guarded elapsed-time window",
             eligible_count
         );
         return mark_completed(&marker_path);
@@ -5797,7 +5797,7 @@ async fn run_stability_followup_only(
 
     if wait_seconds > 0 {
         println!(
-            "[INFO] [ML Stability] Pre-build follow-up waiting {}s for the 25-35 minute window | selected: {}",
+            "[INFO] [ML Stability] Pre-build follow-up waiting {}s for the minimum elapsed delay | selected: {}",
             wait_seconds,
             selected.len()
         );
@@ -5826,7 +5826,7 @@ async fn run_stability_followup_only(
 
     if selected.is_empty() {
         println!(
-            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 after timing guard",
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 after elapsed-time guard",
             eligible_count
         );
         return mark_completed(&marker_path);
@@ -5864,7 +5864,7 @@ async fn run_stability_followup_only(
     let selected_set = selected.iter().cloned().collect::<HashSet<_>>();
     if selected.is_empty() {
         println!(
-            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | completed tests: {} | persisted: 0 | final timing or disruption guard rejected all results",
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | completed tests: {} | persisted: 0 | final elapsed-time or disruption guard rejected all results",
             eligible_count,
             followup_evidence.len()
         );
@@ -7548,7 +7548,7 @@ mod tests {
                     target_version: None,
                     probe_profile: Some(ProbeProfile::SustainedStream9MiB),
                     run_id: Some("base-run_1"),
-                    observed_at: now - 26 * 60,
+                    observed_at: now - 2 * 60 * 60,
                     attempt_index: 0,
                     stage: ObservationStage::SustainedStream9MiB,
                     outcome: ObservationOutcome::Pass,
@@ -7573,7 +7573,44 @@ mod tests {
             )
             .unwrap();
         let source_identities = HashMap::from([(config.to_string(), source_identity.to_string())]);
-        let records = vec![base];
+        let records = vec![base.clone()];
+        let prior_reconnect = store
+            .create_record_with_metadata(
+                ObservationInput {
+                    config,
+                    source_identity: Some(source_identity),
+                    target_identity: Some(PRIMARY_TARGET),
+                    pipeline_version: Some("2"),
+                    validator_version: Some(VALIDATOR_VERSION),
+                    model_version: None,
+                    target_version: None,
+                    probe_profile: Some(ProbeProfile::Reconnect),
+                    run_id: Some("prior-followup-run"),
+                    observed_at: now - 60 * 60,
+                    attempt_index: 0,
+                    stage: ObservationStage::Reconnect,
+                    outcome: ObservationOutcome::Pass,
+                    target_profile: TargetProfile::SustainedStreamTargetPool,
+                    target_health: TargetHealth::Healthy,
+                    backend: Some(ObservationBackend::SingBox),
+                    failure_category: None,
+                    attempts: 1,
+                    successes: 1,
+                    median_latency_ms: Some(50.0),
+                    jitter_ms: Some(0.0),
+                    throughput_kbps: None,
+                    bytes_transferred: None,
+                    duration_ms: None,
+                },
+                ObservationMetadata {
+                    evidence_kind: Some(EvidenceKind::DirectProbe),
+                    target_count: Some(1),
+                    target_success_count: Some(1),
+                    ..ObservationMetadata::default()
+                },
+            )
+            .unwrap();
+        let completed_records = vec![base, prior_reconnect];
 
         let eligible = stability_followup_candidates_by_age(
             &[config.to_string()],
@@ -7584,7 +7621,18 @@ mod tests {
             "followup-run_1",
             STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
         );
-        assert_eq!(eligible, vec![(config.to_string(), 26 * 60)]);
+        assert_eq!(eligible, vec![(config.to_string(), 2 * 60 * 60)]);
+
+        let already_followed_up = stability_followup_candidates_by_age(
+            &[config.to_string()],
+            &source_identities,
+            &store,
+            &completed_records,
+            now,
+            "next-followup-run",
+            STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
+        );
+        assert!(already_followed_up.is_empty());
 
         let same_run = stability_followup_candidates_by_age(
             &[config.to_string()],
@@ -7604,7 +7652,7 @@ mod tests {
             &records,
             now,
             "followup-run_1",
-            27 * 60..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
+            3 * 60 * 60..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
         );
         assert!(stale.is_empty());
 
