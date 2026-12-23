@@ -2084,11 +2084,37 @@ async fn persist_light_result(
             STRICT_OBSERVATION_BUDGET,
             recheck_exploration_seed(0),
         );
-        let mut validation_candidates = strict_candidates.clone();
-        let mut selected_followups = Vec::new();
+        if !strict_candidates.is_empty() {
+            match validate_light_strict_batch(xray, singbox, &strict_candidates, workers).await {
+                Ok(evidence) => {
+                    let tested = evidence.len();
+                    let passed = evidence.values().filter(|value| value.passed).count();
+                    let failed = evidence
+                        .values()
+                        .filter(|value| {
+                            !value.passed
+                                && value.successes == 0
+                                && value.failure_category.is_some()
+                        })
+                        .count();
+                    strict_observation_evidence = evidence;
+                    println!(
+                        "[INFO] [Light Validation V2] Unbiased shadow strict sample | Candidates: {} | Tested: {} | Passed: {} | Candidate failures: {} | Population: {}",
+                        strict_candidates.len(),
+                        tested,
+                        passed,
+                        failed,
+                        discovery_candidates.len()
+                    );
+                }
+                Err(error) => println!(
+                    "[WARN] [Light Validation V2] Shadow strict sample unavailable; labels left unobserved: {error}"
+                ),
+            }
+        }
+
         let source_identities =
             load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
-        let mut wait_seconds = 0u64;
         if !source_identities.is_empty() && !discovery_candidates.is_empty() {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2110,7 +2136,7 @@ async fn persist_light_result(
                         .iter()
                         .map(|(config, _)| config.clone())
                         .collect::<Vec<_>>();
-                    selected_followups = select_observation_sample(
+                    let mut selected_followups = select_observation_sample(
                         &eligible_candidates,
                         STABILITY_FOLLOWUP_BUDGET,
                         recheck_exploration_seed(1),
@@ -2120,16 +2146,17 @@ async fn persist_light_result(
                         .iter()
                         .filter_map(|config| ages.get(config).copied())
                         .min();
-                    if let Some(minimum_age) = minimum_age {
-                        wait_seconds =
-                            STABILITY_FOLLOWUP_MIN_AGE_SECS.saturating_sub(minimum_age);
-                        let maximum_age_before_wait = STABILITY_FOLLOWUP_MAX_AGE_SECS
-                            .saturating_sub(wait_seconds)
-                            .saturating_sub(STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS);
-                        selected_followups.retain(|config| {
-                            ages.get(config).is_some_and(|age| *age <= maximum_age_before_wait)
-                        });
-                    }
+                    let wait_seconds = minimum_age
+                        .map(|age| STABILITY_FOLLOWUP_MIN_AGE_SECS.saturating_sub(age))
+                        .unwrap_or_default();
+                    let maximum_age_before_wait = STABILITY_FOLLOWUP_MAX_AGE_SECS
+                        .saturating_sub(wait_seconds)
+                        .saturating_sub(STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS);
+                    selected_followups.retain(|config| {
+                        ages.get(config)
+                            .is_some_and(|age| *age <= maximum_age_before_wait)
+                    });
+
                     if wait_seconds > 0 && !selected_followups.is_empty() {
                         println!(
                             "[INFO] [ML Stability] Waiting {}s so follow-up probes enter the real 25-35 minute window",
@@ -2137,6 +2164,7 @@ async fn persist_light_result(
                         );
                         tokio::time::sleep(Duration::from_secs(wait_seconds)).await;
                     }
+
                     if !selected_followups.is_empty() {
                         let after_wait = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
@@ -2169,70 +2197,42 @@ async fn persist_light_result(
                             }
                         }
                     }
+
+                    if !selected_followups.is_empty() {
+                        match validate_light_strict_batch(
+                            xray,
+                            singbox,
+                            &selected_followups,
+                            workers,
+                        )
+                        .await
+                        {
+                            Ok(evidence) => {
+                                let tested = evidence.len();
+                                let passed =
+                                    evidence.values().filter(|value| value.passed).count();
+                                let other = tested.saturating_sub(passed);
+                                stability_followup_evidence = evidence;
+                                println!(
+                                    "[INFO] [ML Stability] Delayed cross-run follow-up | Selected: {} | Tested: {} | Passed: {} | Other outcomes: {}",
+                                    selected_followups.len(),
+                                    tested,
+                                    passed,
+                                    other
+                                );
+                            }
+                            Err(error) => println!(
+                                "[WARN] [ML Stability] Follow-up validation unavailable; stability labels left unobserved: {error}"
+                            ),
+                        }
+                    } else {
+                        println!(
+                            "[INFO] [ML Stability] No candidates remained inside the guarded 25-35 minute follow-up window"
+                        );
+                    }
                 }
                 Err(error) => println!(
                     "[WARN] [ML Stability] Could not read prior observations for delayed follow-ups: {error}"
-                ),
-            }
-        }
-
-        for config in &selected_followups {
-            if !validation_candidates.contains(config) {
-                validation_candidates.push(config.clone());
-            }
-        }
-        if !validation_candidates.is_empty() {
-            match validate_light_strict_batch(xray, singbox, &validation_candidates, workers).await {
-                Ok(evidence) => {
-                    let strict_set = strict_candidates.iter().cloned().collect::<HashSet<_>>();
-                    let followup_set =
-                        selected_followups.iter().cloned().collect::<HashSet<_>>();
-                    strict_observation_evidence = evidence
-                        .iter()
-                        .filter(|(config, _)| strict_set.contains(*config))
-                        .map(|(config, value)| (config.clone(), value.clone()))
-                        .collect();
-                    stability_followup_evidence = evidence
-                        .iter()
-                        .filter(|(config, _)| followup_set.contains(*config))
-                        .map(|(config, value)| (config.clone(), value.clone()))
-                        .collect();
-                    let tested = strict_observation_evidence.len();
-                    let strict_passed = strict_observation_evidence
-                        .values()
-                        .filter(|value| value.passed)
-                        .count();
-                    let strict_failed = strict_observation_evidence
-                        .values()
-                        .filter(|value| {
-                            !value.passed
-                                && value.successes == 0
-                                && value.failure_category.is_some()
-                        })
-                        .count();
-                    println!(
-                        "[INFO] [Light Validation V2] Unbiased shadow strict sample | Candidates: {} | Tested: {} | Passed: {} | Candidate failures: {} | Population: {}",
-                        strict_candidates.len(),
-                        tested,
-                        strict_passed,
-                        strict_failed,
-                        discovery_candidates.len()
-                    );
-                    let followup_passed = stability_followup_evidence
-                        .values()
-                        .filter(|value| value.passed)
-                        .count();
-                    let followup_failed = stability_followup_evidence.len().saturating_sub(followup_passed);
-                    println!(
-                        "[INFO] [ML Stability] Delayed cross-run follow-up | Selected: {} | Tested: {} | Passed: {} | Other outcomes: {}",
-                        selected_followups.len(),
-                        stability_followup_evidence.len(),
-                        followup_passed,
-                        followup_failed
-                    );
-                }
-                Err(error) => println!(
-                    "[WARN] [Light Validation V2] Shadow probe batch unavailable; labels left unobserved: {error}"
                 ),
             }
         }
