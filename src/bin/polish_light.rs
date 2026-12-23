@@ -5888,20 +5888,15 @@ async fn run_stability_followup_only(
         if classification.outcome == ObservationOutcome::NotTested {
             continue;
         }
-        let record_target_health = if classification.outcome == ObservationOutcome::Fail
+        let target_health_not_applicable = (classification.outcome == ObservationOutcome::Fail
             && is_local_rejection_category(
                 classification
                     .failure_category
                     .unwrap_or(FailureCategory::Unknown),
-            ) {
-            None
-        } else if classification.outcome == ObservationOutcome::Unknown
-            && target_health.health == TargetHealth::Unavailable
-        {
-            None
-        } else {
-            Some(&target_health)
-        };
+            ))
+            || (classification.outcome == ObservationOutcome::Unknown
+                && target_health.health == TargetHealth::Unavailable);
+        let record_target_health = (!target_health_not_applicable).then_some(&target_health);
         let reconnect_metrics = evidence.reconnect_metrics.as_ref();
         let metrics = if classification.outcome == ObservationOutcome::TargetUnavailable
             || (classification.outcome == ObservationOutcome::Unknown

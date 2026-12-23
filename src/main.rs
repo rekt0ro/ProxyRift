@@ -801,6 +801,12 @@ const TRANSPORT_TARGET_HEALTH_POOLS: &[&[&str]] = &[
     &[PRIMARY_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
 ];
 
+#[derive(Clone, Copy)]
+struct TransportObservationContext<'a> {
+    target_health: &'a TargetHealthEvidence,
+    probe_vantage: Option<&'a ProbeVantage>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct TransportObservationClassification {
     outcome: ObservationOutcome,
@@ -919,12 +925,11 @@ fn create_transport_observation_record(
     run_id: &str,
     observed_at: u64,
     probe_result: TransportProbeResult,
-    target_health_evidence: &TargetHealthEvidence,
-    probe_vantage: Option<&ProbeVantage>,
+    context: TransportObservationContext<'_>,
 ) -> Result<ObservationRecord, String> {
-    let classification = classify_transport_observation(probe_result, target_health_evidence);
+    let classification = classify_transport_observation(probe_result, context.target_health);
     let target_identity = if classification.include_target_health {
-        target_health_evidence.target_identity.map(|identity| {
+        context.target_health.target_identity.map(|identity| {
             identity
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -935,10 +940,10 @@ fn create_transport_observation_record(
     };
     let target_count = classification
         .include_target_health
-        .then(|| transport_observation_metric_count(target_health_evidence.target_count));
+        .then(|| transport_observation_metric_count(context.target_health.target_count));
     let target_success_count = classification
         .include_target_health
-        .then(|| transport_observation_metric_count(target_health_evidence.target_success_count));
+        .then(|| transport_observation_metric_count(context.target_health.target_success_count));
     let evidence_kind = if classification.outcome == ObservationOutcome::NotTested {
         None
     } else {
@@ -977,7 +982,7 @@ fn create_transport_observation_record(
             duration_ms: None,
         },
         ObservationMetadata {
-            probe_vantage: probe_vantage.cloned(),
+            probe_vantage: context.probe_vantage.cloned(),
             evidence_kind,
             target_count,
             target_success_count,
@@ -1087,8 +1092,7 @@ fn append_transport_observations(
     source_map: &HashMap<String, HashSet<String>>,
     run_id: &str,
     observed_at: u64,
-    target_health_evidence: &TargetHealthEvidence,
-    probe_vantage: Option<&ProbeVantage>,
+    context: TransportObservationContext<'_>,
 ) {
     if configs.len() != transport_results.len() {
         println!(
@@ -1126,8 +1130,7 @@ fn append_transport_observations(
             run_id,
             observed_at,
             *probe_result,
-            target_health_evidence,
-            probe_vantage,
+            context,
         ) {
             Ok(record) => records.push(record),
             Err(error) => {
@@ -1231,8 +1234,10 @@ async fn write_transport_observations(
         source_map,
         &run_id,
         observed_at,
-        &target_health,
-        probe_vantage.as_ref(),
+        TransportObservationContext {
+            target_health: &target_health,
+            probe_vantage: probe_vantage.as_ref(),
+        },
     );
 }
 
@@ -3680,6 +3685,10 @@ mod tests {
             rate_limited_count: 0,
             target_identity: None,
         };
+        let not_evaluated_context = super::TransportObservationContext {
+            target_health: &not_evaluated_target_health,
+            probe_vantage: None,
+        };
         let pass = super::create_transport_observation_record(
             &store,
             config,
@@ -3687,8 +3696,7 @@ mod tests {
             "transport-observation-test_1",
             1_800_000_000,
             TransportProbeResult::Pass(42),
-            &not_evaluated_target_health,
-            None,
+            not_evaluated_context,
         )
         .expect("successful transport observation should be valid");
         let unknown = super::create_transport_observation_record(
@@ -3698,8 +3706,7 @@ mod tests {
             "transport-observation-test_1",
             1_800_000_001,
             TransportProbeResult::Unknown(FailureCategory::MeasurementError),
-            &not_evaluated_target_health,
-            None,
+            not_evaluated_context,
         )
         .expect("unknown transport observation should be valid");
 
@@ -6508,6 +6515,10 @@ mod transport_observation_tests {
             rate_limited_count: 0,
             target_identity: Some([5; 32]),
         };
+        let healthy_context = TransportObservationContext {
+            target_health: &healthy_target,
+            probe_vantage: None,
+        };
         append_transport_observations(
             &store,
             &configs,
@@ -6515,8 +6526,7 @@ mod transport_observation_tests {
             &HashMap::new(),
             "transport-observation-test-run",
             now,
-            &healthy_target,
-            None,
+            healthy_context,
         );
 
         let records = store.read(now).unwrap();
