@@ -915,14 +915,14 @@ fn transport_observation_sample_indices(
         )
     });
 
-    let mut selected = Vec::with_capacity(limit.min(
-        buckets.values().map(Vec::len).sum::<usize>(),
-    ));
+    let mut selected = Vec::with_capacity(limit.min(buckets.values().map(Vec::len).sum::<usize>()));
     let mut depth = 0usize;
     loop {
         let mut found_at_depth = false;
         for key in &bucket_order {
-            if let Some((_, index)) = buckets.get(key).and_then(|candidates| candidates.get(depth))
+            if let Some((_, index)) = buckets
+                .get(key)
+                .and_then(|candidates| candidates.get(depth))
             {
                 selected.push(*index);
                 if selected.len() == limit {
@@ -5932,8 +5932,7 @@ mod transport_observation_tests {
         append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
         append_transport_observations, classify_http_handshake_observation, dedup_key,
         http_candidate_is_eligible, tcp_latency_addresses, transport_observation_sample_indices,
-        FailureCategory,
-        HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
+        FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
         TransportProbeResult,
     };
     use proxyrift::observation_v2::{
@@ -5957,9 +5956,7 @@ mod transport_observation_tests {
             let config = if group % 2 == 0 {
                 format!("socks5://user:password@node-{index}.example:1080")
             } else {
-                format!(
-                    "vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443"
-                )
+                format!("vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443")
             };
             source_map.insert(config.clone(), HashSet::from([source]));
             configs.push(config);
@@ -5986,7 +5983,7 @@ mod transport_observation_tests {
 
         let selected_keys = selected
             .iter()
-            .map(|index| transport_probe_key(&configs[*index]).unwrap())
+            .map(|index| super::transport_probe_key(&configs[*index]).unwrap())
             .collect::<HashSet<_>>();
         assert_eq!(selected_keys.len(), selected.len());
 
