@@ -1,9 +1,11 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-22
+Last roadmap revision: 2026-12-24
 Repository: `rekt0ro/ProxyRift`
 
-This document is the project-level execution plan and canonical continuity record. The authoritative copy is ProxyRift_Roadmap_and_Handoff.md on the Git branch test only. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Never create, copy, commit, cherry-pick, or merge this handoff onto main. Historical repository facts in this document are audit snapshots, not claims about the current live state.
+This document is the project-level execution plan and canonical continuity record. The authoritative copy is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test` only. Keep the entire `docs/` directory and this handoff exclusively on `test`; never create, copy, commit, cherry-pick, or merge either to `main`. Every future promotion must explicitly exclude `docs/` and this handoff. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Historical repository facts in this document are audit snapshots, not claims about the current live state.
+
+**Roadmap-maintenance checkpoint (2026-12-24):** The roadmap review and handoff-maintenance work for this checkpoint is complete. This records completion of the current planning/update task only; it does not mean the ProxyRift project, any phase, or any acceptance gate is complete. Section 14.4 remains the authoritative phase-status record.
 
 ## 1. North star
 
@@ -555,7 +557,7 @@ Start Phase 0. Re-inspect the live repository and workflows, verify the current 
 
 ## 12. Ready-to-paste prompt for the next chat
 
-Continue the `rekt0ro/ProxyRift` project using `ProxyRift_Roadmap_and_Handoff.md` as the master roadmap and continuity record.
+Continue the `rekt0ro/ProxyRift` project using `docs/ProxyRift_Roadmap_and_Handoff.md` on `test` as the master roadmap and continuity record.
 
 The target is to make ProxyRift as good as technically feasible, based on measurable evidence. A strict product constraint is that **no new subscription may be added**. Improve only the existing subscription outputs, preserving their current names, paths, formats, schedules, and consumer compatibility.
 
@@ -953,19 +955,19 @@ This section is an operational rule for every future chat, agent, or contributor
 
 ### 14.1 Canonical location and branch restriction
 
-1. The sole canonical project handoff is ProxyRift_Roadmap_and_Handoff.md at the repository root on branch test.
-2. Read and update it on test only. Never create this file on main; never copy it to main; never cherry-pick or merge a handoff-only commit to main.
+1. The sole canonical project handoff is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test`.
+2. Read and update it on `test` only. Keep the whole `docs/` directory and this file out of `main`; never create either on `main`, copy either to `main`, or cherry-pick or merge a handoff-only commit to `main`.
 3. All implementation and workflow changes are developed on `test`. No roadmap changes may be promoted to `main` before **each of Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8 has individually passed its complete acceptance gate**, and the final Phase 8 report is recorded. Do not run production Update Configs against code from `test` before that point.
 4. Routine scheduled Update Configs runs on `main` may continue against the already-deployed `main` implementation while the roadmap is in progress. Their output/state-only commits are normal refreshes and must be preserved; they do not authorize deployment of `test` code.
-5. After all nine phase gates pass, perform a controlled promotion of reviewed implementation/workflow changes only. Re-inspect the then-current main/test divergence and every unique commit/path. Preserve the latest production-generated `subscriptions/*` snapshots; do not overwrite or replace them with test-branch snapshots. Exclude `ProxyRift_Roadmap_and_Handoff.md` from all promotion commits. Respect current main branch protection; never force-push, disable protections, or use an unreviewed blanket merge.
+5. After all nine phase gates pass, perform a controlled promotion of reviewed implementation/workflow changes only. Re-inspect the then-current main/test divergence and every unique commit/path. Preserve the latest production-generated `subscriptions/*` snapshots; do not overwrite or replace them with test-branch snapshots. Exclude the entire `docs/` directory, including `docs/ProxyRift_Roadmap_and_Handoff.md`, from all promotion commits. Respect current main branch protection; never force-push, disable protections, or use an unreviewed blanket merge.
 6. Verify functional CI on the exact promoted `main` SHA. Only after it passes, run/allow production Update Configs on `main` with the promoted implementation and verify the run conclusion, artifacts, output gates, and resulting subscription snapshot. If a gate fails, retain that subscription's own last-known-good output; do not rerun with relaxed thresholds.
-7. The handoff is intentionally temporary. Keep it on `test` throughout Phases 0–8 and all required verification. Only after all nine phase gates have individually passed and the final Phase 8 report is recorded may the handoff file be deleted from test. It must never be moved to main before or after deletion.
+7. The handoff and its `docs/` directory are intentionally temporary and test-only. Keep them on `test` throughout Phases 0–8 and all required verification. Only after all nine phase gates have individually passed and the final Phase 8 report is recorded may the handoff be deleted from `test`; remove `docs/` as part of that cleanup if it is empty. Neither the file nor the directory may ever be moved to `main`.
 
 ### 14.2 Mandatory start-of-session procedure
 
 At the start of every new chat/session, before editing code or interpreting the next task:
 
-1. Fetch ProxyRift_Roadmap_and_Handoff.md from test and read it in full, including the latest continuity update.
+1. Fetch `docs/ProxyRift_Roadmap_and_Handoff.md` from `test` and read it in full, including the latest continuity update.
 2. Re-check the live repository: main and test HEAD SHAs, current branch, latest commits, working-tree status, staged and unstaged diffs, tags/releases where relevant, branch protection/rulesets, and relevant Actions/CI runs.
 3. Confirm that the active work branch is test. If using a local worktree, record git status --short, git diff, git diff --cached, and the recent commit log. If no local worktree is available, state that explicitly; do not claim a clean tree.
 4. Re-verify every phase marked complete in this document against the actual code, tests, commit SHA, CI run IDs/results, and any required artifacts. A previous assistant's assertion or a checkbox alone is not proof.
@@ -984,7 +986,7 @@ At the end of each phase, update this same file on test before declaring the pha
 - Compatibility, security/privacy review, known risks, rollback/fallback state, and unresolved acceptance items.
 - The next phase/action, including any dependency that must be satisfied first.
 
-After updating the file, fetch it back from test, verify the full content and commit SHA, and confirm the same handoff path is absent from main. Do not call a phase complete until its acceptance gate is demonstrably satisfied. If a phase is incomplete, record the remaining work and resume it in the next session.
+After updating the file, fetch it back from `test`, verify the full content and commit SHA, and confirm that both `docs/` and the handoff are absent from `main`. Do not call a phase complete until its acceptance gate is demonstrably satisfied. If a phase is incomplete, record the remaining work and resume it in the next session.
 
 ### 14.4 Current phase gate state
 
@@ -994,7 +996,7 @@ After updating the file, fetch it back from test, verify the full content and co
 
 ### 14.5 Final cleanup rule
 
-After Phase 8 is independently verified complete, update this handoff one final time on test with the final commit, tests/CI, scorecard, risks, and rollback status. Then delete ProxyRift_Roadmap_and_Handoff.md from branch test only, in a separate clearly identified cleanup commit. Verify that the file is absent from both test and main. Do not delete it earlier, and do not retain or publish it on main.
+After Phase 8 is independently verified complete, update this handoff one final time on `test` with the final commit, tests/CI, scorecard, risks, and rollback status. Then delete `docs/ProxyRift_Roadmap_and_Handoff.md` and the now-empty `docs/` directory from branch `test`, in a separate clearly identified cleanup commit. Verify that both are absent from `test` and `main`. Do not delete them earlier, and do not retain or publish either on `main`.
 
 
 ### 14.6 Routine hourly scheduler rule
@@ -2189,3 +2191,44 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - The initial grouping implementation is on `test` at signed commit `f5f4ef5b3d6722fa294130fc5f5ed628a0878413`; its GitHub commit signature is verified. Functional CI run [51167552872](https://github.com/rekt0ro/ProxyRift/actions/runs/51167552872) was pending at the time this handoff entry was prepared. Do not claim that the rollout passed CI until the exact-SHA run completes successfully.
 - This tranche is not a claim that every existing workflow in the repository has already been migrated. Audit and bring the remaining workflow and repository-owned composite-action shell steps under this same standard as they are next touched or in a dedicated follow-up. Keep third-party action internals within the limits of their native GitHub Actions log presentation.
 - All grouping and follow-up work remains on `test`. Do not modify `main`, change workflow execution semantics, dispatch production Update Configs, or bypass the global Phase 0–8 deployment freeze as part of this usability work.
+
+### 14.32 Hourly-cadence audit, time-aware Stability implementation, and handoff relocation — 2026-12-24
+
+#### Production cadence and branch separation
+
+- The user-provided cron-job.org history showed 21 consecutive hourly deliveries, each marked Successful with HTTP 200 OK. The GitHub Actions history independently showed 24 consecutive hourly `Update Configs` runs completing successfully, with the next hourly run already in progress at the time of the audit. Representative runs included [51431298229](https://github.com/rekt0ro/ProxyRift/actions/runs/51431298229) and [51442668450](https://github.com/rekt0ro/ProxyRift/actions/runs/51442668450); [51453756196](https://github.com/rekt0ro/ProxyRift/actions/runs/51453756196) was the next run observed in progress.
+- The current `main` branch snapshot at this audit was `da18f0ebf9e3276870e40bdabfcf6c3f043f0842`. Its hourly production refresh remains separate from the time-aware ML implementation on `test`. Do not treat successful `main` refreshes as Observation V2 or ML V2 evidence. The routine cron-generated production commits are expected and must be preserved.
+- The old fixed 25–35-minute reconnect window was poorly matched to the hourly workflow cadence. A sustained baseline near the end of one run could be followed by the next run's reconnect measurement roughly 49 minutes later, outside that old window. Delayed or skipped scheduler runs must not be interpreted as proxy failures.
+
+#### Time-aware Stability implementation on test
+
+- The signed `test` implementation is at `74c48affd57df6690eefb174f3b0ec3b56fd4cfd` (`test: align ML fallback smoke check with time-aware stability`). The implementation updates ML Intelligence to model version `ml-intelligence-v2.5.0` and feature schema version `3`.
+- Stability follow-ups are derived opportunistically from signed, same-branch Observation V2 history. A follow-up requires a completed direct 9 MiB sustained pass, the same candidate and source, a different run, and a direct reconnect measurement at least 25 minutes later. The maximum accepted elapsed time is 24 hours. History is re-read around the probe to avoid duplicate or stale follow-ups.
+- The actual elapsed time between the sustained pass and reconnect is included as a normalized log-minutes Stability feature. The task is `stability_usability_probability_at_observed_elapsed_time`; the previous fixed-30-minute task is retired.
+- Missed, skipped, or unavailable workflow runs do not create proxy-failure labels. `unknown`, `not_tested`, target-unavailable, and ambiguous evidence remain distinct and are excluded from positive/negative reconnect labels. Only eligible direct reconnect outcomes can become Stability labels.
+- This is a time-conditioned reconnect evaluation, not continuous uptime monitoring and not a prediction made at the instant of the baseline sustained test. Follow-ups delayed beyond 24 hours are outside the current acceptance window.
+
+#### Exact-SHA verification and production safety
+
+- The final signed `test` HEAD `74c48affd57df6690eefb174f3b0ec3b56fd4cfd` was GitHub-verified. Existing CI run [51457944751](https://github.com/rekt0ro/ProxyRift/actions/runs/51457944751) completed successfully on that exact SHA. All 59 job steps completed, including formatting, Rust tests, ML no-data fallback, Clippy, whitespace, and clean-worktree checks.
+- The final tested feature remains shadow-only. It does not change candidate ranking, eligibility, quotas, validation, or publication. No Phase acceptance gate was upgraded by this code or by its CI result.
+- The separate cron-job.org trigger for `test` with `observation_only=true` was recommended at minute 35 of each hour, leaving the production `main` job unchanged. Its enabled state was not independently confirmed. Do not assume test-only hourly capture is active until the user verifies it.
+
+#### Dependency/tooling audit snapshot
+
+- The pinned Rust toolchain `1.100.1` matches the latest stable Rust release verified for this checkpoint; Rust 1.101 was still beta at the time of the audit.
+- The GitHub Actions pins had been checked against the corresponding official upstream releases in the immediately preceding audit and no stale action pin was identified.
+- The current `Cargo.lock` still contains Tokio `1.54.2` and Serde `1.0.229`, while crates.io lists Tokio `1.55.0` and Serde `1.0.230`. No lockfile update was made: the local environment did not have Cargo/Rust installed and network access was unavailable, so the generated lockfile could not be safely regenerated and validated. This remains a separate maintenance item.
+
+#### Roadmap status and next action
+
+- The time-aware Stability implementation is present and CI-verified on `test`, but no live observation cohort on this exact implementation SHA had yet been verified at this checkpoint.
+- **Section 14.4 remains authoritative for phase gates:** Phase 0 is recorded complete, Phase 1 remains in progress/not accepted, and Phases 2–8 remain not started there. The code slice described above does not supersede prerequisites or constitute formal acceptance of Phase 4 or any dependent phase. Reconcile phase status only with complete evidence against each gate; do not infer acceptance from implementation or CI alone.
+- The roadmap review and handoff-maintenance task for this checkpoint is complete. Future work should resume from the first incomplete gate in Section 14.4 and update this handoff after verified milestones.
+
+#### Handoff location and exclusion from main
+
+- The canonical handoff is now `docs/ProxyRift_Roadmap_and_Handoff.md` on `test`; the former root-level copy is removed by the same relocation commit.
+- The `docs/` directory exists on `test` solely to hold this temporary handoff. Keep the entire directory out of `main` and exclude it from every promotion commit. Once Phase 8 and all nine phase gates are independently accepted and the final report is recorded, delete the handoff and remove the now-empty `docs/` directory from `test` in the separate cleanup commit required by Section 14.5.
+
+**Handoff decision:** The hourly production cadence is confirmed and remains unchanged. The time-aware Stability code is CI-verified on `test`, but live evidence on the new implementation remains outstanding. The handoff is maintained only under `docs/` on `test`; neither it nor the directory may reach `main`. Roadmap maintenance for this checkpoint is complete, while the project's phase gates remain exactly as recorded in Section 14.4.
