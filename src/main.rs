@@ -871,24 +871,28 @@ fn transport_observation_sample_indices(
     }
 
     let mut representatives = HashMap::<TransportProbeKey, (u64, usize)>::new();
-    for (index, (config, result)) in configs.iter().zip(transport_results).enumerate() {
-        if *result == TransportProbeResult::NotTested {
-            continue;
-        }
-        let Some(key) = transport_probe_key(config) else {
-            continue;
-        };
+    let mut unkeyed_representatives = HashMap::<String, (u64, usize)>::new();
+    for (index, (config, _)) in configs.iter().zip(transport_results).enumerate() {
         let rank = transport_observation_rank(run_id, config);
-        if representatives
-            .get(&key)
-            .is_none_or(|(current_rank, _)| rank < *current_rank)
-        {
-            representatives.insert(key, (rank, index));
+        if let Some(key) = transport_probe_key(config) {
+            if representatives
+                .get(&key)
+                .is_none_or(|(current_rank, _)| rank < *current_rank)
+            {
+                representatives.insert(key, (rank, index));
+            }
+        } else {
+            unkeyed_representatives
+                .entry(config.clone())
+                .or_insert((rank, index));
         }
     }
 
+    let mut selected_representatives = representatives.into_values().collect::<Vec<_>>();
+    selected_representatives.extend(unkeyed_representatives.into_values());
+
     let mut buckets = BTreeMap::<(String, String), Vec<(u64, usize)>>::new();
-    for (_, (rank, index)) in representatives {
+    for (rank, index) in selected_representatives {
         let config = &configs[index];
         let mut protocol = config_scheme(config);
         if protocol == "hy2" {
@@ -5971,7 +5975,12 @@ mod transport_observation_tests {
         configs.push(duplicate_endpoint.to_string());
         results.push(TransportProbeResult::Pass(11));
 
-        configs.push("socks5://user:password@not-tested.example:1080".to_string());
+        let not_tested_config = "socks5://user:password@not-tested.example:1080".to_string();
+        source_map.insert(
+            not_tested_config.clone(),
+            HashSet::from(["source-0".to_string()]),
+        );
+        configs.push(not_tested_config);
         results.push(TransportProbeResult::NotTested);
 
         let selected =
