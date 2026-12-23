@@ -370,8 +370,7 @@ fn stability_followup_candidates_by_age(
     records: &[ObservationRecord],
     now: u64,
     current_run_id: &str,
-    minimum_age_seconds: u64,
-    maximum_age_seconds: u64,
+    age_window: std::ops::RangeInclusive<u64>,
 ) -> Vec<(String, u64)> {
     let mut seen = HashSet::new();
     let mut eligible = Vec::new();
@@ -406,8 +405,7 @@ fn stability_followup_candidates_by_age(
                     && record
                         .bytes_transferred
                         .is_some_and(|bytes| bytes >= 9 * 1024 * 1024)
-                    && now.saturating_sub(record.observed_at) >= minimum_age_seconds
-                    && now.saturating_sub(record.observed_at) <= maximum_age_seconds
+                    && age_window.contains(&now.saturating_sub(record.observed_at))
             })
             .filter(|base| {
                 let Some(base_run_id) = base.run_id.as_deref() else {
@@ -1565,7 +1563,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identities.get(config).map(String::as_str),
-            &run_id,
+            run_id,
             observed_at,
             observation_backend(config),
             ObservationStage::LightConsumerCompatibility,
@@ -1630,7 +1628,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::LightPrecheck,
@@ -1660,7 +1658,7 @@ async fn write_observation_v2_and_adapt_rows(
                 &mut records,
                 config,
                 source_identity,
-                &run_id,
+                run_id,
                 observed_at,
                 backend,
                 evidence,
@@ -1693,7 +1691,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::StrictValidation,
@@ -1735,7 +1733,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::Stability1MiB,
@@ -1765,7 +1763,7 @@ async fn write_observation_v2_and_adapt_rows(
                 &mut records,
                 config,
                 source_identity,
-                &run_id,
+                run_id,
                 observed_at,
                 backend,
                 evidence,
@@ -1798,7 +1796,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::SustainedStream9MiB,
@@ -1828,7 +1826,7 @@ async fn write_observation_v2_and_adapt_rows(
                 &mut records,
                 config,
                 source_identity,
-                &run_id,
+                run_id,
                 observed_at,
                 backend,
                 evidence,
@@ -1868,7 +1866,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::Reconnect,
@@ -1896,7 +1894,7 @@ async fn write_observation_v2_and_adapt_rows(
                 &mut records,
                 config,
                 source_identity,
-                &run_id,
+                run_id,
                 observed_at,
                 backend,
                 evidence,
@@ -1937,7 +1935,7 @@ async fn write_observation_v2_and_adapt_rows(
             &store,
             config,
             source_identity,
-            &run_id,
+            run_id,
             observed_at,
             backend,
             ObservationStage::PublicationEligibility,
@@ -2128,9 +2126,8 @@ async fn persist_light_result(
                         store,
                         &records,
                         now,
-                        &run_id,
-                        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS,
-                        30 * 60,
+                        run_id,
+                        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS..=30 * 60,
                     );
                     let eligible_candidates = eligible
                         .iter()
@@ -2178,10 +2175,9 @@ async fn persist_light_result(
                                     store,
                                     &updated_records,
                                     after_wait,
-                                    &run_id,
-                                    STABILITY_FOLLOWUP_MIN_AGE_SECS,
-                                    STABILITY_FOLLOWUP_MAX_AGE_SECS
-                                        .saturating_sub(
+                                    run_id,
+                                    STABILITY_FOLLOWUP_MIN_AGE_SECS
+                                        ..=STABILITY_FOLLOWUP_MAX_AGE_SECS.saturating_sub(
                                             STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS,
                                         ),
                                 )
@@ -7161,8 +7157,7 @@ mod tests {
             &records,
             now,
             "followup-run_1",
-            STABILITY_FOLLOWUP_MIN_AGE_SECS,
-            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+            STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
         );
         assert_eq!(eligible, vec![(config.to_string(), 26 * 60)]);
 
@@ -7173,8 +7168,7 @@ mod tests {
             &records,
             now,
             "base-run_1",
-            STABILITY_FOLLOWUP_MIN_AGE_SECS,
-            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+            STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
         );
         assert!(same_run.is_empty());
 
@@ -7185,8 +7179,7 @@ mod tests {
             &records,
             now,
             "followup-run_1",
-            27 * 60,
-            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+            27 * 60..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
         );
         assert!(stale.is_empty());
 
