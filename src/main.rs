@@ -6515,7 +6515,7 @@ mod transport_observation_tests {
             rate_limited_count: 0,
             target_identity: Some([5; 32]),
         };
-        let healthy_context = TransportObservationContext {
+        let healthy_context = super::TransportObservationContext {
             target_health: &healthy_target,
             probe_vantage: None,
         };
