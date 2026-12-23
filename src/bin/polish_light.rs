@@ -1981,7 +1981,7 @@ async fn write_observation_v2_and_adapt_rows(
     };
     let mut run_records = HashMap::<String, Vec<ObservationRecord>>::new();
     for record in stored_records {
-        if record.run_id.as_deref() == Some(run_id.as_str()) {
+        if record.run_id.as_deref() == Some(run_id) {
             run_records
                 .entry(record.candidate_fingerprint.clone())
                 .or_default()
@@ -6734,6 +6734,7 @@ mod tests {
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers,
         classify_candidate_validation_stage, classify_light_stage, discovery_downstream_progressed,
+        endpoint, select_observation_sample, stability_followup_candidates_by_age,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
         initial_transfer_target_states, interleave_repeat_candidates, light_backend,
         light_training_features, light_validation_report_configuration,
@@ -6753,6 +6754,8 @@ mod tests {
         LIGHT_STRICT_VALIDATION_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES, PRIMARY_TARGET,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES, STRICT_OBSERVATION_BUDGET,
         STRICT_OBSERVATION_TIMEOUT_SECS, STRICT_OBSERVATION_WORKERS_MAX,
+        STABILITY_FOLLOWUP_BUDGET, STABILITY_FOLLOWUP_MAX_AGE_SECS,
+        STABILITY_FOLLOWUP_MIN_AGE_SECS,
     };
     use crate::{split_new_and_expired_published_candidates, HistoryEntry};
     use base64::engine::general_purpose::STANDARD;
@@ -7094,7 +7097,11 @@ mod tests {
 
     #[test]
     fn stability_followups_require_a_matching_cross_run_base_and_delay() {
-        use proxyrift::observation_v2::{ObservationInput, ObservationKey, ObservationMetadata};
+        use proxyrift::observation_v2::{
+            Backend as ObservationBackend, ObservationInput, ObservationKey, ObservationMetadata,
+            ObservationStage, ObservationStore, ProbeProfile, TargetProfile, VALIDATOR_VERSION,
+        };
+        use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
