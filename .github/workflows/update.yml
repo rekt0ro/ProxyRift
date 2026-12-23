@@ -490,6 +490,7 @@ jobs:
       - name: Collect and transport-test configs
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
           PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
           PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
           PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
@@ -501,6 +502,21 @@ jobs:
           echo "::group::Transport collection details"
           trap 'echo "::endgroup::"' EXIT
           ./target/release/ProxyRift
+
+      - name: Run delayed Stability follow-ups
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
+          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
+          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
+          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
+          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
+          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: |
+          echo "::group::Delayed Stability follow-up details"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/polish_light --stability-followup-only --candidates subscriptions/.light-candidates.txt --workers 48 --xray xray --singbox "$HOME/.local/bin/sing-box"
 
       - name: Build Light validation measurements
         env:

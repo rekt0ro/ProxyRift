@@ -87,6 +87,9 @@ end
 observe_collector = observe_steps.find do |step|
   step["name"] == "Collect and transport-test configs"
 end
+observe_followup = observe_steps.find do |step|
+  step["name"] == "Run delayed Stability follow-ups"
+end
 observe_light = observe_steps.find do |step|
   step["name"] == "Build Light validation measurements"
 end
@@ -114,15 +117,34 @@ abort "Observation-only mode must not have repository write or status permission
   observe.dig("permissions", "contents") == "read" &&
     observe.dig("permissions", "actions") == "write" &&
     !observe.dig("permissions").key?("statuses")
-abort "Observation-only mode must restore only same-branch signed history before probing" unless
+abort "Observation-only mode must restore history, collect bases, run delayed Stability follow-ups, then build Light" unless
   observe_restore &&
+    observe_collector &&
+    observe_followup &&
+    observe_light &&
     observe_restore.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}" &&
     observe_restore["continue-on-error"] == true &&
-    observe_steps.index(observe_restore) < observe_steps.index(observe_collector)
-abort "Observation-only mode must use the signed Observation V2 key for collection, Light validation and evaluation" unless
-  [observe_restore, observe_collector, observe_light, observe_evaluator].all? do |step|
+    observe_steps.index(observe_restore) < observe_steps.index(observe_collector) &&
+    observe_steps.index(observe_collector) < observe_steps.index(observe_followup) &&
+    observe_steps.index(observe_followup) < observe_steps.index(observe_light)
+abort "Observation-only Stability follow-up must use the dedicated pre-build CLI mode and candidate pool" unless
+  observe_followup.fetch("run", "").include?("--stability-followup-only") &&
+    observe_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
+    observe_followup.fetch("run", "").include?("--singbox") &&
+    observe_followup.fetch("run", "").include?("--xray")
+abort "Observation-only mode must use the signed Observation V2 key for collection, Stability follow-ups, Light validation and evaluation" unless
+  [observe_restore, observe_collector, observe_followup, observe_light, observe_evaluator].all? do |step|
     step && step.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}"
   end
+abort "Observation-only target vantage and temp environment must be consistent across collection, Stability and Light" unless
+  [observe_collector, observe_followup, observe_light].all? do |step|
+    step && observation_env.all? do |name, value|
+      step.dig("env", name) == value
+    end
+  end
+abort "Independent transport target-health probes must be enabled only for observation-only capture" unless
+  observe_collector.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
+    collect_transport.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH").nil?
 abort "Observation-only mode must not encode, prepare or publish subscriptions or persist Light state" if
   observe_steps.any? do |step|
     [step["name"], step["run"]].compact.any? do |value|

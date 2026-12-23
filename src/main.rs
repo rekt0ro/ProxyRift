@@ -17,7 +17,9 @@ use proxyrift::validator::{
     cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
     endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
     resolve_public_tcp_host, target_unavailability_failure_category, ProxyMetrics,
-    TargetHealthEvidence,
+    TargetHealthEvidence, CACHEFLY_SPEEDTEST_100MB_TARGET, GOOGLE_GENERATE_204_TARGET,
+    PRIMARY_TARGET, STRICT_THROUGHPUT_TARGET, TRUEFILESIZE_SPEEDTEST_100MB_TARGET,
+    WOBCOM_SPEEDTEST_100MB_TARGET,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Endpoint};
@@ -789,6 +791,125 @@ fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
     }
 }
 
+const TRANSPORT_TARGET_HEALTH_POOLS: &[&[&str]] = &[
+    &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET],
+    &[STRICT_THROUGHPUT_TARGET, WOBCOM_SPEEDTEST_100MB_TARGET],
+    &[TRUEFILESIZE_SPEEDTEST_100MB_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
+    &[PRIMARY_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TransportObservationClassification {
+    outcome: ObservationOutcome,
+    target_health: TargetHealth,
+    attempts: u32,
+    successes: u32,
+    failure_category: Option<FailureCategory>,
+    include_target_health: bool,
+}
+
+fn transport_observation_metric_count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn transport_target_health_pool(run_id: &str) -> &'static [&'static str] {
+    let index =
+        (transport_observation_rank(run_id, "target-health") as usize)
+            % TRANSPORT_TARGET_HEALTH_POOLS.len();
+    TRANSPORT_TARGET_HEALTH_POOLS[index]
+}
+
+fn classify_transport_observation(
+    probe_result: TransportProbeResult,
+    target_health: &TargetHealthEvidence,
+) -> TransportObservationClassification {
+    let include_target_health = target_health.target_count > 0;
+    match probe_result {
+        TransportProbeResult::Pass(_) => {
+            let healthy = target_health.health == TargetHealth::Healthy;
+            TransportObservationClassification {
+                outcome: ObservationOutcome::Pass,
+                target_health: if healthy {
+                    TargetHealth::Healthy
+                } else {
+                    TargetHealth::NotEvaluated
+                },
+                attempts: 1,
+                successes: 1,
+                failure_category: None,
+                include_target_health: healthy && include_target_health,
+            }
+        }
+        TransportProbeResult::Fail(FailureCategory::ConnectionRefused) => {
+            TransportObservationClassification {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::NotEvaluated,
+                attempts: 1,
+                successes: 0,
+                failure_category: Some(FailureCategory::ConnectionRefused),
+                include_target_health: false,
+            }
+        }
+        TransportProbeResult::Fail(category) => match target_health.health {
+            TargetHealth::Healthy => TransportObservationClassification {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::Healthy,
+                attempts: 1,
+                successes: 0,
+                failure_category: Some(category),
+                include_target_health,
+            },
+            TargetHealth::Unavailable => TransportObservationClassification {
+                outcome: ObservationOutcome::TargetUnavailable,
+                target_health: TargetHealth::Unavailable,
+                attempts: 0,
+                successes: 0,
+                failure_category: Some(target_unavailability_failure_category(target_health)),
+                include_target_health,
+            },
+            TargetHealth::Unknown | TargetHealth::NotEvaluated => {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::Unknown,
+                    target_health: target_health.health,
+                    attempts: 1,
+                    successes: 0,
+                    failure_category: Some(category),
+                    include_target_health,
+                }
+            }
+        },
+        TransportProbeResult::Unknown(category) => {
+            if target_health.health == TargetHealth::Unavailable {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::TargetUnavailable,
+                    target_health: TargetHealth::Unavailable,
+                    attempts: 0,
+                    successes: 0,
+                    failure_category: Some(target_unavailability_failure_category(target_health)),
+                    include_target_health,
+                }
+            } else {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::Unknown,
+                    target_health: target_health.health,
+                    attempts: 1,
+                    successes: 0,
+                    failure_category: Some(category),
+                    include_target_health,
+                }
+            }
+        }
+        TransportProbeResult::NotTested => TransportObservationClassification {
+            outcome: ObservationOutcome::NotTested,
+            target_health: TargetHealth::NotEvaluated,
+            attempts: 0,
+            successes: 0,
+            failure_category: None,
+            include_target_health: false,
+        },
+    }
+}
+
 fn create_transport_observation_record(
     store: &ObservationStore,
     config: &str,
@@ -796,21 +917,27 @@ fn create_transport_observation_record(
     run_id: &str,
     observed_at: u64,
     probe_result: TransportProbeResult,
+    target_health_evidence: &TargetHealthEvidence,
     probe_vantage: Option<&ProbeVantage>,
 ) -> Result<ObservationRecord, String> {
-    let (outcome, attempts, successes, median_latency_ms, failure_category) = match probe_result {
-        TransportProbeResult::Pass(latency) => {
-            (ObservationOutcome::Pass, 1, 1, Some(latency as f64), None)
-        }
-        TransportProbeResult::Fail(category) => {
-            (ObservationOutcome::Fail, 1, 0, None, Some(category))
-        }
-        TransportProbeResult::NotTested => (ObservationOutcome::NotTested, 0, 0, None, None),
-        TransportProbeResult::Unknown(category) => {
-            (ObservationOutcome::Unknown, 1, 0, None, Some(category))
-        }
+    let classification = classify_transport_observation(probe_result, target_health_evidence);
+    let target_identity = if classification.include_target_health {
+        target_health_evidence.target_identity.map(|identity| {
+            identity
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+    } else {
+        None
     };
-    let evidence_kind = if outcome == ObservationOutcome::NotTested {
+    let target_count = classification
+        .include_target_health
+        .then(|| transport_observation_metric_count(target_health_evidence.target_count));
+    let target_success_count = classification
+        .include_target_health
+        .then(|| transport_observation_metric_count(target_health_evidence.target_success_count));
+    let evidence_kind = if classification.outcome == ObservationOutcome::NotTested {
         None
     } else {
         Some(EvidenceKind::DirectProbe)
@@ -819,7 +946,7 @@ fn create_transport_observation_record(
         ObservationInput {
             config,
             source_identity,
-            target_identity: None,
+            target_identity: target_identity.as_deref(),
             pipeline_version: Some("2"),
             validator_version: Some(VALIDATOR_VERSION),
             model_version: None,
@@ -829,14 +956,19 @@ fn create_transport_observation_record(
             observed_at,
             attempt_index: 0,
             stage: ObservationStage::TransportReachability,
-            outcome,
+            outcome: classification.outcome,
             target_profile: TargetProfile::None,
-            target_health: TargetHealth::NotEvaluated,
+            target_health: classification.target_health,
             backend: None,
-            failure_category,
-            attempts,
-            successes,
-            median_latency_ms,
+            failure_category: classification.failure_category,
+            attempts: classification.attempts,
+            successes: classification.successes,
+            median_latency_ms: match probe_result {
+                TransportProbeResult::Pass(latency) => Some(latency as f64),
+                TransportProbeResult::Fail(_)
+                | TransportProbeResult::NotTested
+                | TransportProbeResult::Unknown(_) => None,
+            },
             jitter_ms: None,
             throughput_kbps: None,
             bytes_transferred: None,
@@ -845,6 +977,8 @@ fn create_transport_observation_record(
         ObservationMetadata {
             probe_vantage: probe_vantage.cloned(),
             evidence_kind,
+            target_count,
+            target_success_count,
             ..ObservationMetadata::default()
         },
     )
@@ -951,6 +1085,7 @@ fn append_transport_observations(
     source_map: &HashMap<String, HashSet<String>>,
     run_id: &str,
     observed_at: u64,
+    target_health_evidence: &TargetHealthEvidence,
     probe_vantage: Option<&ProbeVantage>,
 ) {
     if configs.len() != transport_results.len() {
@@ -989,6 +1124,7 @@ fn append_transport_observations(
             run_id,
             observed_at,
             *probe_result,
+            target_health_evidence,
             probe_vantage,
         ) {
             Ok(record) => records.push(record),
@@ -1014,7 +1150,8 @@ fn append_transport_observations(
         ),
     }
 }
-fn write_transport_observations(
+
+async fn write_transport_observations(
     configs: &[String],
     transport_results: &[TransportProbeResult],
     source_map: &HashMap<String, HashSet<String>>,
@@ -1060,6 +1197,30 @@ fn write_transport_observations(
             None
         }
     };
+    let target_health_capture_enabled =
+        env::var("PROXYRIFT_OBSERVATION_TARGET_HEALTH").as_deref() == Ok("enabled");
+    let target_health = if target_health_capture_enabled {
+        let target_pool = transport_target_health_pool(&run_id);
+        inspect_target_health(target_pool).await
+    } else {
+        TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        }
+    };
+    if target_health_capture_enabled && target_health.health != TargetHealth::Healthy {
+        println!(
+            "[WARN] [Observation V2] Transport negative labels restricted | independent targets: {} | successful: {} | health: {:?}",
+            target_health.target_count,
+            target_health.target_success_count,
+            target_health.health
+        );
+    }
 
     append_transport_observations(
         &store,
@@ -1068,6 +1229,7 @@ fn write_transport_observations(
         source_map,
         &run_id,
         observed_at,
+        &target_health,
         probe_vantage.as_ref(),
     );
 }
@@ -1678,7 +1840,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_results = test_transport_configs(&configs).await;
-    write_transport_observations(&configs, &transport_results, &named_config_sources);
+    write_transport_observations(&configs, &transport_results, &named_config_sources).await;
     let reachable_probes = transport_results
         .iter()
         .filter(|result| matches!(result, TransportProbeResult::Pass(_)))
@@ -5934,7 +6096,8 @@ async fn diagnose_configs(configs: &[String]) {
 mod transport_observation_tests {
     use super::{
         append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
-        append_transport_observations, classify_http_handshake_observation, dedup_key,
+        append_transport_observations, classify_http_handshake_observation,
+        classify_transport_observation, dedup_key,
         http_candidate_is_eligible, tcp_latency_addresses, transport_observation_sample_indices,
         FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
         TransportProbeResult,
@@ -6165,6 +6328,98 @@ mod transport_observation_tests {
         );
     }
 
+    #[test]
+    fn transport_negative_labels_require_healthy_independent_targets() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([7; 32]),
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([8; 32]),
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 1,
+            rate_limited_count: 0,
+            target_identity: Some([9; 32]),
+        };
+        let not_evaluated = TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        let confirmed = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &healthy,
+        );
+        assert_eq!(confirmed.outcome, ObservationOutcome::Fail);
+        assert_eq!(confirmed.target_health, TargetHealth::Healthy);
+
+        let outage = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &unavailable,
+        );
+        assert_eq!(outage.outcome, ObservationOutcome::TargetUnavailable);
+        assert_eq!(outage.target_health, TargetHealth::Unavailable);
+
+        let ambiguous = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &unknown,
+        );
+        assert_eq!(ambiguous.outcome, ObservationOutcome::Unknown);
+        assert_eq!(ambiguous.target_health, TargetHealth::Unknown);
+
+        let unprobed = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &not_evaluated,
+        );
+        assert_eq!(unprobed.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unprobed.target_health, TargetHealth::NotEvaluated);
+    }
+
+    #[test]
+    fn transport_target_health_pool_is_deterministic_and_rotates_across_runs() {
+        let run_ids = [
+            "51318789012_1",
+            "51318810869_1",
+            "51331065744_1",
+            "51401475995_1",
+        ];
+        let pools = run_ids
+            .iter()
+            .map(|run_id| {
+                let pool = super::transport_target_health_pool(run_id);
+                assert_eq!(pool.len(), 2);
+                assert_ne!(pool[0], pool[1]);
+                pool.join("|")
+            })
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            super::transport_target_health_pool("51401475995_1"),
+            super::transport_target_health_pool("51401475995_1")
+        );
+        assert!(pools.len() >= 3);
+    }
+
     #[tokio::test]
     async fn transport_observations_preserve_pass_fail_unknown_and_not_tested() {
         let controlled_artifact =
@@ -6220,6 +6475,7 @@ mod transport_observation_tests {
             ),
             "socks5://unknown-user:unknown-password@does-not-resolve.invalid:1080#unknown-label"
                 .to_string(),
+            "socks5://timeout-user:timeout-password@timeout.example:1080#timeout-label".to_string(),
             "vless://00000000-0000-0000-0000-000000000001@not-tested.invalid:443?type=kcp"
                 .to_string(),
         ];
@@ -6227,8 +6483,18 @@ mod transport_observation_tests {
             pass_result,
             refused_result,
             TransportProbeResult::Unknown(FailureCategory::DnsFailure),
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
             TransportProbeResult::NotTested,
         ];
+        let healthy_target = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([5; 32]),
+        };
         append_transport_observations(
             &store,
             &configs,
@@ -6236,17 +6502,15 @@ mod transport_observation_tests {
             &HashMap::new(),
             "transport-observation-test-run",
             now,
+            &healthy_target,
             None,
         );
 
         let records = store.read(now).unwrap();
-        assert_eq!(records.len(), 4);
+        assert_eq!(records.len(), 5);
         assert!(records
             .iter()
             .all(|record| record.stage == ObservationStage::TransportReachability));
-        assert!(records
-            .iter()
-            .all(|record| record.target_health == TargetHealth::NotEvaluated));
         assert!(records.iter().all(|record| record.backend.is_none()));
         assert!(records.iter().any(|record| {
             record.outcome == ObservationOutcome::Pass
@@ -6259,15 +6523,46 @@ mod transport_observation_tests {
                 && record.attempts == 1
                 && record.successes == 0
         }));
-        assert!(records.iter().any(|record| {
-            record.outcome == ObservationOutcome::Unknown
-                && record.failure_category == Some(FailureCategory::DnsFailure)
-        }));
-        assert!(records.iter().any(|record| {
-            record.outcome == ObservationOutcome::NotTested
-                && record.attempts == 0
-                && record.failure_category.is_none()
-        }));
+        let pass_record = records
+            .iter()
+            .find(|record| record.outcome == ObservationOutcome::Pass)
+            .unwrap();
+        assert_eq!(pass_record.target_health, TargetHealth::Healthy);
+        assert_eq!(pass_record.target_count, Some(2));
+        assert_eq!(pass_record.target_success_count, Some(2));
+        assert!(pass_record.target_fingerprint.is_some());
+
+        let timeout_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::ConnectionTimeout))
+            .unwrap();
+        assert_eq!(timeout_record.outcome, ObservationOutcome::Fail);
+        assert_eq!(timeout_record.target_health, TargetHealth::Healthy);
+        assert_eq!(timeout_record.target_count, Some(2));
+        assert_eq!(timeout_record.successes, 0);
+
+        let unknown_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::DnsFailure))
+            .unwrap();
+        assert_eq!(unknown_record.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unknown_record.target_health, TargetHealth::Healthy);
+        assert!(unknown_record.target_fingerprint.is_some());
+
+        let refused_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::ConnectionRefused))
+            .unwrap();
+        assert_eq!(refused_record.outcome, ObservationOutcome::Fail);
+        assert_eq!(refused_record.target_health, TargetHealth::NotEvaluated);
+
+        let not_tested_record = records
+            .iter()
+            .find(|record| record.outcome == ObservationOutcome::NotTested)
+            .unwrap();
+        assert_eq!(not_tested_record.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(not_tested_record.attempts, 0);
+        assert_eq!(not_tested_record.failure_category, None);
 
         let serialized = serde_json::to_string(&records).unwrap();
         let stored = std::fs::read_to_string(store.path()).unwrap();
@@ -6281,6 +6576,8 @@ mod transport_observation_tests {
             "failed-label",
             "unknown-user",
             "unknown-password",
+            "timeout-password",
+            "timeout-label",
             "not-tested.invalid",
         ] {
             assert!(!serialized.contains(secret));

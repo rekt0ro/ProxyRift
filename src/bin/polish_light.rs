@@ -910,6 +910,57 @@ fn create_light_observation_record_with_source_and_override(
             None,
             None,
         ),
+        (ObservationOutcome::Fail, Some(metrics)) => {
+            let category = failure_category.ok_or_else(|| {
+                "Fail observation requires an explicit failure category".to_string()
+            })?;
+            if is_local_rejection_category(category) {
+                (
+                    TargetHealth::NotEvaluated,
+                    0,
+                    0,
+                    None,
+                    None,
+                    (metrics.median_ms.is_finite() && metrics.median_ms >= 0.0)
+                        .then_some(metrics.median_ms),
+                    (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                        .then_some(metrics.jitter_ms),
+                    None,
+                    None,
+                    None,
+                )
+            } else {
+                let evidence = target_health_evidence
+                    .filter(|value| value.health == TargetHealth::Healthy)
+                    .ok_or_else(|| {
+                        "proxy failure requires independent healthy target evidence".to_string()
+                    })?;
+                if metrics.attempts == 0
+                    || evidence.target_success_count == 0
+                    || evidence.target_count == 0
+                {
+                    return Err(
+                        "proxy failure is missing attempts or independent healthy target samples"
+                            .to_string(),
+                    );
+                }
+                (
+                    TargetHealth::Healthy,
+                    observation_metric_count(metrics.attempts),
+                    0,
+                    Some(observation_metric_count(evidence.target_count)),
+                    Some(observation_metric_count(evidence.target_success_count)),
+                    (metrics.median_ms.is_finite() && metrics.median_ms >= 0.0)
+                        .then_some(metrics.median_ms),
+                    (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                        .then_some(metrics.jitter_ms),
+                    (metrics.throughput_kbps.is_finite() && metrics.throughput_kbps > 0.0)
+                        .then_some(metrics.throughput_kbps),
+                    None,
+                    None,
+                )
+            }
+        }
         (ObservationOutcome::Fail, None) => {
             let category = failure_category.ok_or_else(|| {
                 "Fail observation requires an explicit failure category".to_string()
@@ -1081,8 +1132,12 @@ fn create_light_observation_record_with_source_and_override(
         if let Some(value) = measurement.attempts {
             attempts = observation_metric_count(value);
         }
-        if let Some(value) = measurement.successes {
-            successes = observation_metric_count(value);
+        if outcome != ObservationOutcome::Fail {
+            if let Some(value) = measurement.successes {
+                successes = observation_metric_count(value);
+            }
+        } else {
+            successes = 0;
         }
         if let Some(value) = measurement.bytes_transferred {
             bytes_transferred = (value > 0).then_some(value);
@@ -1322,6 +1377,53 @@ fn classify_light_stage(
     }
 }
 
+fn is_local_rejection_category(category: FailureCategory) -> bool {
+    matches!(
+        category,
+        FailureCategory::MalformedConfig
+            | FailureCategory::UnsupportedProtocol
+            | FailureCategory::ConsumerIncompatible
+            | FailureCategory::SelectionPolicyRejected
+    )
+}
+
+fn is_deterministic_candidate_failure_category(category: FailureCategory) -> bool {
+    is_local_rejection_category(category)
+        || matches!(
+            category,
+            FailureCategory::HardValidationFailed
+                | FailureCategory::DnsFailure
+                | FailureCategory::ConnectionRefused
+                | FailureCategory::ConnectionTimeout
+                | FailureCategory::ProxyConnection
+                | FailureCategory::ProxyTimeout
+                | FailureCategory::TlsFailure
+                | FailureCategory::AuthenticationFailure
+                | FailureCategory::ProtocolMismatch
+                | FailureCategory::UpstreamBlocked
+                | FailureCategory::ProxyReset
+                | FailureCategory::MalformedResponse
+                | FailureCategory::MeasurementIncomplete
+        )
+}
+
+fn is_deterministic_reconnect_failure_category(category: FailureCategory) -> bool {
+    matches!(
+        category,
+        FailureCategory::DnsFailure
+            | FailureCategory::ConnectionRefused
+            | FailureCategory::ConnectionTimeout
+            | FailureCategory::ProxyConnection
+            | FailureCategory::ProxyTimeout
+            | FailureCategory::TlsFailure
+            | FailureCategory::AuthenticationFailure
+            | FailureCategory::ProtocolMismatch
+            | FailureCategory::UpstreamBlocked
+            | FailureCategory::ProxyReset
+            | FailureCategory::MalformedResponse
+    )
+}
+
 fn classify_candidate_validation_stage(
     evidence: Option<&CandidateValidationEvidence>,
     target_health: &TargetHealthEvidence,
@@ -1374,6 +1476,28 @@ fn classify_candidate_validation_stage(
             evidence_kind: Some(EvidenceKind::DirectProbe),
         };
     }
+    if !reconnect && failure_category.is_some_and(is_local_rejection_category) {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Fail,
+            failure_category,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
+    let deterministic_failure = failure_category.is_some_and(|category| {
+        if reconnect {
+            is_deterministic_reconnect_failure_category(category)
+        } else {
+            is_deterministic_candidate_failure_category(category)
+        }
+    });
+    if target_health.health == TargetHealth::Healthy && deterministic_failure
+    {
+        return LightStageOutcome {
+            outcome: ObservationOutcome::Fail,
+            failure_category,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+        };
+    }
     if target_health.health == TargetHealth::Unavailable && successes == 0 {
         return LightStageOutcome {
             outcome: ObservationOutcome::TargetUnavailable,
@@ -1381,59 +1505,9 @@ fn classify_candidate_validation_stage(
             evidence_kind: Some(EvidenceKind::DirectProbe),
         };
     }
-    if successes > 0 {
-        return LightStageOutcome {
-            outcome: ObservationOutcome::Unknown,
-            failure_category: Some(failure_category.unwrap_or(FailureCategory::Unknown)),
-            evidence_kind: Some(EvidenceKind::DirectProbe),
-        };
-    }
-    let Some(category) = failure_category else {
-        return LightStageOutcome {
-            outcome: ObservationOutcome::Unknown,
-            failure_category: Some(FailureCategory::Unknown),
-            evidence_kind: Some(EvidenceKind::DirectProbe),
-        };
-    };
-    if matches!(
-        category,
-        FailureCategory::MalformedConfig
-            | FailureCategory::UnsupportedProtocol
-            | FailureCategory::ConsumerIncompatible
-            | FailureCategory::SelectionPolicyRejected
-    ) {
-        return LightStageOutcome {
-            outcome: ObservationOutcome::Fail,
-            failure_category: Some(category),
-            evidence_kind: Some(EvidenceKind::DirectProbe),
-        };
-    }
-    if matches!(
-        category,
-        FailureCategory::DnsFailure
-            | FailureCategory::ConnectionRefused
-            | FailureCategory::ConnectionTimeout
-            | FailureCategory::ProxyConnection
-            | FailureCategory::ProxyTimeout
-            | FailureCategory::TlsFailure
-            | FailureCategory::AuthenticationFailure
-            | FailureCategory::ProtocolMismatch
-            | FailureCategory::UpstreamBlocked
-            | FailureCategory::ProxyReset
-            | FailureCategory::MalformedResponse
-            | FailureCategory::MeasurementIncomplete
-            | FailureCategory::HardValidationFailed
-    ) && target_health.health == TargetHealth::Healthy
-    {
-        return LightStageOutcome {
-            outcome: ObservationOutcome::Fail,
-            failure_category: Some(category),
-            evidence_kind: Some(EvidenceKind::DirectProbe),
-        };
-    }
     LightStageOutcome {
         outcome: ObservationOutcome::Unknown,
-        failure_category: Some(category),
+        failure_category: Some(failure_category.unwrap_or(FailureCategory::Unknown)),
         evidence_kind: Some(EvidenceKind::DirectProbe),
     }
 }
@@ -2090,9 +2164,13 @@ async fn persist_light_result(
                     let failed = evidence
                         .values()
                         .filter(|value| {
-                            !value.passed
-                                && value.successes == 0
-                                && value.failure_category.is_some()
+                            classify_candidate_validation_stage(
+                                Some(value),
+                                &strict_target_health,
+                                false,
+                            )
+                            .outcome
+                                == ObservationOutcome::Fail
                         })
                         .count();
                     strict_observation_evidence = evidence;
@@ -2113,7 +2191,15 @@ async fn persist_light_result(
 
         let source_identities =
             load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
-        if !source_identities.is_empty() && !discovery_candidates.is_empty() {
+        let stability_preflight_completed = Path::new(
+            &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
+        )
+        .join("stability-followups-preflight-completed")
+        .is_file();
+        if !stability_preflight_completed
+            && !source_identities.is_empty()
+            && !discovery_candidates.is_empty()
+        {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|value| value.as_secs())
@@ -5629,15 +5715,311 @@ async fn validate_light_precheck(
     Ok((verified, observation_evidence))
 }
 
+async fn run_stability_followup_only(
+    candidates_path: &str,
+    xray: &str,
+    singbox: &str,
+    workers: usize,
+) -> Result<(), String> {
+    let temp_dir = env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
+    let temp_path = Path::new(&temp_dir);
+    std::fs::create_dir_all(temp_path)
+        .map_err(|error| format!("cannot create observation directory: {error}"))?;
+    let marker_path = temp_path.join("stability-followups-preflight-completed");
+    let base_path = temp_path.join("observations-v2.jsonl");
+    let store = ObservationStore::from_env(&base_path)?
+        .ok_or_else(|| "Observation V2 HMAC store is unavailable".to_string())?;
+    let started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let run_id = observation_run_id(started_at);
+    let source_identities =
+        load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
+    let candidates = if Path::new(candidates_path).is_file() {
+        read_lines(candidates_path)?
+    } else {
+        Vec::new()
+    };
+
+    let mark_completed = |path: &Path| -> Result<(), String> {
+        std::fs::write(path, format!("{run_id}\n"))
+            .map_err(|error| format!("cannot record Stability preflight completion: {error}"))
+    };
+
+    if candidates.is_empty() || source_identities.is_empty() {
+        println!(
+            "[INFO] [ML Stability] Pre-build follow-up skipped | candidates: {} | source identities: {}",
+            candidates.len(),
+            source_identities.len()
+        );
+        return mark_completed(&marker_path);
+    }
+
+    let prior_records = store.read(started_at)?;
+    let eligible = stability_followup_candidates_by_age(
+        &candidates,
+        &source_identities,
+        &store,
+        &prior_records,
+        started_at,
+        &run_id,
+        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
+    );
+    let eligible_count = eligible.len();
+    let eligible_candidates = eligible
+        .iter()
+        .map(|(config, _)| config.clone())
+        .collect::<Vec<_>>();
+    let mut selected = select_observation_sample(
+        &eligible_candidates,
+        STABILITY_FOLLOWUP_BUDGET,
+        recheck_exploration_seed(1),
+    );
+    let ages = eligible.into_iter().collect::<HashMap<_, _>>();
+    let minimum_age = selected
+        .iter()
+        .filter_map(|config| ages.get(config).copied())
+        .min();
+    let wait_seconds = minimum_age
+        .map(|age| STABILITY_FOLLOWUP_MIN_AGE_SECS.saturating_sub(age))
+        .unwrap_or_default();
+    let maximum_age_before_wait = STABILITY_FOLLOWUP_MAX_AGE_SECS
+        .saturating_sub(wait_seconds)
+        .saturating_sub(STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS);
+    selected.retain(|config| {
+        ages.get(config)
+            .is_some_and(|age| *age <= maximum_age_before_wait)
+    });
+
+    if selected.is_empty() {
+        println!(
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 | no candidates fit the guarded 25-35 minute window",
+            eligible_count
+        );
+        return mark_completed(&marker_path);
+    }
+
+    if wait_seconds > 0 {
+        println!(
+            "[INFO] [ML Stability] Pre-build follow-up waiting {}s for the 25-35 minute window | selected: {}",
+            wait_seconds,
+            selected.len()
+        );
+        tokio::time::sleep(Duration::from_secs(wait_seconds)).await;
+    }
+
+    let after_wait = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let current_records = store.read(after_wait)?;
+    selected = stability_followup_candidates_by_age(
+        &selected,
+        &source_identities,
+        &store,
+        &current_records,
+        after_wait,
+        &run_id,
+        STABILITY_FOLLOWUP_MIN_AGE_SECS
+            ..=STABILITY_FOLLOWUP_MAX_AGE_SECS.saturating_sub(
+                STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS,
+            ),
+    )
+    .into_iter()
+    .map(|(config, _)| config)
+    .collect();
+
+    if selected.is_empty() {
+        println!(
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | selected: 0 after timing guard",
+            eligible_count
+        );
+        return mark_completed(&marker_path);
+    }
+
+    let followup_evidence =
+        validate_light_strict_batch(xray, singbox, &selected, workers).await?;
+    let target_health = inspect_target_health(LIGHT_STRICT_VALIDATION_TARGETS).await;
+    let probe_vantage = match ProbeVantage::from_env() {
+        Ok(value) => value,
+        Err(error) => {
+            println!(
+                "[WARN] [ML Stability] Optional probe-vantage metadata omitted | reason: {error}"
+            );
+            None
+        }
+    };
+    let observed_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let records_before_followup = store.read(observed_at)?;
+    let still_eligible = stability_followup_candidates_by_age(
+        &selected,
+        &source_identities,
+        &store,
+        &records_before_followup,
+        observed_at,
+        &run_id,
+        STABILITY_FOLLOWUP_MIN_AGE_SECS..=STABILITY_FOLLOWUP_MAX_AGE_SECS,
+    )
+    .into_iter()
+    .map(|(config, _)| config)
+    .collect::<HashSet<_>>();
+    selected.retain(|config| still_eligible.contains(config));
+    let selected_set = selected.iter().cloned().collect::<HashSet<_>>();
+    if selected.is_empty() {
+        println!(
+            "[INFO] [ML Stability] Pre-build follow-up | eligible: {} | completed tests: {} | persisted: 0 | final timing or disruption guard rejected all results",
+            eligible_count,
+            followup_evidence.len()
+        );
+        return mark_completed(&marker_path);
+    }
+    let mut records = Vec::new();
+    let mut stage_records = 0usize;
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut unresolved = 0usize;
+
+    for (config, evidence) in &followup_evidence {
+        if !selected_set.contains(config) {
+            continue;
+        }
+        let Some(source_identity) = source_identities.get(config).map(String::as_str) else {
+            continue;
+        };
+        let classification =
+            classify_candidate_validation_stage(Some(evidence), &target_health, true);
+        if classification.outcome == ObservationOutcome::NotTested {
+            continue;
+        }
+        let record_target_health = if classification.outcome == ObservationOutcome::Fail
+            && is_local_rejection_category(
+                classification
+                    .failure_category
+                    .unwrap_or(FailureCategory::Unknown),
+            ) {
+            None
+        } else if classification.outcome == ObservationOutcome::Unknown
+            && target_health.health == TargetHealth::Unavailable
+        {
+            None
+        } else {
+            Some(&target_health)
+        };
+        let reconnect_metrics = evidence.reconnect_metrics.as_ref();
+        let metrics = if classification.outcome == ObservationOutcome::TargetUnavailable
+            || (classification.outcome == ObservationOutcome::Unknown
+                && (record_target_health.is_none()
+                    || reconnect_metrics.is_none_or(|value| value.successes == 0)))
+        {
+            None
+        } else {
+            reconnect_metrics
+        };
+        let measurement = Some(ObservationMeasurementOverride {
+            attempts: Some(reconnect_metrics.map_or(1, |value| value.attempts.max(1))),
+            successes: Some(reconnect_metrics.map_or(0, |value| value.successes)),
+            bytes_transferred: Some(evidence.reconnect_bytes_transferred),
+            duration_ms: Some(evidence.reconnect_duration_ms),
+        });
+        let record = create_light_observation_record_with_source_and_override(
+            &store,
+            config,
+            Some(source_identity),
+            &run_id,
+            observed_at,
+            observation_backend(config),
+            ObservationStage::Reconnect,
+            TargetProfile::None,
+            Some(ProbeProfile::Reconnect),
+            classification.outcome,
+            classification.evidence_kind,
+            metrics,
+            record_target_health,
+            classification.failure_category,
+            probe_vantage.as_ref(),
+            measurement,
+        )?;
+        records.push(record);
+        stage_records += 1;
+        match classification.outcome {
+            ObservationOutcome::Pass => passed += 1,
+            ObservationOutcome::Fail => failed += 1,
+            ObservationOutcome::NotTested => {}
+            ObservationOutcome::Unknown | ObservationOutcome::TargetUnavailable => {
+                unresolved += 1
+            }
+        }
+        append_light_probe_attempt_observations(
+            &store,
+            &mut records,
+            config,
+            Some(source_identity),
+            &run_id,
+            observed_at,
+            observation_backend(config),
+            evidence,
+            ObservationStage::Reconnect,
+            Some(ProbeProfile::Reconnect),
+            probe_vantage.as_ref(),
+        )?;
+    }
+
+    if stage_records > 0 {
+        store.append(records, observed_at)?;
+        let verified = store.read(observed_at)?;
+        let persisted = verified
+            .iter()
+            .filter(|record| {
+                record.run_id.as_deref() == Some(run_id.as_str())
+                    && record.stage == ObservationStage::Reconnect
+                    && record.attempt_index == 0
+                    && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+            })
+            .count();
+        if persisted < stage_records {
+            return Err(format!(
+                "Stability preflight persisted {persisted} of {stage_records} stage-level records"
+            ));
+        }
+    }
+
+    println!(
+        "[INFO] [ML Stability] Pre-build delayed cross-run follow-up | eligible: {} | selected: {} | tested: {} | passed: {} | candidate failures: {} | unresolved: {} | stage-level records: {}",
+        eligible_count,
+        selected.len(),
+        followup_evidence.len(),
+        passed,
+        failed,
+        unresolved,
+        stage_records
+    );
+    mark_completed(&marker_path)
+}
+
+
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
 
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: polish_light --candidates FILE --output FILE [--prevalidated-http-metrics FILE] [--workers N] [--batch-size N] [--timeout SECONDS] [--precheck-timeout SECONDS] [--selected-recheck-limit N] [--primary-target URL] [--selection-limit N] [--max-per-endpoint N] [--max-per-family N] [--xray PATH] [--singbox PATH] [--stats PATH]"
+            "Usage: polish_light --candidates FILE --output FILE [--prevalidated-http-metrics FILE] [--workers N] [--batch-size N] [--timeout SECONDS] [--precheck-timeout SECONDS] [--selected-recheck-limit N] [--primary-target URL] [--selection-limit N] [--max-per-endpoint N] [--max-per-family N] [--xray PATH] [--singbox PATH] [--stats PATH] | polish_light --stability-followup-only --candidates FILE [--workers N] [--xray PATH] [--singbox PATH]"
         );
         return Ok(());
+    }
+
+    if args.iter().any(|arg| arg == "--stability-followup-only") {
+        let candidates_path = required(&args, "--candidates")?;
+        let workers = value(&args, "--workers", "48")
+            .parse::<usize>()
+            .map_err(|_| "invalid --workers".to_string())?;
+        let xray = value(&args, "--xray", "xray");
+        let singbox = value(&args, "--singbox", "sing-box");
+        return run_stability_followup_only(&candidates_path, &xray, &singbox, workers).await;
     }
 
     let candidates_path = required(&args, "--candidates")?;
@@ -6759,6 +7141,48 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     #[test]
+    fn stability_followup_uses_reconnect_result_not_the_overall_strict_result() {
+        let healthy_target = super::TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let evidence = super::CandidateValidationEvidence {
+            metrics: None,
+            passed: false,
+            failure_category: Some(FailureCategory::TlsFailure),
+            attempts: 6,
+            successes: 2,
+            bytes_transferred: 0,
+            duration_ms: 0.0,
+            reconnect_attempted: true,
+            reconnect_metrics: Some(ProxyMetrics {
+                successes: 1,
+                attempts: 1,
+                median_ms: 25.0,
+                min_ms: 25.0,
+                jitter_ms: 0.0,
+                throughput_kbps: 0.0,
+                successful_targets: vec![super::LIGHT_STRICT_VALIDATION_TARGETS[0].to_string()],
+            }),
+            reconnect_failure_category: None,
+            reconnect_bytes_transferred: 1024,
+            reconnect_duration_ms: 80.0,
+            probe_attempts: Vec::new(),
+        };
+        let strict =
+            super::classify_candidate_validation_stage(Some(&evidence), &healthy_target, false);
+        let reconnect =
+            super::classify_candidate_validation_stage(Some(&evidence), &healthy_target, true);
+        assert_eq!(strict.outcome, ObservationOutcome::Fail);
+        assert_eq!(reconnect.outcome, ObservationOutcome::Pass);
+    }
+
+    #[test]
     fn strict_probe_attempts_are_persisted_with_hashed_targets_and_typed_outcomes() {
         use proxyrift::observation_v2::{
             ObservationKey, ObservationStage, ObservationStore, ProbeProfile,
@@ -7001,10 +7425,18 @@ mod tests {
             probe_attempts: Vec::new(),
         };
         let partial_stage = classify_candidate_validation_stage(Some(&partial), &healthy, false);
-        assert_eq!(partial_stage.outcome, ObservationOutcome::Unknown);
+        assert_eq!(partial_stage.outcome, ObservationOutcome::Fail);
         assert_eq!(
             partial_stage.failure_category,
             Some(FailureCategory::TlsFailure)
+        );
+        let measurement_error = CandidateValidationEvidence {
+            failure_category: Some(FailureCategory::MeasurementError),
+            ..partial.clone()
+        };
+        assert_eq!(
+            classify_candidate_validation_stage(Some(&measurement_error), &healthy, false).outcome,
+            ObservationOutcome::Unknown
         );
         let tls_failure = CandidateValidationEvidence {
             metrics: None,
@@ -7050,6 +7482,15 @@ mod tests {
         assert_eq!(
             classify_candidate_validation_stage(Some(&partial), &healthy, true).outcome,
             ObservationOutcome::Fail
+        );
+        let ambiguous_reconnect = CandidateValidationEvidence {
+            reconnect_failure_category: Some(FailureCategory::MeasurementIncomplete),
+            ..partial.clone()
+        };
+        assert_eq!(
+            classify_candidate_validation_stage(Some(&ambiguous_reconnect), &healthy, true)
+                .outcome,
+            ObservationOutcome::Unknown
         );
         let reconnect_pass = CandidateValidationEvidence {
             reconnect_metrics: Some(ProxyMetrics {
@@ -9135,7 +9576,7 @@ mod tests {
             ObservationStage::StrictValidation,
             TargetProfile::None,
             None,
-            ObservationOutcome::Unknown,
+            ObservationOutcome::Fail,
             Some(EvidenceKind::DirectProbe),
             Some(&strict_partial_metrics),
             Some(&healthy_target_health),
@@ -9574,13 +10015,16 @@ mod tests {
                 record.stage == ObservationStage::StrictValidation && record.attempt_index == 0
             })
             .unwrap();
-        assert_eq!(strict_record.outcome, ObservationOutcome::Unknown);
+        assert_eq!(strict_record.outcome, ObservationOutcome::Fail);
         assert_eq!(
             strict_record.failure_category,
             Some(FailureCategory::TlsFailure)
         );
+        assert_eq!(strict_record.target_health, TargetHealth::Healthy);
+        assert_eq!(strict_record.target_count, Some(4));
+        assert_eq!(strict_record.target_success_count, Some(4));
         assert_eq!(strict_record.attempts, 3);
-        assert_eq!(strict_record.successes, 1);
+        assert_eq!(strict_record.successes, 0);
         assert_eq!(strict_record.bytes_transferred, Some(2_048));
         assert_eq!(strict_record.duration_ms, Some(250.0));
 
