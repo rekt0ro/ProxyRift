@@ -177,10 +177,7 @@ fn feature_names() -> Vec<String> {
 fn stability_feature_vector(record: &ObservationRecord, elapsed_seconds: u64) -> Vec<f64> {
     let mut features = feature_vector(record);
     let elapsed_minutes = elapsed_seconds as f64 / 60.0;
-    features.push(
-        elapsed_minutes.ln_1p()
-            / (STABILITY_MAX_DELAY_SECONDS as f64 / 60.0).ln_1p(),
-    );
+    features.push(elapsed_minutes.ln_1p() / (STABILITY_MAX_DELAY_SECONDS as f64 / 60.0).ln_1p());
     features
 }
 
@@ -1384,7 +1381,6 @@ fn intervening_stability_disruption(
 }
 
 fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Sample>, DatasetAudit) {
-
     let bases = records
         .iter()
         .filter(|record| valid_stability_base(record) && record.observed_at <= now)
@@ -2804,13 +2800,18 @@ mod tests {
         assert_eq!(audit.accepted_samples, 3);
         assert_eq!(audit.positive_samples, 2);
         assert_eq!(audit.negative_samples, 1);
-        assert_eq!(audit.excluded.get("no_matching_cross_run_elapsed_window"), Some(&1));
+        assert_eq!(
+            audit.excluded.get("no_matching_cross_run_elapsed_window"),
+            Some(&1)
+        );
         let elapsed_features = samples
             .iter()
             .map(|sample| *sample.features.last().unwrap())
             .collect::<Vec<_>>();
         assert!(elapsed_features.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(elapsed_features.iter().all(|value| *value > 0.0 && *value <= 1.0));
+        assert!(elapsed_features
+            .iter()
+            .all(|value| *value > 0.0 && *value <= 1.0));
     }
 
     #[test]
