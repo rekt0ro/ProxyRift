@@ -2126,7 +2126,7 @@ async fn persist_light_result(
                         store,
                         &records,
                         now,
-                        run_id,
+                        &run_id,
                         STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS..=30 * 60,
                     );
                     let eligible_candidates = eligible
@@ -2175,7 +2175,7 @@ async fn persist_light_result(
                                     store,
                                     &updated_records,
                                     after_wait,
-                                    run_id,
+                                    &run_id,
                                     STABILITY_FOLLOWUP_MIN_AGE_SECS
                                         ..=STABILITY_FOLLOWUP_MAX_AGE_SECS.saturating_sub(
                                             STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS,
