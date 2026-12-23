@@ -25,7 +25,6 @@ REPORT_ARTIFACT_NAME = re.compile(r"ml-intelligence-v2-(\d+)-(\d+)\Z")
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_STORE_BYTES = 96 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
-RESTORE_SIZE_TOLERANCE_PERCENT = 99
 ARTIFACT_PAGES = 10
 
 
@@ -98,7 +97,7 @@ def _download_artifact(url: str, token: str) -> bytes:
     return payload
 
 
-def _previous_artifacts_by_size(
+def _previous_artifacts_latest_first(
     repository: str,
     token: str,
     current_run_id: int,
@@ -165,24 +164,11 @@ def _previous_artifacts_by_size(
     ]
     if not candidates:
         return []
-    largest_size = max(int(artifact["size_in_bytes"]) for artifact in candidates)
-    tolerance_floor = largest_size * RESTORE_SIZE_TOLERANCE_PERCENT
-    preferred = [
-        artifact
-        for artifact in candidates
-        if int(artifact["size_in_bytes"]) * 100 >= tolerance_floor
-    ]
-    fallback = [
-        artifact
-        for artifact in candidates
-        if int(artifact["size_in_bytes"]) * 100 < tolerance_floor
-    ]
-    preferred.sort(key=lambda artifact: float(artifact["_created_at"]), reverse=True)
-    fallback.sort(
-        key=lambda artifact: (int(artifact["size_in_bytes"]), float(artifact["_created_at"])),
+    candidates.sort(
+        key=lambda artifact: float(artifact["_created_at"]),
         reverse=True,
     )
-    return preferred + fallback
+    return candidates
 
 
 def _extract_store(payload: bytes, key_id: str) -> bytes:
@@ -228,7 +214,7 @@ def restore(environ: dict[str, str] | None = None, now: float | None = None) -> 
         print("[INFO] [Observation V2] A local store already exists; no artifact restore is needed.")
         return 0
     try:
-        artifacts = _previous_artifacts_by_size(
+        artifacts = _previous_artifacts_latest_first(
             repository,
             token,
             current_run_id,

@@ -98,7 +98,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         ).digest()[:8].hex()
         self.assertEqual(sync.observation_key_id(self.secret), expected)
 
-    def test_restore_prefers_largest_previous_main_artifact(self) -> None:
+    def test_restore_prefers_newest_previous_main_artifact(self) -> None:
         artifacts = [
             self.artifact(501, self.now - 60),
             self.artifact(500, self.now - 120),
@@ -125,31 +125,33 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             next(
                 artifact["archive_download_url"]
                 for artifact in artifacts
-                if artifact["name"] == "observation-v2-495-1"
+                if artifact["name"] == "observation-v2-496-1"
             ),
         )
         self.assertEqual(api.call_count, 1)
 
-    def test_restore_prefers_the_newest_artifact_within_one_percent_of_largest(self) -> None:
+    def test_restore_prefers_newest_complete_artifact_even_when_smaller(self) -> None:
+        env = dict(self.env, GITHUB_RUN_ID="51392613137")
         artifacts = [
-            self.artifact(499, self.now - 7200, size=2048),
-            self.artifact(498, self.now - 3600, size=2030),
-            self.artifact(497, self.now - 60, size=1024),
-            self.report_artifact(499, self.now - 7200),
-            self.report_artifact(498, self.now - 3600),
-            self.report_artifact(497, self.now - 60),
+            self.artifact(51318789012, self.now - 7200, size=8_189_894),
+            self.artifact(51331089467, self.now - 3600, size=8_109_610),
+            self.artifact(51337557489, self.now - 60, size=8_055_880),
+            self.artifact(51340000000, self.now - 30, size=8_500_000),
+            self.report_artifact(51318789012, self.now - 7200),
+            self.report_artifact(51331089467, self.now - 3600),
+            self.report_artifact(51337557489, self.now - 60),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"preferred"}\\n',
+            b'{"schema_version":2,"record":"newest"}\\n',
         )
         with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
             with patch.object(sync, "_download_artifact", return_value=payload) as download:
-                self.assertEqual(sync.restore(self.env, self.now), 0)
+                self.assertEqual(sync.restore(env, self.now), 0)
 
         self.assertEqual(
             download.call_args.args[0],
-            artifacts[1]["archive_download_url"],
+            artifacts[2]["archive_download_url"],
         )
 
     def test_restore_ignores_larger_observation_artifact_without_ml_report(self) -> None:
@@ -261,7 +263,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
         self.assertEqual(sync._extract_store(payload, self.key_id), store)
 
-    def test_restore_falls_back_when_the_largest_artifact_is_invalid(self) -> None:
+    def test_restore_falls_back_when_the_newest_artifact_is_invalid(self) -> None:
         artifacts = [
             self.artifact(499, self.now - 7200, size=2048),
             self.artifact(498, self.now - 3600, size=1024),
