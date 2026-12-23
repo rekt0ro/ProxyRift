@@ -12,8 +12,8 @@ pub const SCHEMA_VERSION: u8 = 2;
 pub const VALIDATOR_VERSION: &str = "2.5.0";
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
-pub const MAX_RECORDS: usize = 20_000;
-pub const MAX_STORE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_RECORDS: usize = 60_000;
+pub const MAX_STORE_BYTES: u64 = 96 * 1024 * 1024;
 pub const VANTAGE_OPT_IN_ENV: &str = "PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -3153,25 +3153,39 @@ mod tests {
     }
 
     #[test]
-    fn append_caps_store_at_maximum_record_count() {
-        let path = temp_path("cap");
+    fn append_caps_store_at_new_record_limit_and_read_preserves_run_history() {
+        let base_path = temp_path("cap");
         let key = test_key(&"m".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
         let now = 1_800_000_000;
         let records = (0..=MAX_RECORDS)
             .map(|index| {
                 let config = format!("socks5://node-{index}.example:1080");
+                let run_id = format!("run-{}", index / 12_000);
                 let mut input = test_input(&config, now - 1);
+                input.run_id = Some(&run_id);
                 input.attempt_index = index as u32;
-                key.create_record(input).unwrap()
+                store.create_record(input).unwrap()
             })
             .collect::<Vec<_>>();
-        let accepted = append_jsonl(&path, &key, records, now).unwrap();
+        let accepted = store.append(records, now).unwrap();
         assert_eq!(accepted, MAX_RECORDS);
         assert_eq!(
-            fs::read_to_string(&path).unwrap().lines().count(),
+            fs::read_to_string(store.path()).unwrap().lines().count(),
             MAX_RECORDS
         );
-        cleanup_store(&path);
+
+        let retained = store.read(now).unwrap();
+        assert_eq!(retained.len(), MAX_RECORDS);
+        assert_eq!(
+            retained
+                .iter()
+                .filter_map(|record| record.run_id.as_deref())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            6
+        );
+        cleanup_store(store.path());
     }
 
     #[test]
