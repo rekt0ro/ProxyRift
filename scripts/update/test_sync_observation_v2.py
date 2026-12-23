@@ -66,6 +66,30 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             },
         }
 
+    def report_artifact(
+        self,
+        run_id: int,
+        created_at: float,
+        *,
+        branch: str = "main",
+        expired: bool = False,
+        size: int = 2600,
+    ) -> dict[str, object]:
+        timestamp = datetime.fromtimestamp(created_at, timezone.utc).isoformat().replace("+00:00", "Z")
+        return {
+            "id": run_id + 3000,
+            "name": f"ml-intelligence-v2-{run_id}-1",
+            "size_in_bytes": size,
+            "expired": expired,
+            "created_at": timestamp,
+            "workflow_run": {
+                "id": run_id,
+                "repository_id": 1386252617,
+                "head_repository_id": 1386252617,
+                "head_branch": branch,
+            },
+        }
+
     def test_key_id_matches_the_rust_hmac_domain(self) -> None:
         expected = hmac.new(
             self.secret.encode("utf-8"),
@@ -83,6 +107,8 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             self.artifact(497, self.now - sync.RETENTION_SECONDS - 60),
             self.artifact(496, self.now - 3600, size=1024),
             self.artifact(495, self.now - 7200, size=2048),
+            self.report_artifact(496, self.now - 3600),
+            self.report_artifact(495, self.now - 7200),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
@@ -102,6 +128,9 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             self.artifact(499, self.now - 7200, size=2048),
             self.artifact(498, self.now - 3600, size=2030),
             self.artifact(497, self.now - 60, size=1024),
+            self.report_artifact(499, self.now - 7200),
+            self.report_artifact(498, self.now - 3600),
+            self.report_artifact(497, self.now - 60),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
@@ -116,12 +145,35 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             artifacts[1]["archive_download_url"],
         )
 
+    def test_restore_ignores_larger_observation_artifact_without_ml_report(self) -> None:
+        env = dict(self.env, GITHUB_RUN_ID="513100")
+        artifacts = [
+            self.artifact(513040, self.now - 60, size=4_898_232),
+            self.artifact(512189, self.now - 7200, size=4_729_412),
+            self.artifact(512926, self.now - 3600, size=4_725_588),
+            self.report_artifact(512189, self.now - 7200),
+            self.report_artifact(512926, self.now - 3600),
+        ]
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b'{"schema_version":2,"record":"complete"}\\n',
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        self.assertEqual(
+            download.call_args.args[0],
+            artifacts[2]["archive_download_url"],
+        )
+
     def test_restore_uses_only_the_current_test_branch_history(self) -> None:
         env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="600")
         artifacts = [
             self.artifact(599, self.now - 60, branch="main"),
             self.artifact(598, self.now - 120, branch="test"),
             self.artifact(597, self.now - 180, branch="main"),
+            self.report_artifact(598, self.now - 120, branch="test"),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",
@@ -136,7 +188,10 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertEqual(download.call_args.args[0], artifacts[1]["archive_download_url"])
 
     def test_restore_rejects_an_artifact_from_another_hmac_key(self) -> None:
-        artifacts = [self.artifact(499, self.now - 60)]
+        artifacts = [
+            self.artifact(499, self.now - 60),
+            self.report_artifact(499, self.now - 60),
+        ]
         payload = self.archive("observations-v2.jsonl.0000000000000000", b"unrelated\n")
         with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
             with patch.object(sync, "_download_artifact", return_value=payload):
@@ -146,7 +201,10 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_restore_rejects_zip_path_traversal(self) -> None:
-        artifacts = [self.artifact(499, self.now - 60)]
+        artifacts = [
+            self.artifact(499, self.now - 60),
+            self.report_artifact(499, self.now - 60),
+        ]
         payload = self.archive(f"../observations-v2.jsonl.{self.key_id}", b"untrusted\n")
         with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
             with patch.object(sync, "_download_artifact", return_value=payload):
@@ -200,6 +258,8 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         artifacts = [
             self.artifact(499, self.now - 7200, size=2048),
             self.artifact(498, self.now - 3600, size=1024),
+            self.report_artifact(499, self.now - 7200),
+            self.report_artifact(498, self.now - 3600),
         ]
         payload = self.archive(
             f"observations-v2.jsonl.{self.key_id}",

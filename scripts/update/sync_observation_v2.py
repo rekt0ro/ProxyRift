@@ -21,6 +21,7 @@ API_ROOT = "https://api.github.com"
 API_VERSION = "2022-11-28"
 KEY_ID_MESSAGE = b"ProxyRift observation V2 key identifier"
 ARTIFACT_NAME = re.compile(r"observation-v2-(\d+)-(\d+)\Z")
+REPORT_ARTIFACT_NAME = re.compile(r"ml-intelligence-v2-(\d+)-(\d+)\Z")
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_STORE_BYTES = 96 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
@@ -106,6 +107,7 @@ def _previous_artifacts_by_size(
 ) -> list[dict[str, object]]:
     cutoff = now - RETENTION_SECONDS
     candidates: list[dict[str, object]] = []
+    completed_runs: set[tuple[int, int]] = set()
     for page in range(1, ARTIFACT_PAGES + 1):
         url = f"{API_ROOT}/repos/{repository}/actions/artifacts?per_page=100&page={page}"
         payload = _github_json(url, token)
@@ -117,11 +119,14 @@ def _previous_artifacts_by_size(
                 continue
             name = artifact.get("name")
             match = ARTIFACT_NAME.fullmatch(name) if isinstance(name, str) else None
+            report_match = REPORT_ARTIFACT_NAME.fullmatch(name) if isinstance(name, str) else None
             workflow_run = artifact.get("workflow_run")
-            if not match or not isinstance(workflow_run, dict):
+            if (not match and not report_match) or not isinstance(workflow_run, dict):
                 continue
             try:
-                artifact_run_id = int(match.group(1))
+                artifact_match = match or report_match
+                artifact_run_id = int(artifact_match.group(1))
+                artifact_attempt = int(artifact_match.group(2))
                 workflow_run_id = int(workflow_run.get("id", -1))
                 repository_id = int(workflow_run.get("repository_id", -1))
                 head_repository_id = int(workflow_run.get("head_repository_id", -2))
@@ -137,12 +142,27 @@ def _previous_artifacts_by_size(
                 or created_at < cutoff
                 or size <= 0
                 or size > MAX_ARCHIVE_BYTES
-                or not isinstance(artifact.get("archive_download_url"), str)
             ):
                 continue
-            candidates.append({**artifact, "_created_at": created_at})
+            if report_match:
+                completed_runs.add((artifact_run_id, artifact_attempt))
+                continue
+            if not isinstance(artifact.get("archive_download_url"), str):
+                continue
+            candidates.append(
+                {
+                    **artifact,
+                    "_created_at": created_at,
+                    "_run_attempt": (artifact_run_id, artifact_attempt),
+                }
+            )
         if len(artifacts) < 100:
             break
+    candidates = [
+        artifact
+        for artifact in candidates
+        if artifact["_run_attempt"] in completed_runs
+    ]
     if not candidates:
         return []
     largest_size = max(int(artifact["size_in_bytes"]) for artifact in candidates)
