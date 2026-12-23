@@ -38,7 +38,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const DISCOVERY_BATCH_MIN: usize = 24;
@@ -101,7 +101,12 @@ const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
 const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
-const STRICT_OBSERVATION_BUDGET: usize = 8;
+const STRICT_OBSERVATION_BUDGET: usize = 32;
+const STABILITY_FOLLOWUP_BUDGET: usize = 24;
+const STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS: u64 = 20 * 60;
+const STABILITY_FOLLOWUP_MIN_AGE_SECS: u64 = 25 * 60;
+const STABILITY_FOLLOWUP_MAX_AGE_SECS: u64 = 35 * 60;
+const STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS: u64 = 5 * 60;
 const STRICT_OBSERVATION_WORKERS_MAX: usize = 4;
 const STRICT_OBSERVATION_TIMEOUT_SECS: f64 = 5.0;
 const LIGHT_STRICT_VALIDATION_TARGETS: &[&str] = &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
@@ -350,6 +355,106 @@ fn select_recheck_candidates(
     }
 
     (selected, exploration_selected)
+}
+
+fn select_observation_sample(candidates: &[String], limit: usize, seed: u64) -> Vec<String> {
+    let mut ranked = candidates.to_vec();
+    ranked.sort_unstable_by_key(|config| exploration_sort_key(config, seed));
+    select_recheck_candidates(&ranked, &ranked, limit, 2, limit, seed).0
+}
+
+fn stability_followup_candidates_by_age(
+    candidates: &[String],
+    source_identities: &HashMap<String, String>,
+    store: &ObservationStore,
+    records: &[ObservationRecord],
+    now: u64,
+    current_run_id: &str,
+    minimum_age_seconds: u64,
+    maximum_age_seconds: u64,
+) -> Vec<(String, u64)> {
+    let mut seen = HashSet::new();
+    let mut eligible = Vec::new();
+
+    for config in candidates {
+        if !seen.insert(config.clone()) {
+            continue;
+        }
+        let Some(source_identity) = source_identities.get(config) else {
+            continue;
+        };
+        let Ok(source_fingerprint) = store.key().source_fingerprint(source_identity) else {
+            continue;
+        };
+        let candidate_fingerprint = store.key().candidate_fingerprint(config);
+
+        let base = records
+            .iter()
+            .filter(|record| {
+                record.stage == ObservationStage::SustainedStream9MiB
+                    && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+                    && record.attempt_index == 0
+                    && record.candidate_fingerprint == candidate_fingerprint
+                    && record.source_fingerprint.as_deref() == Some(source_fingerprint.as_str())
+                    && record.run_id.as_deref().is_some_and(|run_id| run_id != current_run_id)
+                    && record.outcome == ObservationOutcome::Pass
+                    && record.target_health == TargetHealth::Healthy
+                    && record.successes > 0
+                    && record
+                        .bytes_transferred
+                        .is_some_and(|bytes| bytes >= 9 * 1024 * 1024)
+                    && now.saturating_sub(record.observed_at) >= minimum_age_seconds
+                    && now.saturating_sub(record.observed_at) <= maximum_age_seconds
+            })
+            .filter(|base| {
+                let Some(base_run_id) = base.run_id.as_deref() else {
+                    return false;
+                };
+                let already_followed_up = records.iter().any(|record| {
+                    record.stage == ObservationStage::Reconnect
+                        && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+                        && record.attempt_index == 0
+                        && record.candidate_fingerprint == base.candidate_fingerprint
+                        && record.source_fingerprint == base.source_fingerprint
+                        && record.run_id.as_deref().is_some_and(|run_id| {
+                            run_id != base_run_id && run_id != current_run_id
+                        })
+                        && record.observed_at > base.observed_at
+                        && (STABILITY_FOLLOWUP_MIN_AGE_SECS
+                            ..=STABILITY_FOLLOWUP_MAX_AGE_SECS)
+                            .contains(&(record.observed_at - base.observed_at))
+                });
+                let intervening_disruption = records.iter().any(|record| {
+                    record.candidate_fingerprint == base.candidate_fingerprint
+                        && record.source_fingerprint == base.source_fingerprint
+                        && record.observed_at > base.observed_at
+                        && record.observed_at < now
+                        && record.evidence_kind == Some(EvidenceKind::DirectProbe)
+                        && record.attempt_index == 0
+                        && record.run_id.is_some()
+                        && record.outcome != ObservationOutcome::Pass
+                });
+                !already_followed_up && !intervening_disruption
+            })
+            .max_by_key(|record| record.observed_at);
+
+        if let Some(base) = base {
+            eligible.push((config.clone(), now.saturating_sub(base.observed_at)));
+        }
+    }
+
+    eligible
+}
+
+fn observation_run_id(observed_at: u64) -> String {
+    env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()))
 }
 
 fn select_stability_test_batch(
@@ -1342,6 +1447,7 @@ fn log_observation_v2_fallback(stage: &str, error: &str) {
 async fn write_observation_v2_and_adapt_rows(
     consumer_compatibility_results: &[(String, bool)],
     discovery_candidates: &[String],
+    run_id: &str,
     selected: &[String],
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
@@ -1350,6 +1456,7 @@ async fn write_observation_v2_and_adapt_rows(
     stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     stream_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
+    stability_followup_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1387,15 +1494,6 @@ async fn write_observation_v2_and_adapt_rows(
             return None;
         }
     };
-    let run_id = env::var("GITHUB_RUN_ID")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| {
-            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
-            format!("{value}_{attempt}")
-        })
-        .unwrap_or_else(|| format!("local_{}_{}", observed_at, std::process::id()));
-
     let precheck_targets = [PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET];
     let (precheck_target_health, transfer_target_health, strict_target_health) = tokio::join!(
         inspect_target_health(&precheck_targets),
@@ -1415,6 +1513,7 @@ async fn write_observation_v2_and_adapt_rows(
         .chain(stability_tested.iter())
         .chain(stream_tested.iter())
         .chain(strict_observation_evidence.keys())
+        .chain(stability_followup_evidence.keys())
         .chain(
             consumer_compatibility_results
                 .iter()
@@ -1742,21 +1841,24 @@ async fn write_observation_v2_and_adapt_rows(
             }
         }
 
+        let reconnect_evidence = stability_followup_evidence.get(config);
         let reconnect_stage =
-            classify_candidate_validation_stage(strict_evidence, &strict_target_health, true);
+            classify_candidate_validation_stage(reconnect_evidence, &strict_target_health, false);
         let reconnect_metrics =
-            strict_evidence.and_then(|evidence| evidence.reconnect_metrics.as_ref());
-        let reconnect_probe_profile = strict_evidence
-            .is_some_and(|evidence| evidence.reconnect_attempted)
+            reconnect_evidence.and_then(|evidence| evidence.metrics.as_ref());
+        let reconnect_probe_profile = reconnect_evidence
+            .is_some_and(|evidence| {
+                evidence.attempts > 0 || evidence.failure_category.is_some() || evidence.passed
+            })
             .then_some(ProbeProfile::Reconnect);
-        let reconnect_measurement = strict_evidence
-            .filter(|evidence| evidence.reconnect_attempted)
-            .map(|evidence| ObservationMeasurementOverride {
-                attempts: Some(1),
-                successes: Some(reconnect_metrics.map_or(0, |metrics| metrics.successes)),
-                bytes_transferred: Some(evidence.reconnect_bytes_transferred),
-                duration_ms: Some(evidence.reconnect_duration_ms),
-            });
+        let reconnect_measurement = reconnect_evidence.map(|evidence| {
+            ObservationMeasurementOverride {
+                attempts: Some(evidence.attempts),
+                successes: Some(evidence.successes),
+                bytes_transferred: Some(evidence.bytes_transferred),
+                duration_ms: Some(evidence.duration_ms),
+            }
+        });
         let reconnect_vantage = reconnect_probe_profile
             .is_some()
             .then_some(probe_vantage.as_ref())
@@ -1934,6 +2036,9 @@ async fn persist_light_result(
     consumer_compatibility_results: &[(String, bool)],
     selected: &[String],
     discovery_candidates: &[String],
+    xray: &str,
+    singbox: &str,
+    workers: usize,
     history_path: &str,
     history: &HashMap<String, HistoryEntry>,
     final_attempts: &HashMap<String, usize>,
@@ -1942,7 +2047,6 @@ async fn persist_light_result(
     precheck_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     stability_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     stream_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
-    strict_observation_evidence: &HashMap<String, CandidateValidationEvidence>,
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
@@ -1954,9 +2058,190 @@ async fn persist_light_result(
     speed_ranking_scores: &SpeedRankingScores,
 ) -> Result<(), String> {
     write_light_lines(output, selected)?;
+    let run_started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or_default();
+    let run_id = observation_run_id(run_started_at);
+    let mut strict_observation_evidence = HashMap::new();
+    let mut stability_followup_evidence = HashMap::new();
+    let base_path = Path::new(
+        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
+    )
+    .join("observations-v2.jsonl");
+    let observation_store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => Some(store),
+        Ok(None) => None,
+        Err(error) => {
+            log_observation_v2_fallback("Observation store initialization failed", &error);
+            None
+        }
+    };
+
+    if let Some(store) = observation_store.as_ref() {
+        let strict_candidates = select_observation_sample(
+            discovery_candidates,
+            STRICT_OBSERVATION_BUDGET,
+            recheck_exploration_seed(0),
+        );
+        let mut validation_candidates = strict_candidates.clone();
+        let mut selected_followups = Vec::new();
+        let source_identities =
+            load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
+        let mut wait_seconds = 0u64;
+        if !source_identities.is_empty() && !discovery_candidates.is_empty() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|value| value.as_secs())
+                .unwrap_or_default();
+            match store.read(now) {
+                Ok(records) => {
+                    let eligible = stability_followup_candidates_by_age(
+                        discovery_candidates,
+                        &source_identities,
+                        store,
+                        &records,
+                        now,
+                        &run_id,
+                        STABILITY_FOLLOWUP_MIN_INITIAL_AGE_SECS,
+                        30 * 60,
+                    );
+                    let eligible_candidates = eligible
+                        .iter()
+                        .map(|(config, _)| config.clone())
+                        .collect::<Vec<_>>();
+                    selected_followups = select_observation_sample(
+                        &eligible_candidates,
+                        STABILITY_FOLLOWUP_BUDGET,
+                        recheck_exploration_seed(1),
+                    );
+                    let ages = eligible.into_iter().collect::<HashMap<_, _>>();
+                    let minimum_age = selected_followups
+                        .iter()
+                        .filter_map(|config| ages.get(config).copied())
+                        .min();
+                    if let Some(minimum_age) = minimum_age {
+                        wait_seconds =
+                            STABILITY_FOLLOWUP_MIN_AGE_SECS.saturating_sub(minimum_age);
+                        let maximum_age_before_wait = STABILITY_FOLLOWUP_MAX_AGE_SECS
+                            .saturating_sub(wait_seconds)
+                            .saturating_sub(STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS);
+                        selected_followups.retain(|config| {
+                            ages.get(config).is_some_and(|age| *age <= maximum_age_before_wait)
+                        });
+                    }
+                    if wait_seconds > 0 && !selected_followups.is_empty() {
+                        println!(
+                            "[INFO] [ML Stability] Waiting {}s so follow-up probes enter the real 25-35 minute window",
+                            wait_seconds
+                        );
+                        tokio::time::sleep(Duration::from_secs(wait_seconds)).await;
+                    }
+                    if !selected_followups.is_empty() {
+                        let after_wait = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|value| value.as_secs())
+                            .unwrap_or_default();
+                        match store.read(after_wait) {
+                            Ok(updated_records) => {
+                                selected_followups = stability_followup_candidates_by_age(
+                                    &selected_followups,
+                                    &source_identities,
+                                    store,
+                                    &updated_records,
+                                    after_wait,
+                                    &run_id,
+                                    STABILITY_FOLLOWUP_MIN_AGE_SECS,
+                                    STABILITY_FOLLOWUP_MAX_AGE_SECS
+                                        .saturating_sub(
+                                            STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS,
+                                        ),
+                                )
+                                .into_iter()
+                                .map(|(config, _)| config)
+                                .collect();
+                            }
+                            Err(error) => {
+                                println!(
+                                    "[WARN] [ML Stability] Could not refresh due follow-ups: {error}"
+                                );
+                                selected_followups.clear();
+                            }
+                        }
+                    }
+                }
+                Err(error) => println!(
+                    "[WARN] [ML Stability] Could not read prior observations for delayed follow-ups: {error}"
+                ),
+            }
+        }
+
+        for config in &selected_followups {
+            if !validation_candidates.contains(config) {
+                validation_candidates.push(config.clone());
+            }
+        }
+        if !validation_candidates.is_empty() {
+            match validate_light_strict_batch(xray, singbox, &validation_candidates, workers).await {
+                Ok(evidence) => {
+                    let strict_set = strict_candidates.iter().cloned().collect::<HashSet<_>>();
+                    let followup_set =
+                        selected_followups.iter().cloned().collect::<HashSet<_>>();
+                    strict_observation_evidence = evidence
+                        .iter()
+                        .filter(|(config, _)| strict_set.contains(*config))
+                        .map(|(config, value)| (config.clone(), value.clone()))
+                        .collect();
+                    stability_followup_evidence = evidence
+                        .iter()
+                        .filter(|(config, _)| followup_set.contains(*config))
+                        .map(|(config, value)| (config.clone(), value.clone()))
+                        .collect();
+                    let tested = strict_observation_evidence.len();
+                    let strict_passed = strict_observation_evidence
+                        .values()
+                        .filter(|value| value.passed)
+                        .count();
+                    let strict_failed = strict_observation_evidence
+                        .values()
+                        .filter(|value| {
+                            !value.passed
+                                && value.successes == 0
+                                && value.failure_category.is_some()
+                        })
+                        .count();
+                    println!(
+                        "[INFO] [Light Validation V2] Unbiased shadow strict sample | Candidates: {} | Tested: {} | Passed: {} | Candidate failures: {} | Population: {}",
+                        strict_candidates.len(),
+                        tested,
+                        strict_passed,
+                        strict_failed,
+                        discovery_candidates.len()
+                    );
+                    let followup_passed = stability_followup_evidence
+                        .values()
+                        .filter(|value| value.passed)
+                        .count();
+                    let followup_failed = stability_followup_evidence.len().saturating_sub(followup_passed);
+                    println!(
+                        "[INFO] [ML Stability] Delayed cross-run follow-up | Selected: {} | Tested: {} | Passed: {} | Other outcomes: {}",
+                        selected_followups.len(),
+                        stability_followup_evidence.len(),
+                        followup_passed,
+                        followup_failed
+                    );
+                }
+                Err(error) => println!(
+                    "[WARN] [Light Validation V2] Shadow probe batch unavailable; labels left unobserved: {error}"
+                ),
+            }
+        }
+    }
+
     let v2_training_rows = write_observation_v2_and_adapt_rows(
         consumer_compatibility_results,
         discovery_candidates,
+        &run_id,
         selected,
         history,
         final_attempts,
@@ -1964,7 +2249,8 @@ async fn persist_light_result(
         precheck_observation_evidence,
         stability_observation_evidence,
         stream_observation_evidence,
-        strict_observation_evidence,
+        &strict_observation_evidence,
+        &stability_followup_evidence,
         precheck_tested,
         precheck_reused,
         stability_tested,
@@ -5600,8 +5886,6 @@ async fn main() -> Result<(), String> {
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
     let mut stream_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
-    let mut strict_observation_evidence = HashMap::<String, CandidateValidationEvidence>::new();
-    let mut strict_observation_remaining = STRICT_OBSERVATION_BUDGET;
 
     let discovery_seed = recheck_exploration_seed(0);
     let recent_families = light_cohorts
@@ -5900,41 +6184,6 @@ async fn main() -> Result<(), String> {
         if !final_candidates.is_empty() {
             if publication_target_reached.load(Ordering::Relaxed) {
                 break;
-            }
-
-            if strict_observation_remaining > 0 {
-                let strict_candidates = final_candidates
-                    .iter()
-                    .take(strict_observation_remaining)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                strict_observation_remaining =
-                    strict_observation_remaining.saturating_sub(strict_candidates.len());
-                if !strict_candidates.is_empty() {
-                    match validate_light_strict_batch(
-                        &xray,
-                        &singbox,
-                        &strict_candidates,
-                        workers,
-                    )
-                    .await
-                    {
-                        Ok(evidence) => {
-                            let tested = evidence.len();
-                            let strict_passed = evidence.values().filter(|value| value.passed).count();
-                            strict_observation_evidence.extend(evidence);
-                            println!(
-                                "[INFO] [Light Validation V2] Shadow strict sample | Tested: {} | Passed: {} | Remaining budget: {}",
-                                tested,
-                                strict_passed,
-                                strict_observation_remaining
-                            );
-                        }
-                        Err(error) => println!(
-                            "[WARN] [Light Validation V2] Shadow strict sample skipped; eligibility unchanged: {error}"
-                        ),
-                    }
-                }
             }
 
             for config in &final_candidates {
@@ -6426,6 +6675,9 @@ async fn main() -> Result<(), String> {
         &consumer_compatibility_results,
         &selected,
         &discovery_candidates,
+        &xray,
+        &singbox,
+        workers,
         history_path,
         &history,
         &final_attempts,
@@ -6434,7 +6686,6 @@ async fn main() -> Result<(), String> {
         &precheck_observation_evidence,
         &stability_observation_evidence,
         &stream_observation_evidence,
-        &strict_observation_evidence,
         &precheck_tested,
         &precheck_reused,
         &stability_tested,
@@ -6821,6 +7072,128 @@ mod tests {
     }
 
     #[test]
+    fn shadow_observation_sample_covers_the_discovery_pool_with_diversity() {
+        let candidates = (0..80)
+            .map(|index| {
+                format!(
+                    "vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443"
+                )
+            })
+            .collect::<Vec<_>>();
+        let first = select_observation_sample(&candidates, 32, 12345);
+        let second = select_observation_sample(&candidates, 32, 12345);
+        let endpoints = first
+            .iter()
+            .filter_map(|config| endpoint(config))
+            .collect::<HashSet<_>>();
+
+        assert_eq!(first.len(), 32);
+        assert_eq!(first, second);
+        assert_eq!(first.iter().collect::<HashSet<_>>().len(), first.len());
+        assert_eq!(endpoints.len(), first.len());
+        assert!(first.iter().all(|config| candidates.contains(config)));
+    }
+
+    #[test]
+    fn stability_followups_require_a_matching_cross_run_base_and_delay() {
+        use proxyrift::observation_v2::{
+            ObservationKey, ObservationMetadata, ObservationInput,
+        };
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "proxyrift-stability-followup-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let key = ObservationKey::from_secret(&"stability-followup-test-key-".repeat(2)).unwrap();
+        let store = ObservationStore::with_key(&path, key).unwrap();
+        let now = 1_800_000_000u64;
+        let config =
+            "vless://00000000-0000-0000-0000-000000000001@stable-node.example:443";
+        let source_identity = "stable-source-identity";
+        let base = store
+            .create_record_with_metadata(
+                ObservationInput {
+                    config,
+                    source_identity: Some(source_identity),
+                    target_identity: Some(PRIMARY_TARGET),
+                    pipeline_version: Some("2"),
+                    validator_version: Some(VALIDATOR_VERSION),
+                    model_version: None,
+                    target_version: None,
+                    probe_profile: Some(ProbeProfile::SustainedStream9MiB),
+                    run_id: Some("base-run_1"),
+                    observed_at: now - 26 * 60,
+                    attempt_index: 0,
+                    stage: ObservationStage::SustainedStream9MiB,
+                    outcome: ObservationOutcome::Pass,
+                    target_profile: TargetProfile::SustainedStreamTargetPool,
+                    target_health: TargetHealth::Healthy,
+                    backend: Some(ObservationBackend::SingBox),
+                    failure_category: None,
+                    attempts: 1,
+                    successes: 1,
+                    median_latency_ms: Some(50.0),
+                    jitter_ms: Some(0.0),
+                    throughput_kbps: Some(12_000.0),
+                    bytes_transferred: Some(9 * 1024 * 1024),
+                    duration_ms: Some(6_000.0),
+                },
+                ObservationMetadata {
+                    evidence_kind: Some(EvidenceKind::DirectProbe),
+                    target_count: Some(1),
+                    target_success_count: Some(1),
+                    ..ObservationMetadata::default()
+                },
+            )
+            .unwrap();
+        let source_identities =
+            HashMap::from([(config.to_string(), source_identity.to_string())]);
+        let records = vec![base];
+
+        let eligible = stability_followup_candidates_by_age(
+            &[config.to_string()],
+            &source_identities,
+            &store,
+            &records,
+            now,
+            "followup-run_1",
+            STABILITY_FOLLOWUP_MIN_AGE_SECS,
+            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+        );
+        assert_eq!(eligible, vec![(config.to_string(), 26 * 60)]);
+
+        let same_run = stability_followup_candidates_by_age(
+            &[config.to_string()],
+            &source_identities,
+            &store,
+            &records,
+            now,
+            "base-run_1",
+            STABILITY_FOLLOWUP_MIN_AGE_SECS,
+            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+        );
+        assert!(same_run.is_empty());
+
+        let stale = stability_followup_candidates_by_age(
+            &[config.to_string()],
+            &source_identities,
+            &store,
+            &records,
+            now,
+            "followup-run_1",
+            27 * 60,
+            STABILITY_FOLLOWUP_MAX_AGE_SECS,
+        );
+        assert!(stale.is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn strict_observation_uses_two_small_independent_targets_and_bounded_budget() {
         assert_eq!(LIGHT_STRICT_VALIDATION_TARGETS.len(), 2);
         assert_eq!(
@@ -6831,7 +7204,8 @@ mod tests {
             LIGHT_STRICT_VALIDATION_TARGETS[1],
             proxyrift::validator::GOOGLE_GENERATE_204_TARGET
         );
-        assert_eq!(STRICT_OBSERVATION_BUDGET, 8);
+        assert_eq!(STRICT_OBSERVATION_BUDGET, 32);
+        assert_eq!(STABILITY_FOLLOWUP_BUDGET, 24);
         assert_eq!(STRICT_OBSERVATION_WORKERS_MAX, 4);
         assert_eq!(STRICT_OBSERVATION_TIMEOUT_SECS, 5.0);
     }
