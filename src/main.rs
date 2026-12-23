@@ -794,7 +794,10 @@ fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
 const TRANSPORT_TARGET_HEALTH_POOLS: &[&[&str]] = &[
     &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET],
     &[STRICT_THROUGHPUT_TARGET, WOBCOM_SPEEDTEST_100MB_TARGET],
-    &[TRUEFILESIZE_SPEEDTEST_100MB_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
+    &[
+        TRUEFILESIZE_SPEEDTEST_100MB_TARGET,
+        CACHEFLY_SPEEDTEST_100MB_TARGET,
+    ],
     &[PRIMARY_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
 ];
 
@@ -813,9 +816,8 @@ fn transport_observation_metric_count(value: usize) -> u32 {
 }
 
 fn transport_target_health_pool(run_id: &str) -> &'static [&'static str] {
-    let index =
-        (transport_observation_rank(run_id, "target-health") as usize)
-            % TRANSPORT_TARGET_HEALTH_POOLS.len();
+    let index = (transport_observation_rank(run_id, "target-health") as usize)
+        % TRANSPORT_TARGET_HEALTH_POOLS.len();
     TRANSPORT_TARGET_HEALTH_POOLS[index]
 }
 
@@ -6097,9 +6099,9 @@ mod transport_observation_tests {
     use super::{
         append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
         append_transport_observations, classify_http_handshake_observation,
-        classify_transport_observation, dedup_key,
-        http_candidate_is_eligible, tcp_latency_addresses, transport_observation_sample_indices,
-        FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
+        classify_transport_observation, dedup_key, http_candidate_is_eligible,
+        tcp_latency_addresses, transport_observation_sample_indices, FailureCategory,
+        HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
         TransportProbeResult,
     };
     use proxyrift::observation_v2::{

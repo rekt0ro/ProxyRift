@@ -1490,8 +1490,7 @@ fn classify_candidate_validation_stage(
             is_deterministic_candidate_failure_category(category)
         }
     });
-    if target_health.health == TargetHealth::Healthy && deterministic_failure
-    {
+    if target_health.health == TargetHealth::Healthy && deterministic_failure {
         return LightStageOutcome {
             outcome: ObservationOutcome::Fail,
             failure_category,
@@ -5822,9 +5821,8 @@ async fn run_stability_followup_only(
         after_wait,
         &run_id,
         STABILITY_FOLLOWUP_MIN_AGE_SECS
-            ..=STABILITY_FOLLOWUP_MAX_AGE_SECS.saturating_sub(
-                STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS,
-            ),
+            ..=STABILITY_FOLLOWUP_MAX_AGE_SECS
+                .saturating_sub(STABILITY_FOLLOWUP_VALIDATION_GUARD_SECS),
     )
     .into_iter()
     .map(|(config, _)| config)
@@ -5838,8 +5836,7 @@ async fn run_stability_followup_only(
         return mark_completed(&marker_path);
     }
 
-    let followup_evidence =
-        validate_light_strict_batch(xray, singbox, &selected, workers).await?;
+    let followup_evidence = validate_light_strict_batch(xray, singbox, &selected, workers).await?;
     let target_health = inspect_target_health(LIGHT_STRICT_VALIDATION_TARGETS).await;
     let probe_vantage = match ProbeVantage::from_env() {
         Ok(value) => value,
@@ -5949,9 +5946,7 @@ async fn run_stability_followup_only(
             ObservationOutcome::Pass => passed += 1,
             ObservationOutcome::Fail => failed += 1,
             ObservationOutcome::NotTested => {}
-            ObservationOutcome::Unknown | ObservationOutcome::TargetUnavailable => {
-                unresolved += 1
-            }
+            ObservationOutcome::Unknown | ObservationOutcome::TargetUnavailable => unresolved += 1,
         }
         append_light_probe_attempt_observations(
             &store,
@@ -5999,7 +5994,6 @@ async fn run_stability_followup_only(
     );
     mark_completed(&marker_path)
 }
-
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
@@ -7488,8 +7482,7 @@ mod tests {
             ..partial.clone()
         };
         assert_eq!(
-            classify_candidate_validation_stage(Some(&ambiguous_reconnect), &healthy, true)
-                .outcome,
+            classify_candidate_validation_stage(Some(&ambiguous_reconnect), &healthy, true).outcome,
             ObservationOutcome::Unknown
         );
         let reconnect_pass = CandidateValidationEvidence {
