@@ -3671,7 +3671,7 @@ mod tests {
         .expect("store should be valid");
         let config = "socks5://private-user:private-password@proxy-secret.invalid:1080";
         let source_identity = "a".repeat(64);
-        let not_evaluated_target_health = TargetHealthEvidence {
+        let not_evaluated_target_health = super::TargetHealthEvidence {
             health: TargetHealth::NotEvaluated,
             target_count: 0,
             target_success_count: 0,
