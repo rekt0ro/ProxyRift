@@ -120,7 +120,14 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
 
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"signed"}\n')
-        self.assertEqual(download.call_args.args[0], artifacts[-1]["archive_download_url"])
+        self.assertEqual(
+            download.call_args.args[0],
+            next(
+                artifact["archive_download_url"]
+                for artifact in artifacts
+                if artifact["name"] == "observation-v2-495-1"
+            ),
+        )
         self.assertEqual(api.call_count, 1)
 
     def test_restore_prefers_the_newest_artifact_within_one_percent_of_largest(self) -> None:
