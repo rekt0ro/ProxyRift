@@ -1,9 +1,9 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-24
+Last roadmap revision: 2026-12-25
 Repository: `rekt0ro/ProxyRift`
 
-This document is the project-level execution plan and canonical continuity record. The authoritative copy is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test` only. Keep the entire `docs/` directory and this handoff exclusively on `test`; never create, copy, commit, cherry-pick, or merge either to `main`. Every future promotion must explicitly exclude `docs/` and this handoff. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Historical repository facts in this document are audit snapshots, not claims about the current live state.
+This document is the project-level execution plan and canonical continuity record. The authoritative copy is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test` only. **All handoff, roadmap, run-ledger, phase-tracking, and continuity documents belong exclusively on `test`**; keep the entire `docs/` directory there. Never create, copy, commit, cherry-pick, or merge any of these documents to `main`, `phase4-ml-monitoring`, or any other branch. Implementation and monitoring branches may contain the code and tests they own, but must not contain handoff or tracking Markdown files. Record their run IDs, artifacts, results, blockers, and decisions in this canonical handoff on `test`. Every future promotion must explicitly exclude `docs/` and all handoff material. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Historical repository facts in this document are audit snapshots, not claims about the current live state.
 
 **Roadmap-maintenance checkpoint (2026-12-24):** The roadmap review and handoff-maintenance work for this checkpoint is complete. This records completion of the current planning/update task only; it does not mean the ProxyRift project, any phase, or any acceptance gate is complete. Section 14.4 remains the authoritative phase-status record.
 
@@ -2637,3 +2637,37 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Preserve outcome semantics: Unknown, NotTested, TargetUnavailable, timeout/measurement errors, skipped work and ambiguous target-health results must not be relabelled as proxy failures. Continue collecting verified positive/negative direct-probe evidence and mature delayed Stability pairs. Keep all ML outputs out of ranking, eligibility, quotas, validation and publication.
 - Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains ACTIVE.
 - Next permitted work: collect a normal Update Configs run on test through the existing workflow UI, review its Observation V2 and ML artifacts, and inspect the new runner-placement artifact. Then continue Phase 4 evidence-gap analysis; do not begin Phase 5 before the formal Phase 4 acceptance criteria are met.
+
+
+### 14.45 Handoff ownership and Phase 4 production-evidence source — 2026-12-25
+
+#### Handoff ownership — test only
+
+- The canonical roadmap/handoff and every related phase handoff, run ledger, ML tracking record, continuity note, or status document must exist and be edited only on `test`.
+- `phase4-ml-monitoring` is an implementation/monitoring code branch, not a documentation owner. It must not contain a copy of the master handoff or a separate handoff/run-ledger Markdown file. The same restriction applies to `main` and every other branch.
+- Do not create a branch-local substitute when monitoring work needs a handoff update. Put run IDs, exact SHAs, artifacts, metrics, blockers, fixes, and next actions into this file on `test`.
+- Keep `docs/` exclusively on `test`. Any promotion or PR from another branch must exclude the whole directory and all handoff material.
+- This is a documentation-ownership rule only. It does not move Phase 4 implementation code to `test` or change the allowed source branch for production evidence.
+
+#### Phase 4 source and workflow boundary
+
+- The ML Intelligence V2 production evidence source is `main`, because the live production Update Configs workflow and its ML evaluator run on `main` in shadow-only mode. Do not dispatch normal Update Configs on `test` for Phase 4 evidence collection.
+- `test` remains the canonical handoff/documentation branch and the normal development/validation branch for the wider roadmap. It is not the source of production ML run artifacts.
+- Keep production SpeedRanking metrics separate from ML Intelligence V2 metrics. A successful production workflow, a trained SpeedRanking model, or a shadow-ready task does not by itself pass the Phase 4 gate.
+- Use only real, signed Observation V2 records and actual validation measurements. Preserve `Pass`, `Fail`, `Unknown`, `NotTested`, and `TargetUnavailable` separately. Never manufacture negative labels, disjoint IDs, byte counts, or stability pairs.
+
+#### Baseline — Update Configs run #2377
+
+- Baseline run: `51670408798`, attempt 1, production branch `main`, SHA `13432636477d80b2d3f9a43ba4ffbc13127e59d3`; completed successfully on 2026-12-24.
+- Artifact IDs: overview `17804511034`; Light validation `17804525877`; SpeedRanking `17804530862`; Observation V2 `17803889519`; ML Intelligence V2 `17803734856`.
+- Observation V2 contained 4,097 signed rows across two runs, including 3,035 direct-probe rows. Stage coverage included TransportReachability 400, but StrictValidation, Stability1MiB, SustainedStream9MiB, and Reconnect each had zero rows in the ML input history.
+- Light validation itself did run: Stability 1 MiB passed for 390/450 attempts; Sustained 9 MiB passed for 246/314 attempts; 146 candidates were selected. Those results were in the separate Light validation artifact and were not represented as full-candidate Observation V2 stage history. Do not treat the absence of ML rows as proof those validation operations did not execute.
+- ML Intelligence V2 had 400 connectivity-stage rows: 312 accepted (295 positive / 17 negative) and 88 unknown; 303 candidates, 287 sources, and two runs. There were no train/calibration/test rows; Strict and Sustained classifiers had zero rows; all three regressors had zero eligible rows; Stability pairs were zero. All six ML tasks were not ready. Phase 4 remained IN PROGRESS / NOT ACCEPTED / shadow-only.
+- Separate production SpeedRanking: Ridge trained; 8,970 candidates scored from 12,112 speed samples; train 10,045 / holdout 747; MAE 0.526 versus 0.563 baseline; top-20% lift 1.52x. These are SpeedRanking results, not Phase 4 ML Intelligence V2 acceptance evidence.
+
+#### First evidence gap to resolve
+
+- Prioritize completing the producer path that writes real Light validation stages and their measured byte/duration/throughput values into signed Observation V2 history. Attach source and target provenance from the actual attempt.
+- Audit the full validation-to-observation path before changing model thresholds or relaxing readiness requirements. A missing stage record is a producer/instrumentation gap; insufficient sample size remains insufficient evidence, not a reason to weaken the acceptance gate.
+- Continue collecting independently grouped candidate/source/endpoint/run evidence, proxy-specific negative labels with healthy target confirmation, and delayed Stability reconnects from separate workflow runs 25 minutes to 24 hours after a qualifying 9 MiB pass.
+- Keep every ML task shadow-only and out of ranking, selection, eligibility, quotas, validation, and publication until all Phase 4 dataset, holdout, calibration, baseline-lift, subgroup, regression, Stability, and policy-review gates pass.
