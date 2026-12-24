@@ -128,10 +128,9 @@ abort "Observation-only mode must restore history, collect bases, run delayed St
     observe_steps.index(observe_collector) < observe_steps.index(observe_followup) &&
     observe_steps.index(observe_followup) < observe_steps.index(observe_light)
 abort "Observation-only Stability follow-up must use an isolated logical run ID before Light stage persistence" unless
-  File.read("src/bin/polish_light.rs", encoding: "UTF-8").include?('''append_observation_run_id_suffix(
-        &observation_run_id(started_at),
-        "stability_followup",
-    )''')
+  File.read("src/bin/polish_light.rs", encoding: "UTF-8").include?(
+    "append_observation_run_id_suffix(\\n        &observation_run_id(started_at),\\n        \"stability_followup\",\\n    )"
+  )
 abort "Observation-only Stability follow-up must use the dedicated delayed CLI mode and candidate pool" unless
   observe_followup.fetch("run", "").include?("--stability-followup-only") &&
     observe_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
