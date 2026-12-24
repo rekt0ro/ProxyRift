@@ -1505,6 +1505,7 @@ mod tests {
         SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
     };
     use serde_json::Value;
+    use std::collections::HashSet;
     use std::fs;
 
     fn temp_path() -> String {

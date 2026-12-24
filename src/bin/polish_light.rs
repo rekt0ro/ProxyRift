@@ -5280,7 +5280,7 @@ fn persist_light_training_data(
         "collecting data"
     };
     println!(
-        "[INFO] [Speed model] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | Model: {model_status}",
+        "[INFO] [Speed model] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | Model: {history_status}",
         stats.new_rows,
         stats.rows,
         stats.unique_runs,
