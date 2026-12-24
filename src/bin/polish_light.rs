@@ -4317,7 +4317,7 @@ async fn persist_light_observation_v2(
                 store.key().candidate_fingerprint(config),
                 (
                     speed_ranking_scores.score(config),
-                    speed_ranking_scores.has_candidate_history(config),
+                    speed_ranking_scores.trained(),
                 ),
             )
         })
