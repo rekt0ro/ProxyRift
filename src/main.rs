@@ -2921,13 +2921,7 @@ fn compatibility_rejection_artifact_record(
     source_count: usize,
 ) -> Value {
     let context = cheap_compatibility_rejection_context(config, reason);
-    let fingerprint = Blake2b::<U32>::digest(config.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-
     serde_json::json!({
-        "fingerprint": fingerprint,
         "reason": reason,
         "scheme": context.scheme,
         "transport": context.transport,
