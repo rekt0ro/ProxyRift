@@ -1168,9 +1168,7 @@ fn append_transport_observations(
     }
     match store.append(records, observed_at) {
         Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
-        Err(error) => println!(
-            "[ERROR] [Observation V2] Transport observation append failed | reason: {error}"
-        ),
+        Err(_) => println!("[ERROR] [Observation V2] Transport observation append failed"),
     }
 }
 
