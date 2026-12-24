@@ -1443,8 +1443,7 @@ pub fn append_jsonl(
         }
     }
 
-    let (retained, evicted) =
-        retain_latest_records(by_id.into_values().collect(), MAX_RECORDS);
+    let (retained, evicted) = retain_latest_records(by_id.into_values().collect(), MAX_RECORDS);
     if evicted > 0 {
         eprintln!(
             "[WARN] [Observation V2] Record cap reached | retained: {} | oldest evicted: {}",
@@ -3188,7 +3187,10 @@ mod tests {
                 .iter()
                 .map(|record| record.observation_id.as_str())
                 .collect::<Vec<_>>(),
-            vec![middle.observation_id.as_str(), latest.observation_id.as_str()]
+            vec![
+                middle.observation_id.as_str(),
+                latest.observation_id.as_str()
+            ]
         );
     }
 
@@ -3210,7 +3212,10 @@ mod tests {
             .collect::<Vec<_>>();
         let accepted = store.append(records, now).unwrap();
         assert_eq!(accepted, 18);
-        assert_eq!(fs::read_to_string(store.path()).unwrap().lines().count(), 18);
+        assert_eq!(
+            fs::read_to_string(store.path()).unwrap().lines().count(),
+            18
+        );
 
         let retained = store.read(now).unwrap();
         assert_eq!(retained.len(), 18);
