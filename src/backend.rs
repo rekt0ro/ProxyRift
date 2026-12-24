@@ -173,6 +173,13 @@ pub(crate) fn decode_vmess(config: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::backend_for_config;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use serde_json::{json, Value};
+
+    fn vmess_config(value: Value) -> String {
+        format!("vmess://{}", STANDARD.encode(value.to_string()))
+    }
 
     #[test]
     fn routes_hysteria2_aliases_to_sing_box_by_default() {
@@ -188,5 +195,47 @@ mod tests {
             let config = format!("{scheme}://example.com:443?pinSHA256=abc");
             assert_eq!(backend_for_config(&config), "xray");
         }
+    }
+
+    #[test]
+    fn routes_standard_grpc_transports_to_sing_box() {
+        let vless = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=gun";
+        assert_eq!(backend_for_config(vless), "sing-box");
+
+        let vmess = vmess_config(json!({
+            "add": "example.com",
+            "port": 443,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "net": "grpc",
+            "type": "gun",
+            "tls": "tls",
+            "path": "Tun"
+        }));
+        assert_eq!(backend_for_config(&vmess), "sing-box");
+    }
+
+    #[test]
+    fn keeps_xray_only_grpc_options_on_xray() {
+        let vless_multi = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=multi";
+        let vless_authority = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&authority=grpc.example.com";
+        assert_eq!(backend_for_config(vless_multi), "xray");
+        assert_eq!(backend_for_config(vless_authority), "xray");
+
+        let vmess = json!({
+            "add": "example.com",
+            "port": 443,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "net": "grpc",
+            "type": "gun",
+            "tls": "tls",
+            "path": "Tun"
+        });
+        let mut vmess_multi = vmess.clone();
+        vmess_multi["type"] = json!("multi");
+        assert_eq!(backend_for_config(&vmess_config(vmess_multi)), "xray");
+
+        let mut vmess_authority = vmess;
+        vmess_authority["authority"] = json!("grpc.example.com");
+        assert_eq!(backend_for_config(&vmess_config(vmess_authority)), "xray");
     }
 }
