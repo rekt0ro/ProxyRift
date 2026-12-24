@@ -1,6 +1,8 @@
 pub mod backend;
 pub mod clash;
 pub mod light_gbm;
+pub mod ml_intelligence_v2;
+pub mod observation_v2;
 pub mod light_training;
 pub mod singbox;
 pub mod source_discovery;

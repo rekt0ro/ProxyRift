@@ -1,0 +1,106 @@
+#!/usr/bin/env ruby
+
+require "yaml"
+
+update = YAML.load_file(".github/workflows/update.yml")
+collect = update.fetch("jobs").fetch("collect")
+steps = collect.fetch("steps")
+restore = steps.find { |step| step["name"] == "Restore prior signed Observation V2 history" }
+collector = steps.find { |step| step["name"] == "Collect & transport-test configs" }
+light = steps.find { |step| step["name"] == "Build Light subscription" }
+evaluator = steps.find { |step| step["name"] == "Evaluate ML Intelligence V2 in shadow mode" }
+summary = steps.find { |step| step["name"] == "Add Phase 4 shadow status to run summary" }
+persist = steps.find { |step| step["name"] == "Persist Light learning state" }
+
+abort "Observation V2 restore must precede the production collector" unless
+  restore && collector && steps.index(restore) < steps.index(collector) &&
+    restore["continue-on-error"] == true &&
+    restore.fetch("run", "").include?("scripts/update/sync_observation_v2.py restore")
+
+required_restore_env = {
+  "GH_TOKEN" => "${{ github.token }}",
+  "GITHUB_REPOSITORY" => "${{ github.repository }}",
+  "GITHUB_RUN_ID" => "${{ github.run_id }}",
+  "GITHUB_REF_NAME" => "${{ github.ref_name }}",
+  "PROXYRIFT_OBSERVATION_HMAC_KEY" => "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}",
+  "PROXYRIFT_TMP_DIR" => "/tmp/proxyrift"
+}
+abort "Observation restore must use the scoped GitHub artifact context" unless
+  required_restore_env.all? { |key, value| restore.dig("env", key) == value }
+
+abort "Production collection must receive the signed-observation key and direct target-health switch" unless
+  collector &&
+    collector.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
+    collector.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
+    collector.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
+
+abort "Light builder must receive the Observation V2 key for any future stage capture" unless
+  light &&
+    light.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
+    light.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
+
+abort "ML Intelligence V2 must run after production Light state persistence" unless
+  evaluator && persist && steps.index(persist) < steps.index(evaluator) &&
+    evaluator.fetch("run", "").include?("./target/release/ml_intelligence_v2") &&
+    evaluator["continue-on-error"] == true &&
+    evaluator.fetch("if", "").include?("always()")
+
+abort "Phase 4 summary must be best-effort and must not gate publication" unless
+  summary && summary["continue-on-error"] == true &&
+    summary.fetch("if", "").include?("steps.ml_intelligence_v2.outcome")
+
+finalize = YAML.load_file(".github/actions/finalize-update/action.yml")
+finalize_steps = finalize.fetch("runs").fetch("steps")
+artifact_action = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+observation_upload = finalize_steps.find { |step| step["name"] == "Upload signed Observation V2 history" }
+report_upload = finalize_steps.find { |step| step["name"] == "Upload ML Intelligence V2 shadow report" }
+
+abort "Observation archive must be optional, signed, and retained for seven days" unless
+  observation_upload &&
+    observation_upload["uses"] == artifact_action &&
+    observation_upload.dig("with", "name") == "observation-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    observation_upload.dig("with", "if-no-files-found") == "ignore" &&
+    observation_upload.dig("with", "retention-days").to_s == "7" &&
+    observation_upload.dig("with", "path").to_s.scan(/\[0-9a-f\]/).length == 16
+
+abort "Aggregate ML report must be archived with the same branch-local retention" unless
+  report_upload &&
+    report_upload["uses"] == artifact_action &&
+    report_upload.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    report_upload.dig("with", "path") == "/tmp/proxyrift/ml-intelligence-v2-report.json" &&
+    report_upload.dig("with", "if-no-files-found") == "ignore" &&
+    report_upload.dig("with", "retention-days").to_s == "7"
+
+main = File.read("src/main.rs", encoding: "UTF-8")
+validator = File.read("src/validator.rs", encoding: "UTF-8")
+manifest = File.read("Cargo.toml", encoding: "UTF-8")
+builder = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
+
+abort "Main production entry point must preserve LightGBM and exclude test-branch SpeedRanking" unless
+  main.include?("use proxyrift::light_gbm::LightGbmScores;") &&
+    main.include?("LightGbmScores::train_and_score(&light_gbm_candidates)") &&
+    main.include?(".score(config_b)") &&
+    !main.include?("SpeedRankingScores")
+
+abort "Observation records must identify the LightGBM production baseline" unless
+  main.include?('Some("lightgbm-production")') &&
+    main.include?("speed_prior_score: if event.stage == ObservationStage::HttpHandshake") &&
+    main.include?("light_gbm.map(|scores| scores.trained())")
+
+abort "HTTP observations must be persisted after LightGBM has scored the real production candidate set" unless
+  main.include?("write_runtime_observations_with_lightgbm(http_observation_events, Some(&light_gbm))")
+
+abort "Target-health evidence must require two independent successful targets" unless
+  validator.include?("pub struct TargetHealthEvidence") &&
+    validator.include?("pub async fn inspect_target_health(targets: &[&str])") &&
+    validator.include?("const MIN_INDEPENDENT_TARGETS: usize = 2;")
+
+abort "Observation V2 serialization dependencies are missing" unless
+  manifest.include?('serde = { version = "1", features = ["derive"] }') &&
+    manifest.include?('serde_json = { version = "1", features = ["float_roundtrip"] }')
+
+abort "ML Intelligence V2 binary must be built on the GitHub-hosted runner" unless
+  builder.include?("cargo build --release --locked --bins") &&
+    builder.include?("test -x ./target/release/ml_intelligence_v2")
+
+puts "Phase 4 Observation V2 runtime wiring and LightGBM production baseline validated."

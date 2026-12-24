@@ -150,8 +150,23 @@ jobs:
               context: "Update Configs"
             });
 
+      - name: Restore prior signed Observation V2 history
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: python3 scripts/update/sync_observation_v2.py restore
+
       - name: "Collect & transport-test configs"
         id: collect_transport
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           ./target/release/ProxyRift
 
@@ -180,6 +195,9 @@ jobs:
 
       - name: "Build Light subscription"
         id: build_light
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: python3 scripts/update/build_light_subscription.py
 
       - name: Update status after Light subscription
@@ -316,6 +334,41 @@ jobs:
               description,
               context: "Update Configs"
             });
+
+      - name: Evaluate ML Intelligence V2 in shadow mode
+        id: ml_intelligence_v2
+        if: always() && steps.prepare.outcome == 'success'
+        continue-on-error: true
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: ./target/release/ml_intelligence_v2
+
+      - name: Add Phase 4 shadow status to run summary
+        if: always() && steps.ml_intelligence_v2.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
+          if not report_path.is_file():
+              raise SystemExit(0)
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          ready_classifiers = sum(item.get("status") == "shadow_ready" for item in report.get("classifiers", []))
+          ready_regressors = sum(item.get("status") == "shadow_ready" for item in report.get("regressors", []))
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n## Phase 4 — ML Intelligence V2 (shadow)\n\n")
+              summary.write(f"- Input: {report.get('input_status', 'unknown')}\n")
+              summary.write(f"- Verified observations: {report.get('observation_records', 0)}\n")
+              summary.write(f"- Phase 4 status: {report.get('phase4_acceptance_status', 'unknown')}\n")
+              summary.write(f"- Classifiers ready: {ready_classifiers}\n")
+              summary.write(f"- Regressors ready: {ready_regressors}\n")
+              summary.write("- Production ranking baseline: LightGBM; no ranking or publication changes.\n")
+              summary.write("- Model readiness is informational; this step never gates the production update.\n")
+          PY
 
       - name: Resolve latest main commit
         id: latest-main

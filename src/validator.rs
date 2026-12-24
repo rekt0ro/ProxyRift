@@ -1,3 +1,4 @@
+use crate::observation_v2::TargetHealth;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use futures::stream::{self, StreamExt};
@@ -64,6 +65,7 @@ type PublicTcpHostCache = HashMap<(String, u16), (Instant, IpAddr)>;
 static PUBLIC_TCP_HOST_CACHE: OnceLock<Mutex<PublicTcpHostCache>> = OnceLock::new();
 pub const CORE_START_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+const MIN_INDEPENDENT_TARGETS: usize = 2;
 const MAX_CORE_FAILURES_PER_VALIDATION: usize = 12;
 const MAX_ADAPTIVE_BATCH_SIZE: usize = 800;
 const MIN_ADAPTIVE_BATCH_SIZE: usize = 128;
@@ -4696,6 +4698,196 @@ pub(crate) fn adaptive_batch_size(requested: usize, total: usize, workers: usize
         .clamp(MIN_ADAPTIVE_BATCH_SIZE, MAX_ADAPTIVE_BATCH_SIZE);
 
     requested.max(1).min(worker_scaled).min(total).max(1)
+}
+
+fn target_origin_pool_identity(targets: &HashSet<String>) -> Option<[u8; 32]> {
+    if targets.is_empty() {
+        return None;
+    }
+    let mut sorted = targets.iter().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let mut hasher = Blake2b::<U32>::new();
+    for target in sorted {
+        hasher.update((target.len() as u64).to_be_bytes());
+        hasher.update(target.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut identity = [0u8; 32];
+    identity.copy_from_slice(digest.as_slice());
+    Some(identity)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TargetHealthEvidence {
+    pub health: TargetHealth,
+    pub target_count: usize,
+    pub target_success_count: usize,
+    pub unavailable_count: usize,
+    pub unknown_count: usize,
+    pub rate_limited_count: usize,
+    pub target_identity: Option<[u8; 32]>,
+}
+
+impl TargetHealthEvidence {
+    fn from_counts(
+        target_count: usize,
+        target_success_count: usize,
+        unavailable_count: usize,
+        unknown_count: usize,
+        rate_limited_count: usize,
+        target_identity: Option<[u8; 32]>,
+    ) -> Self {
+        let health = if target_count >= MIN_INDEPENDENT_TARGETS
+            && target_success_count >= MIN_INDEPENDENT_TARGETS
+        {
+            TargetHealth::Healthy
+        } else if target_count > 0 && unavailable_count == target_count && unknown_count == 0 {
+            TargetHealth::Unavailable
+        } else {
+            TargetHealth::Unknown
+        };
+        Self {
+            health,
+            target_count,
+            target_success_count,
+            unavailable_count,
+            unknown_count,
+            rate_limited_count,
+            target_identity,
+        }
+    }
+}
+
+pub fn target_unavailability_failure_category(
+    evidence: &TargetHealthEvidence,
+) -> crate::observation_v2::FailureCategory {
+    if evidence.unavailable_count > 0 && evidence.rate_limited_count == evidence.unavailable_count {
+        crate::observation_v2::FailureCategory::TargetRateLimited
+    } else {
+        crate::observation_v2::FailureCategory::TargetUnavailable
+    }
+}
+
+pub async fn inspect_target_health(targets: &[&str]) -> TargetHealthEvidence {
+    let mut urls = Vec::new();
+    let mut seen_origins = HashSet::new();
+    let mut target_count = 0usize;
+    let mut unknown_count = 0usize;
+
+    for target in targets {
+        let target = target.trim();
+        if target.is_empty() {
+            continue;
+        }
+        match Url::parse(target) {
+            Ok(url) => {
+                let Some(host) = url.host_str() else {
+                    let invalid_key = format!("invalid:{target}");
+                    if seen_origins.insert(invalid_key) {
+                        target_count = target_count.saturating_add(1);
+                        unknown_count = unknown_count.saturating_add(1);
+                    }
+                    continue;
+                };
+                let port = url
+                    .port_or_known_default()
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                let origin_key = format!(
+                    "origin:{}://{}:{port}",
+                    url.scheme(),
+                    host.to_ascii_lowercase()
+                );
+                if !seen_origins.insert(origin_key) {
+                    continue;
+                }
+                target_count = target_count.saturating_add(1);
+                urls.push(url);
+            }
+            Err(_) => {
+                let invalid_key = format!("invalid:{target}");
+                if seen_origins.insert(invalid_key) {
+                    target_count = target_count.saturating_add(1);
+                    unknown_count = unknown_count.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    let target_identity = target_origin_pool_identity(&seen_origins);
+    if target_count == 0 {
+        return TargetHealthEvidence::from_counts(0, 0, 0, 0, 0, None);
+    }
+
+    let client = match Client::builder()
+        .timeout(TARGET_HEALTH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("ProxyRift-TargetHealth/1.0")
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return TargetHealthEvidence::from_counts(
+                target_count,
+                0,
+                0,
+                target_count,
+                0,
+                target_identity,
+            );
+        }
+    };
+
+    let results = stream::iter(urls)
+        .map(|target| {
+            let client = client.clone();
+            async move {
+                match client
+                    .get(target.as_str())
+                    .header(reqwest::header::RANGE, "bytes=0-0")
+                    .send()
+                    .await
+                {
+                    Ok(response) => {
+                        let status = response.status().as_u16();
+                        if target_status_is_healthy(status) {
+                            (true, false, false)
+                        } else {
+                            (false, true, status == 429)
+                        }
+                    }
+                    Err(_) => (false, false, false),
+                }
+            }
+        })
+        .buffer_unordered(8)
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut target_success_count = 0usize;
+    let mut unavailable_count = 0usize;
+    let mut rate_limited_count = 0usize;
+    for (healthy, unavailable, rate_limited) in results {
+        if healthy {
+            target_success_count = target_success_count.saturating_add(1);
+        } else if unavailable {
+            unavailable_count = unavailable_count.saturating_add(1);
+        } else {
+            unknown_count = unknown_count.saturating_add(1);
+        }
+        if rate_limited {
+            rate_limited_count = rate_limited_count.saturating_add(1);
+        }
+    }
+
+    TargetHealthEvidence::from_counts(
+        target_count,
+        target_success_count,
+        unavailable_count,
+        unknown_count,
+        rate_limited_count,
+        target_identity,
+    )
 }
 
 fn target_status_is_healthy(status: u16) -> bool {

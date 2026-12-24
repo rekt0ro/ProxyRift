@@ -5,12 +5,21 @@ use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_gbm::LightGbmScores;
+use proxyrift::observation_v2::{
+    Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
+    ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
+    ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
+};
 use proxyrift::source_discovery::{
     content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
 };
 use proxyrift::validator::{
     cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
-    endpoint, is_locally_supported_config, is_public_ip, resolve_public_tcp_host, ProxyMetrics,
+    endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
+    resolve_public_tcp_host, target_unavailability_failure_category, ProxyMetrics,
+    TargetHealthEvidence, CACHEFLY_SPEEDTEST_100MB_TARGET, GOOGLE_GENERATE_204_TARGET,
+    PRIMARY_TARGET, STRICT_THROUGHPUT_TARGET, TRUEFILESIZE_SPEEDTEST_100MB_TARGET,
+    WOBCOM_SPEEDTEST_100MB_TARGET,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Endpoint};
@@ -50,6 +59,8 @@ const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
 const MAX_COLLECTED_CONFIGS: usize = 30_000;
+const MAX_MAIN_OBSERVATION_CANDIDATES: usize = 200;
+const MAX_MAIN_OBSERVATION_RECORDS: usize = 1_500;
 const MAX_CONFIGS_PER_SOURCE: usize = 2_000;
 const MAX_SOURCE_CONFIG_CANDIDATES: usize = MAX_COLLECTED_CONFIGS * 2;
 const MAX_STALE_PROBE_CONFIGS: usize = 5_000;
@@ -79,6 +90,490 @@ impl ProbeObfuscation {
             Self::Salamander(password) => format!("salamander:{password}"),
             Self::XPlus(password) => format!("xplus:{password}"),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransportProbeResult {
+    Pass(u64),
+    Fail(FailureCategory),
+    NotTested,
+    Unknown(FailureCategory),
+}
+
+#[derive(Clone, Debug)]
+struct RuntimeObservationEvent {
+    config: String,
+    source_identity: Option<String>,
+    target_identity: Option<String>,
+    stage: ObservationStage,
+    outcome: ObservationOutcome,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    target_health: TargetHealth,
+    backend: Option<Backend>,
+    failure_category: Option<FailureCategory>,
+    attempts: u32,
+    successes: u32,
+    median_latency_ms: Option<f64>,
+    jitter_ms: Option<f64>,
+    evidence_kind: Option<EvidenceKind>,
+    target_count: Option<u32>,
+    target_success_count: Option<u32>,
+}
+
+impl RuntimeObservationEvent {
+    fn new(
+        config: &str,
+        sources: Option<&HashSet<String>>,
+        stage: ObservationStage,
+        outcome: ObservationOutcome,
+        target_health: TargetHealth,
+        failure_category: Option<FailureCategory>,
+        evidence_kind: Option<EvidenceKind>,
+    ) -> Self {
+        let not_tested = outcome == ObservationOutcome::NotTested;
+        Self {
+            config: config.to_string(),
+            source_identity: observation_source_identity(sources),
+            target_identity: None,
+            stage,
+            outcome,
+            target_profile: TargetProfile::None,
+            probe_profile: None,
+            target_health,
+            backend: None,
+            failure_category,
+            attempts: if not_tested { 0 } else { 1 },
+            successes: if outcome == ObservationOutcome::Pass {
+                1
+            } else {
+                0
+            },
+            median_latency_ms: None,
+            jitter_ms: None,
+            evidence_kind: if not_tested
+                || matches!(
+                    stage,
+                    ObservationStage::ProtocolCompatibility
+                        | ObservationStage::CandidateEligibility
+                ) {
+                None
+            } else {
+                evidence_kind
+            },
+            target_count: None,
+            target_success_count: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct HttpHandshakeObservation {
+    outcome: ObservationOutcome,
+    target_health: TargetHealth,
+    failure_category: Option<FailureCategory>,
+}
+
+fn classify_http_handshake_observation(
+    attempted: bool,
+    passed: bool,
+    hard_latency_failure: bool,
+    target_health: &TargetHealthEvidence,
+) -> HttpHandshakeObservation {
+    if passed {
+        return HttpHandshakeObservation {
+            outcome: ObservationOutcome::Pass,
+            target_health: TargetHealth::NotEvaluated,
+            failure_category: None,
+        };
+    }
+    if !attempted {
+        return HttpHandshakeObservation {
+            outcome: ObservationOutcome::NotTested,
+            target_health: TargetHealth::NotEvaluated,
+            failure_category: None,
+        };
+    }
+
+    match target_health.health {
+        TargetHealth::Unavailable => HttpHandshakeObservation {
+            outcome: ObservationOutcome::TargetUnavailable,
+            target_health: TargetHealth::Unavailable,
+            failure_category: Some(target_unavailability_failure_category(target_health)),
+        },
+        TargetHealth::Healthy if hard_latency_failure => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Fail,
+            target_health: TargetHealth::Healthy,
+            failure_category: Some(FailureCategory::HardValidationFailed),
+        },
+        TargetHealth::Healthy => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Unknown,
+            target_health: TargetHealth::Healthy,
+            failure_category: Some(FailureCategory::MeasurementIncomplete),
+        },
+        TargetHealth::Unknown | TargetHealth::NotEvaluated => HttpHandshakeObservation {
+            outcome: ObservationOutcome::Unknown,
+            target_health: TargetHealth::Unknown,
+            failure_category: Some(FailureCategory::MeasurementError),
+        },
+    }
+}
+
+fn http_candidate_is_eligible(config: &str, http_candidate_keys: &HashSet<String>) -> bool {
+    http_candidate_keys.contains(&dedup_key(config))
+}
+
+fn not_tested_runtime_events(
+    configs: &[String],
+    source_map: &HashMap<String, HashSet<String>>,
+    stage: ObservationStage,
+) -> Vec<RuntimeObservationEvent> {
+    configs
+        .iter()
+        .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+        .map(|config| {
+            RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                stage,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            )
+        })
+        .collect()
+}
+
+fn append_http_handshake_not_tested_events(
+    events: &mut Vec<RuntimeObservationEvent>,
+    configs: &[String],
+    http_candidate_keys: &HashSet<String>,
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        if !http_candidate_is_eligible(config, http_candidate_keys) {
+            events.push(RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                ObservationStage::HttpHandshake,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            ));
+        }
+    }
+}
+
+fn append_light_downstream_not_tested_events(
+    events: &mut Vec<RuntimeObservationEvent>,
+    configs: &[String],
+    compatibility_rejections: &HashMap<String, &'static str>,
+    http_eligible_keys: &HashSet<String>,
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    let mut rejected_configs = compatibility_rejections
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    rejected_configs.sort_unstable();
+    let mut seen = HashSet::new();
+    for config in rejected_configs
+        .into_iter()
+        .chain(configs.iter().map(String::as_str))
+    {
+        let candidate_key = dedup_key(config);
+        if !seen.insert(candidate_key.clone()) || http_eligible_keys.contains(&candidate_key) {
+            continue;
+        }
+        for stage in [
+            ObservationStage::LightConsumerCompatibility,
+            ObservationStage::LightPrecheck,
+            ObservationStage::StrictValidation,
+            ObservationStage::Stability1MiB,
+            ObservationStage::SustainedStream9MiB,
+            ObservationStage::Reconnect,
+            ObservationStage::PublicationEligibility,
+        ] {
+            events.push(RuntimeObservationEvent::new(
+                config,
+                source_map.get(config),
+                stage,
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+                None,
+            ));
+        }
+        if events.len() >= MAX_MAIN_OBSERVATION_RECORDS {
+            break;
+        }
+    }
+}
+
+fn observation_target_pool_identity(evidence: &TargetHealthEvidence) -> Option<String> {
+    evidence.target_identity.map(|identity| {
+        identity
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    })
+}
+
+fn attach_target_health_metadata(
+    event: &mut RuntimeObservationEvent,
+    evidence: &TargetHealthEvidence,
+) {
+    event.target_identity = observation_target_pool_identity(evidence);
+    if evidence.target_count == 0 {
+        return;
+    }
+    event.target_count = Some(u32::try_from(evidence.target_count).unwrap_or(u32::MAX));
+    let successes = u32::try_from(evidence.target_success_count).unwrap_or(u32::MAX);
+    if event.outcome != ObservationOutcome::Pass || successes > 0 {
+        event.target_success_count = Some(successes);
+    }
+}
+
+fn observation_backend_for_config(config: &str) -> Backend {
+    match backend_for_config(config) {
+        "xray" => Backend::Xray,
+        "fallback" => Backend::Fallback,
+        _ => Backend::SingBox,
+    }
+}
+
+fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
+    write_runtime_observations_with_lightgbm(events, None);
+}
+
+fn write_runtime_observations_with_lightgbm(
+    events: Vec<RuntimeObservationEvent>,
+    light_gbm: Option<&LightGbmScores>,
+) {
+    if events.is_empty() {
+        return;
+    }
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return,
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Pipeline capture disabled | HMAC store initialization failed: {error}");
+            return;
+        }
+    };
+    let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Pipeline capture disabled | system clock unavailable: {error}");
+            return;
+        }
+    };
+    let run_id = env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
+    let probe_vantage: Option<ProbeVantage> = None;
+
+    let original_count = events.len();
+    let bounded_events = events
+        .into_iter()
+        .take(MAX_MAIN_OBSERVATION_RECORDS)
+        .collect::<Vec<_>>();
+    let truncated = original_count.saturating_sub(bounded_events.len());
+    let batch_count = bounded_events.chunks(MAX_MAIN_OBSERVATION_CANDIDATES).len();
+    let mut rejected_by_stage = BTreeMap::<String, (usize, String)>::new();
+    let mut appended = 0usize;
+    let mut appended_batches = 0usize;
+    let mut append_failure = None;
+
+    for (batch_index, event_batch) in bounded_events
+        .chunks(MAX_MAIN_OBSERVATION_CANDIDATES)
+        .enumerate()
+    {
+        let mut records = Vec::with_capacity(event_batch.len());
+        for event in event_batch {
+            let not_tested = event.outcome == ObservationOutcome::NotTested;
+            let record = store.create_record_with_metadata(
+                ObservationInput {
+                    config: &event.config,
+                    source_identity: event.source_identity.as_deref(),
+                    target_identity: event.target_identity.as_deref(),
+                    pipeline_version: Some("2"),
+                    validator_version: Some(VALIDATOR_VERSION),
+                    model_version: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                        && light_gbm.is_some()
+                    {
+                        Some("lightgbm-production")
+                    } else {
+                        None
+                    },
+                    target_version: None,
+                    probe_profile: event.probe_profile,
+                    run_id: Some(&run_id),
+                    observed_at,
+                    attempt_index: 0,
+                    stage: event.stage,
+                    outcome: event.outcome,
+                    target_profile: event.target_profile,
+                    target_health: event.target_health,
+                    backend: event.backend,
+                    failure_category: event.failure_category,
+                    attempts: event.attempts,
+                    successes: event.successes,
+                    median_latency_ms: event.median_latency_ms,
+                    jitter_ms: event.jitter_ms,
+                    throughput_kbps: None,
+                    bytes_transferred: None,
+                    duration_ms: None,
+                },
+                ObservationMetadata {
+                    probe_vantage: if not_tested {
+                        None
+                    } else {
+                        probe_vantage.clone()
+                    },
+                    evidence_kind: event.evidence_kind,
+                    target_count: event.target_count,
+                    target_success_count: event.target_success_count,
+                    speed_prior_score: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                    {
+                        light_gbm.map(|scores| scores.score(&event.config))
+                    } else {
+                        None
+                    },
+                    speed_prior_available: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                    {
+                        light_gbm.map(|scores| scores.trained())
+                    } else {
+                        None
+                    },
+                },
+            );
+            match record {
+                Ok(record) => records.push(record),
+                Err(error) => {
+                    let stage = format!("{:?}", event.stage);
+                    let entry = rejected_by_stage.entry(stage).or_insert((0, error.clone()));
+                    entry.0 += 1;
+                }
+            }
+        }
+
+        if records.is_empty() {
+            continue;
+        }
+        match store.append(records, observed_at) {
+            Ok(count) => {
+                appended += count;
+                appended_batches += 1;
+            }
+            Err(error) => {
+                append_failure = Some((error, batch_count.saturating_sub(batch_index + 1)));
+                break;
+            }
+        }
+    }
+
+    let rejected = rejected_by_stage
+        .values()
+        .map(|(count, _)| count)
+        .sum::<usize>();
+    if rejected > 0 {
+        let by_stage = rejected_by_stage
+            .iter()
+            .map(|(stage, (count, reason))| format!("{stage}:{count} ({reason})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "[WARN] [Observation V2] Rejected {rejected} pipeline records | by stage: {by_stage}"
+        );
+    }
+    if truncated > 0 {
+        println!("[WARN] [Observation V2] Observation event cap reached | retained: {} | omitted: {truncated}", bounded_events.len());
+    }
+    if let Some((error, skipped_batches)) = append_failure {
+        println!("[ERROR] [Observation V2] Store append halted after {appended_batches} successful batches | appended: {appended} | remaining batches skipped: {skipped_batches} | reason: {error}");
+    } else if appended > 0 {
+        println!("[INFO] [Observation V2] Pipeline observations appended: {appended} across {appended_batches} batches");
+    }
+}
+fn write_source_health_observations(source_health: &[(String, CollectionOutcome, Option<String>)]) {
+    const SOURCE_EVENT_CONFIG: &str = "source_discovery://feed";
+    let mut events = Vec::with_capacity(source_health.len().saturating_mul(2));
+    for (source, outcome, _) in source_health {
+        let source_set = HashSet::from([source.clone()]);
+        let (discovery_outcome, discovery_health, discovery_failure) = match outcome {
+            CollectionOutcome::Success(_) => {
+                (ObservationOutcome::Pass, TargetHealth::NotEvaluated, None)
+            }
+            CollectionOutcome::Failed
+            | CollectionOutcome::NotFound(_)
+            | CollectionOutcome::PermanentlyFailed(_) => (
+                ObservationOutcome::Unknown,
+                TargetHealth::Unknown,
+                Some(FailureCategory::MeasurementError),
+            ),
+        };
+        events.push(RuntimeObservationEvent::new(
+            SOURCE_EVENT_CONFIG,
+            Some(&source_set),
+            ObservationStage::SourceDiscovery,
+            discovery_outcome,
+            discovery_health,
+            discovery_failure,
+            Some(EvidenceKind::DirectProbe),
+        ));
+
+        let (parse_outcome, parse_health, parse_failure) = match outcome {
+            CollectionOutcome::Success(count) if *count > 0 => {
+                (ObservationOutcome::Pass, TargetHealth::NotEvaluated, None)
+            }
+            CollectionOutcome::Success(_) => (
+                ObservationOutcome::Unknown,
+                TargetHealth::Unknown,
+                Some(FailureCategory::MeasurementIncomplete),
+            ),
+            CollectionOutcome::Failed
+            | CollectionOutcome::NotFound(_)
+            | CollectionOutcome::PermanentlyFailed(_) => (
+                ObservationOutcome::NotTested,
+                TargetHealth::NotEvaluated,
+                None,
+            ),
+        };
+        events.push(RuntimeObservationEvent::new(
+            SOURCE_EVENT_CONFIG,
+            Some(&source_set),
+            ObservationStage::Parse,
+            parse_outcome,
+            parse_health,
+            parse_failure,
+            Some(EvidenceKind::DirectProbe),
+        ));
+    }
+    write_runtime_observations(events);
+}
+
+fn compatibility_failure_category(reason: &str) -> FailureCategory {
+    if reason.starts_with("unsupported-") || reason.starts_with("incompatible-") {
+        FailureCategory::UnsupportedProtocol
+    } else if reason.starts_with("invalid-") || reason.starts_with("missing-") {
+        FailureCategory::MalformedConfig
+    } else {
+        FailureCategory::ConsumerIncompatible
     }
 }
 
@@ -284,6 +779,478 @@ async fn write_atomic(
     }
 
     Ok(())
+}
+
+fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<String> {
+    let mut sources = sources?.iter().collect::<Vec<_>>();
+    sources.sort_unstable();
+    if sources.is_empty() {
+        return None;
+    }
+    let mut hasher = Blake2b::<U32>::new();
+    for source in sources {
+        hasher.update((source.len() as u64).to_be_bytes());
+        hasher.update(source.as_bytes());
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
+    match transport_probe_key(config)? {
+        TransportProbeKey::Tcp { .. } => Some(ProbeProfile::TransportTcpConnect),
+        TransportProbeKey::Quic { .. } => Some(ProbeProfile::TransportQuicHandshake),
+        TransportProbeKey::WireGuard { .. } => Some(ProbeProfile::TransportWireGuardHandshake),
+    }
+}
+
+const TRANSPORT_TARGET_HEALTH_POOLS: &[&[&str]] = &[
+    &[PRIMARY_TARGET, GOOGLE_GENERATE_204_TARGET],
+    &[STRICT_THROUGHPUT_TARGET, WOBCOM_SPEEDTEST_100MB_TARGET],
+    &[
+        TRUEFILESIZE_SPEEDTEST_100MB_TARGET,
+        CACHEFLY_SPEEDTEST_100MB_TARGET,
+    ],
+    &[PRIMARY_TARGET, CACHEFLY_SPEEDTEST_100MB_TARGET],
+];
+
+#[derive(Clone, Copy)]
+struct TransportObservationContext<'a> {
+    target_health: &'a TargetHealthEvidence,
+    probe_vantage: Option<&'a ProbeVantage>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TransportObservationClassification {
+    outcome: ObservationOutcome,
+    target_health: TargetHealth,
+    attempts: u32,
+    successes: u32,
+    failure_category: Option<FailureCategory>,
+    include_target_health: bool,
+}
+
+fn transport_observation_metric_count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn transport_target_health_pool(run_id: &str) -> &'static [&'static str] {
+    let index = (transport_observation_rank(run_id, "target-health") as usize)
+        % TRANSPORT_TARGET_HEALTH_POOLS.len();
+    TRANSPORT_TARGET_HEALTH_POOLS[index]
+}
+
+fn classify_transport_observation(
+    probe_result: TransportProbeResult,
+    target_health: &TargetHealthEvidence,
+) -> TransportObservationClassification {
+    let include_target_health = target_health.target_count > 0;
+    match probe_result {
+        TransportProbeResult::Pass(_) => {
+            let healthy = target_health.health == TargetHealth::Healthy;
+            TransportObservationClassification {
+                outcome: ObservationOutcome::Pass,
+                target_health: if healthy {
+                    TargetHealth::Healthy
+                } else {
+                    TargetHealth::NotEvaluated
+                },
+                attempts: 1,
+                successes: 1,
+                failure_category: None,
+                include_target_health: healthy && include_target_health,
+            }
+        }
+        TransportProbeResult::Fail(FailureCategory::ConnectionRefused) => {
+            TransportObservationClassification {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::NotEvaluated,
+                attempts: 1,
+                successes: 0,
+                failure_category: Some(FailureCategory::ConnectionRefused),
+                include_target_health: false,
+            }
+        }
+        TransportProbeResult::Fail(category) => match target_health.health {
+            TargetHealth::Healthy => TransportObservationClassification {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::Healthy,
+                attempts: 1,
+                successes: 0,
+                failure_category: Some(category),
+                include_target_health,
+            },
+            TargetHealth::Unavailable => TransportObservationClassification {
+                outcome: ObservationOutcome::TargetUnavailable,
+                target_health: TargetHealth::Unavailable,
+                attempts: 0,
+                successes: 0,
+                failure_category: Some(target_unavailability_failure_category(target_health)),
+                include_target_health,
+            },
+            TargetHealth::Unknown | TargetHealth::NotEvaluated => {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::Unknown,
+                    target_health: target_health.health,
+                    attempts: 1,
+                    successes: 0,
+                    failure_category: Some(category),
+                    include_target_health,
+                }
+            }
+        },
+        TransportProbeResult::Unknown(category) => {
+            if target_health.health == TargetHealth::Unavailable {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::TargetUnavailable,
+                    target_health: TargetHealth::Unavailable,
+                    attempts: 0,
+                    successes: 0,
+                    failure_category: Some(target_unavailability_failure_category(target_health)),
+                    include_target_health,
+                }
+            } else {
+                TransportObservationClassification {
+                    outcome: ObservationOutcome::Unknown,
+                    target_health: target_health.health,
+                    attempts: 1,
+                    successes: 0,
+                    failure_category: Some(category),
+                    include_target_health,
+                }
+            }
+        }
+        TransportProbeResult::NotTested => TransportObservationClassification {
+            outcome: ObservationOutcome::NotTested,
+            target_health: TargetHealth::NotEvaluated,
+            attempts: 0,
+            successes: 0,
+            failure_category: None,
+            include_target_health: false,
+        },
+    }
+}
+
+fn create_transport_observation_record(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    probe_result: TransportProbeResult,
+    context: TransportObservationContext<'_>,
+) -> Result<ObservationRecord, String> {
+    let classification = classify_transport_observation(probe_result, context.target_health);
+    let target_identity = if classification.include_target_health {
+        context.target_health.target_identity.map(|identity| {
+            identity
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+    } else {
+        None
+    };
+    let target_count = classification
+        .include_target_health
+        .then(|| transport_observation_metric_count(context.target_health.target_count));
+    let target_success_count = classification
+        .include_target_health
+        .then(|| transport_observation_metric_count(context.target_health.target_success_count));
+    let evidence_kind = if classification.outcome == ObservationOutcome::NotTested {
+        None
+    } else {
+        Some(EvidenceKind::DirectProbe)
+    };
+    store.create_record_with_metadata(
+        ObservationInput {
+            config,
+            source_identity,
+            target_identity: target_identity.as_deref(),
+            pipeline_version: Some("2"),
+            validator_version: Some(VALIDATOR_VERSION),
+            model_version: None,
+            target_version: None,
+            probe_profile: transport_probe_profile(config),
+            run_id: Some(run_id),
+            observed_at,
+            attempt_index: 0,
+            stage: ObservationStage::TransportReachability,
+            outcome: classification.outcome,
+            target_profile: TargetProfile::None,
+            target_health: classification.target_health,
+            backend: None,
+            failure_category: classification.failure_category,
+            attempts: classification.attempts,
+            successes: classification.successes,
+            median_latency_ms: match probe_result {
+                TransportProbeResult::Pass(latency) => Some(latency as f64),
+                TransportProbeResult::Fail(_)
+                | TransportProbeResult::NotTested
+                | TransportProbeResult::Unknown(_) => None,
+            },
+            jitter_ms: None,
+            throughput_kbps: None,
+            bytes_transferred: None,
+            duration_ms: None,
+        },
+        ObservationMetadata {
+            probe_vantage: context.probe_vantage.cloned(),
+            evidence_kind,
+            target_count,
+            target_success_count,
+            ..ObservationMetadata::default()
+        },
+    )
+}
+
+fn transport_observation_rank(run_id: &str, value: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in run_id.bytes().chain([0]).chain(value.bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn transport_observation_sample_indices(
+    configs: &[String],
+    transport_results: &[TransportProbeResult],
+    source_map: &HashMap<String, HashSet<String>>,
+    run_id: &str,
+    limit: usize,
+) -> Vec<usize> {
+    if configs.len() != transport_results.len() || limit == 0 {
+        return Vec::new();
+    }
+
+    let mut representatives = HashMap::<TransportProbeKey, (u64, usize)>::new();
+    let mut unkeyed_representatives = HashMap::<String, (u64, usize)>::new();
+    for (index, (config, _)) in configs.iter().zip(transport_results).enumerate() {
+        let rank = transport_observation_rank(run_id, config);
+        if let Some(key) = transport_probe_key(config) {
+            if representatives
+                .get(&key)
+                .is_none_or(|(current_rank, _)| rank < *current_rank)
+            {
+                representatives.insert(key, (rank, index));
+            }
+        } else {
+            unkeyed_representatives
+                .entry(config.clone())
+                .or_insert((rank, index));
+        }
+    }
+
+    let mut selected_representatives = representatives.into_values().collect::<Vec<_>>();
+    selected_representatives.extend(unkeyed_representatives.into_values());
+
+    let mut buckets = BTreeMap::<(String, String), Vec<(u64, usize)>>::new();
+    for (rank, index) in selected_representatives {
+        let config = &configs[index];
+        let mut protocol = config_scheme(config);
+        if protocol == "hy2" {
+            protocol = "hysteria2".to_string();
+        }
+        let source = observation_source_identity(source_map.get(config))
+            .unwrap_or_else(|| "unsourced".to_string());
+        buckets
+            .entry((protocol, source))
+            .or_default()
+            .push((rank, index));
+    }
+
+    for candidates in buckets.values_mut() {
+        candidates.sort_unstable();
+    }
+
+    let mut bucket_order = buckets.keys().cloned().collect::<Vec<_>>();
+    bucket_order.sort_unstable_by_key(|(protocol, source)| {
+        (
+            transport_observation_rank(run_id, &format!("{protocol}:{source}")),
+            protocol.clone(),
+            source.clone(),
+        )
+    });
+
+    let mut selected = Vec::with_capacity(limit.min(buckets.values().map(Vec::len).sum::<usize>()));
+    let mut depth = 0usize;
+    loop {
+        let mut found_at_depth = false;
+        for key in &bucket_order {
+            if let Some((_, index)) = buckets
+                .get(key)
+                .and_then(|candidates| candidates.get(depth))
+            {
+                selected.push(*index);
+                if selected.len() == limit {
+                    return selected;
+                }
+                found_at_depth = true;
+            }
+        }
+        if !found_at_depth {
+            break;
+        }
+        depth += 1;
+    }
+
+    selected
+}
+
+fn append_transport_observations(
+    store: &ObservationStore,
+    configs: &[String],
+    transport_results: &[TransportProbeResult],
+    source_map: &HashMap<String, HashSet<String>>,
+    run_id: &str,
+    observed_at: u64,
+    context: TransportObservationContext<'_>,
+) {
+    if configs.len() != transport_results.len() {
+        println!(
+            "[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}",
+            configs.len(),
+            transport_results.len()
+        );
+        return;
+    }
+
+    let selected = transport_observation_sample_indices(
+        configs,
+        transport_results,
+        source_map,
+        run_id,
+        MAX_MAIN_OBSERVATION_CANDIDATES,
+    );
+    println!(
+        "[INFO] [Observation V2] Transport observations sampled across source/protocol groups | selected: {} | population: {}",
+        selected.len(),
+        configs.len()
+    );
+
+    let mut records = Vec::new();
+    let mut rejected = 0usize;
+    let mut first_error = None;
+    for index in selected {
+        let config = &configs[index];
+        let probe_result = &transport_results[index];
+        let source_identity = observation_source_identity(source_map.get(config));
+        match create_transport_observation_record(
+            store,
+            config,
+            source_identity.as_deref(),
+            run_id,
+            observed_at,
+            *probe_result,
+            context,
+        ) {
+            Ok(record) => records.push(record),
+            Err(error) => {
+                rejected += 1;
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+    }
+
+    if rejected > 0 {
+        println!("[WARN] [Observation V2] Rejected {rejected} transport records during normalization | first reason: {}", first_error.unwrap_or_else(|| "unknown normalization error".to_string()));
+    }
+    if records.is_empty() {
+        return;
+    }
+    match store.append(records, observed_at) {
+        Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
+        Err(error) => println!(
+            "[ERROR] [Observation V2] Transport observation append failed | reason: {error}"
+        ),
+    }
+}
+
+async fn write_transport_observations(
+    configs: &[String],
+    transport_results: &[TransportProbeResult],
+    source_map: &HashMap<String, HashSet<String>>,
+) {
+    if configs.len() != transport_results.len() {
+        println!(
+            "[ERROR] [Observation V2] Transport observations skipped | configs: {} | results: {}",
+            configs.len(),
+            transport_results.len()
+        );
+        return;
+    }
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return,
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Transport capture disabled | HMAC store initialization failed: {error}");
+            return;
+        }
+    };
+    let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(error) => {
+            println!("[ERROR] [Observation V2] Transport capture disabled | system clock unavailable: {error}");
+            return;
+        }
+    };
+    let run_id = env::var("GITHUB_RUN_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            let attempt = env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+            format!("{value}_{attempt}")
+        })
+        .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
+    let probe_vantage: Option<ProbeVantage> = None;
+    let target_health_capture_enabled =
+        env::var("PROXYRIFT_OBSERVATION_TARGET_HEALTH").as_deref() == Ok("enabled");
+    let target_health = if target_health_capture_enabled {
+        let target_pool = transport_target_health_pool(&run_id);
+        inspect_target_health(target_pool).await
+    } else {
+        TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        }
+    };
+    if target_health_capture_enabled && target_health.health != TargetHealth::Healthy {
+        println!(
+            "[WARN] [Observation V2] Transport negative labels restricted | independent targets: {} | successful: {} | health: {:?}",
+            target_health.target_count,
+            target_health.target_success_count,
+            target_health.health
+        );
+    }
+
+    append_transport_observations(
+        &store,
+        configs,
+        transport_results,
+        source_map,
+        &run_id,
+        observed_at,
+        TransportObservationContext {
+            target_health: &target_health,
+            probe_vantage: probe_vantage.as_ref(),
+        },
+    );
 }
 
 #[tokio::main]
@@ -581,6 +1548,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let changed_content_sources =
         proxyrift::source_discovery::record_collection_results(&source_health).await?;
+    write_source_health_observations(&source_health);
     let stale_probes_reactivated = stale_probe_sources
         .iter()
         .filter(|source_url| changed_content_sources.contains(*source_url))
@@ -692,16 +1660,91 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut configs = config_sources.keys().cloned().collect::<Vec<_>>();
     configs.sort_unstable();
 
+    let mut compatibility_rejections = HashMap::<String, &'static str>::new();
+    let mut pipeline_events = Vec::with_capacity(
+        configs
+            .len()
+            .min(MAX_MAIN_OBSERVATION_CANDIDATES)
+            .saturating_mul(6),
+    );
+    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        let source_set = config_sources
+            .get(config)
+            .map(|source_indices| {
+                source_indices
+                    .iter()
+                    .filter_map(|index| sources.get(*index).cloned())
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
+        pipeline_events.push(RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::SourceDiscovery,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        ));
+        pipeline_events.push(RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::Parse,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        ));
+
+        let reason = cheap_compatibility_rejection_reason(config);
+        if let Some(reason) = reason {
+            compatibility_rejections.insert(config.clone(), reason);
+        }
+        let (outcome, failure_category) = match reason {
+            Some(reason) => (
+                ObservationOutcome::Fail,
+                Some(compatibility_failure_category(reason)),
+            ),
+            None => (ObservationOutcome::Pass, None),
+        };
+        let mut event = RuntimeObservationEvent::new(
+            config,
+            Some(&source_set),
+            ObservationStage::ProtocolCompatibility,
+            outcome,
+            TargetHealth::NotEvaluated,
+            failure_category,
+            None,
+        );
+        event.backend = Some(observation_backend_for_config(config));
+        pipeline_events.push(event);
+        if reason.is_some() {
+            for stage in [
+                ObservationStage::TransportReachability,
+                ObservationStage::CandidateEligibility,
+                ObservationStage::HttpHandshake,
+            ] {
+                pipeline_events.push(RuntimeObservationEvent::new(
+                    config,
+                    Some(&source_set),
+                    stage,
+                    ObservationOutcome::NotTested,
+                    TargetHealth::NotEvaluated,
+                    None,
+                    None,
+                ));
+            }
+        }
+    }
+    write_runtime_observations(pipeline_events);
+
     let before_cheap_compatibility = configs.len();
     let mut cheap_rejection_records = Vec::<Value>::new();
     configs.retain(|config| {
-        let Some(reason) = cheap_compatibility_rejection_reason(config) else {
+        let Some(reason) = compatibility_rejections.get(config).copied() else {
             return true;
         };
-        let source_count = config_sources
-            .get(config)
-            .map(|sources| sources.len())
-            .unwrap_or(0);
+        let source_count = config_sources.get(config).map(HashSet::len).unwrap_or(0);
         cheap_rejection_records.push(compatibility_rejection_artifact_record(
             config,
             reason,
@@ -816,9 +1859,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_results = test_transport_configs(&configs).await;
+    write_transport_observations(&configs, &transport_results, &named_config_sources).await;
     let reachable_probes = transport_results
         .iter()
-        .filter(|latency| latency.is_some())
+        .filter(|result| matches!(result, TransportProbeResult::Pass(_)))
         .count();
 
     println!(
@@ -828,9 +1872,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let transport_reachable_configs = transport_results
-        .into_iter()
+        .iter()
+        .copied()
         .zip(configs.iter())
-        .filter_map(|(latency, config)| latency.map(|latency| (config.clone(), latency)))
+        .filter_map(|(result, config)| match result {
+            TransportProbeResult::Pass(latency) => Some((config.clone(), latency)),
+            TransportProbeResult::Fail(_)
+            | TransportProbeResult::NotTested
+            | TransportProbeResult::Unknown(_) => None,
+        })
         .collect::<Vec<_>>();
 
     let mut transport_tested_by_source = sources
@@ -865,6 +1915,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     .await?;
 
     if transport_reachable_configs.is_empty() && deferred_transport_candidates.is_empty() {
+        write_runtime_observations(not_tested_runtime_events(
+            &configs,
+            &named_config_sources,
+            ObservationStage::CandidateEligibility,
+        ));
+        write_runtime_observations(not_tested_runtime_events(
+            &configs,
+            &named_config_sources,
+            ObservationStage::HttpHandshake,
+        ));
+        let mut observation_candidate_configs =
+            compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+        observation_candidate_configs.extend(configs.iter().cloned());
+        let mut downstream_not_tested_events = Vec::new();
+        append_light_downstream_not_tested_events(
+            &mut downstream_not_tested_events,
+            &observation_candidate_configs,
+            &HashMap::new(),
+            &HashSet::new(),
+            &named_config_sources,
+        );
+        write_runtime_observations(downstream_not_tested_events);
         println!(
             "[WARN] No usable configs remained after transport-aware reachability and compatibility screening."
         );
@@ -880,6 +1952,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .collect::<Vec<_>>();
     let mut seen_http_candidates = HashSet::with_capacity(http_handshake_candidates.len());
     http_handshake_candidates.retain(|config| seen_http_candidates.insert(dedup_key(config)));
+    let http_candidate_keys = http_handshake_candidates
+        .iter()
+        .map(|config| dedup_key(config))
+        .collect::<HashSet<_>>();
+
+    let mut eligibility_events =
+        Vec::with_capacity(configs.len().min(MAX_MAIN_OBSERVATION_CANDIDATES));
+    for config in configs.iter().take(MAX_MAIN_OBSERVATION_CANDIDATES) {
+        let eligible = http_candidate_is_eligible(config, &http_candidate_keys);
+        let event = RuntimeObservationEvent::new(
+            config,
+            named_config_sources.get(config),
+            ObservationStage::CandidateEligibility,
+            if eligible {
+                ObservationOutcome::Pass
+            } else {
+                ObservationOutcome::NotTested
+            },
+            TargetHealth::NotEvaluated,
+            None,
+            None,
+        );
+        eligibility_events.push(event);
+    }
+    write_runtime_observations(eligibility_events);
 
     let unique_http_probe_count = http_handshake_candidates
         .iter()
@@ -895,8 +1992,133 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         HTTP_HANDSHAKE_MAX_LATENCY_MS
     );
 
-    let (http_probe_results, singbox_http_passed_keys) =
-        test_http_handshakes(&http_handshake_candidates).await?;
+    let http_health_targets = [HTTP_HANDSHAKE_TARGET, HTTP_HANDSHAKE_FALLBACK_TARGET];
+    let (http_target_health, http_probe_results) = tokio::join!(
+        inspect_target_health(&http_health_targets),
+        test_http_handshakes(&http_handshake_candidates),
+    );
+    let http_probe_results = match http_probe_results {
+        Ok((results, passed)) => {
+            let mut events = Vec::with_capacity(
+                http_handshake_candidates
+                    .len()
+                    .min(MAX_MAIN_OBSERVATION_RECORDS),
+            );
+            for config in http_handshake_candidates
+                .iter()
+                .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+            {
+                let metrics = results.get(config).filter(|metrics| {
+                    metrics.successes > 0 && !metrics.successful_targets.is_empty()
+                });
+                let valid_latency_metrics = metrics
+                    .filter(|metrics| metrics.median_ms.is_finite() && metrics.median_ms >= 0.0);
+                let passed = valid_latency_metrics
+                    .is_some_and(|metrics| metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS);
+                let hard_latency_failure = valid_latency_metrics
+                    .is_some_and(|metrics| metrics.median_ms > HTTP_HANDSHAKE_MAX_LATENCY_MS);
+                let classification = classify_http_handshake_observation(
+                    true,
+                    passed,
+                    hard_latency_failure,
+                    &http_target_health,
+                );
+                let mut event = RuntimeObservationEvent::new(
+                    config,
+                    named_config_sources.get(config),
+                    ObservationStage::HttpHandshake,
+                    classification.outcome,
+                    classification.target_health,
+                    classification.failure_category,
+                    Some(EvidenceKind::DirectProbe),
+                );
+                event.backend = Some(observation_backend_for_config(config));
+                event.probe_profile = Some(ProbeProfile::HttpHandshake204);
+                attach_target_health_metadata(&mut event, &http_target_health);
+                if let Some(metrics) = metrics {
+                    let used_fallback = metrics
+                        .successful_targets
+                        .iter()
+                        .any(|target| target.as_str() == HTTP_HANDSHAKE_FALLBACK_TARGET);
+                    event.target_profile = if used_fallback {
+                        TargetProfile::HttpHandshakeFallback
+                    } else {
+                        TargetProfile::HttpHandshakePrimary
+                    };
+                    event.probe_profile = Some(if used_fallback {
+                        ProbeProfile::HttpFallback204
+                    } else {
+                        ProbeProfile::HttpHandshake204
+                    });
+                    event.attempts = u32::try_from(metrics.attempts).unwrap_or(u32::MAX);
+                    event.successes = if classification.outcome == ObservationOutcome::Pass {
+                        u32::try_from(metrics.successes).unwrap_or(u32::MAX)
+                    } else {
+                        0
+                    };
+                    event.median_latency_ms = (metrics.median_ms.is_finite()
+                        && metrics.median_ms >= 0.0)
+                        .then_some(metrics.median_ms);
+                    event.jitter_ms = (metrics.jitter_ms.is_finite() && metrics.jitter_ms >= 0.0)
+                        .then_some(metrics.jitter_ms);
+                }
+                events.push(event);
+            }
+            append_http_handshake_not_tested_events(
+                &mut events,
+                &configs,
+                &http_candidate_keys,
+                &named_config_sources,
+            );
+            (results, passed, events)
+        }
+        Err(_) => {
+            let mut events = http_handshake_candidates
+                .iter()
+                .take(MAX_MAIN_OBSERVATION_CANDIDATES)
+                .map(|config| {
+                    let classification = classify_http_handshake_observation(
+                        true,
+                        false,
+                        false,
+                        &http_target_health,
+                    );
+                    let mut event = RuntimeObservationEvent::new(
+                        config,
+                        named_config_sources.get(config),
+                        ObservationStage::HttpHandshake,
+                        classification.outcome,
+                        classification.target_health,
+                        classification.failure_category,
+                        Some(EvidenceKind::DirectProbe),
+                    );
+                    event.backend = Some(observation_backend_for_config(config));
+                    event.probe_profile = Some(ProbeProfile::HttpHandshake204);
+                    attach_target_health_metadata(&mut event, &http_target_health);
+                    event
+                })
+                .collect::<Vec<_>>();
+            append_http_handshake_not_tested_events(
+                &mut events,
+                &configs,
+                &http_candidate_keys,
+                &named_config_sources,
+            );
+            let mut observation_candidate_configs =
+                compatibility_rejections.keys().cloned().collect::<Vec<_>>();
+            observation_candidate_configs.extend(configs.iter().cloned());
+            append_light_downstream_not_tested_events(
+                &mut events,
+                &observation_candidate_configs,
+                &HashMap::new(),
+                &HashSet::new(),
+                &named_config_sources,
+            );
+            write_runtime_observations(events);
+            return Err("HTTP-handshake validation could not complete".into());
+        }
+    };
+    let (http_probe_results, singbox_http_passed_keys, http_observation_events) = http_probe_results;
     let mut http_latency_by_key = HashMap::<String, u64>::with_capacity(http_probe_results.len());
     for (config, metrics) in &http_probe_results {
         if metrics.median_ms.is_finite() && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS {
@@ -915,6 +2137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .collect::<Vec<_>>();
 
     if ranked_working_configs.is_empty() {
+        write_runtime_observations(http_observation_events);
         println!(
             "[WARN] No configs passed the HTTP handshake reachability check; preserving existing published subscriptions."
         );
@@ -947,6 +2170,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             LightGbmScores::default()
         }
     };
+
+    write_runtime_observations_with_lightgbm(http_observation_events, Some(&light_gbm));
 
     ranked_working_configs.sort_unstable_by(|(config_a, latency_a), (config_b, latency_b)| {
         light_gbm
@@ -1714,6 +2939,7 @@ fn compatibility_rejection_artifact_record(
     })
 }
 
+
 fn write_compatibility_rejection_artifact(records: &[Value]) {
     let directory = env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
     if let Err(error) = std::fs::create_dir_all(&directory) {
@@ -2359,11 +3585,159 @@ mod tests {
         decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
-        wireguard_key, MAX_SOURCE_BYTES,
+        wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
+        ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use std::collections::HashSet;
     use url::Url;
+
+    #[test]
+    fn transport_observation_source_identity_is_order_independent() {
+        let first = HashSet::from([
+            "https://source-a.invalid/feed".to_string(),
+            "https://source-b.invalid/feed".to_string(),
+        ]);
+        let reordered = HashSet::from([
+            "https://source-b.invalid/feed".to_string(),
+            "https://source-a.invalid/feed".to_string(),
+        ]);
+        let changed = HashSet::from([
+            "https://source-a.invalid/feed".to_string(),
+            "https://source-c.invalid/feed".to_string(),
+        ]);
+        assert_eq!(
+            super::observation_source_identity(Some(&first)),
+            super::observation_source_identity(Some(&reordered))
+        );
+        assert_ne!(
+            super::observation_source_identity(Some(&first)),
+            super::observation_source_identity(Some(&changed))
+        );
+        assert_eq!(super::observation_source_identity(None), None);
+        assert_eq!(
+            super::observation_source_identity(Some(&HashSet::new())),
+            None
+        );
+    }
+
+    #[test]
+    fn transport_observation_profiles_match_native_probe_methods() {
+        assert_eq!(
+            super::transport_probe_profile("socks5://example.invalid:1080"),
+            Some(ProbeProfile::TransportTcpConnect)
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "hysteria2://secret@example.invalid:443?sni=example.invalid&alpn=h3"
+            ),
+            Some(ProbeProfile::TransportQuicHandshake)
+        );
+        assert_eq!(
+            super::transport_probe_profile("wg://192.0.2.1:51820?privatekey=a&publickey=b"),
+            Some(ProbeProfile::TransportWireGuardHandshake)
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=tls&type=kcp"
+            ),
+            None
+        );
+        assert_eq!(
+            super::transport_probe_profile(
+                "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=none&type=quic"
+            ),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn deferred_kcp_and_quic_transports_are_not_reported_as_tcp_reachable() {
+        let kcp = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=none&type=kcp";
+        let quic = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?security=none&type=quic";
+
+        assert!(matches!(
+            super::transport_probe_result(kcp).await,
+            TransportProbeResult::NotTested
+        ));
+        assert!(matches!(
+            super::transport_probe_result(quic).await,
+            TransportProbeResult::NotTested
+        ));
+    }
+
+    #[test]
+    fn transport_observations_keep_unknown_distinct_and_redact_proxy_identity() {
+        let key = proxyrift::observation_v2::ObservationKey::from_secret(&"t".repeat(48))
+            .expect("test key should be valid");
+        let store = ObservationStore::with_key(
+            &std::env::temp_dir().join("proxyrift-main-transport-observation.jsonl"),
+            key,
+        )
+        .expect("store should be valid");
+        let config = "socks5://private-user:private-password@proxy-secret.invalid:1080";
+        let source_identity = "a".repeat(64);
+        let not_evaluated_target_health = super::TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let not_evaluated_context = super::TransportObservationContext {
+            target_health: &not_evaluated_target_health,
+            probe_vantage: None,
+        };
+        let pass = super::create_transport_observation_record(
+            &store,
+            config,
+            Some(&source_identity),
+            "transport-observation-test_1",
+            1_800_000_000,
+            TransportProbeResult::Pass(42),
+            not_evaluated_context,
+        )
+        .expect("successful transport observation should be valid");
+        let unknown = super::create_transport_observation_record(
+            &store,
+            config,
+            Some(&source_identity),
+            "transport-observation-test_1",
+            1_800_000_001,
+            TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+            not_evaluated_context,
+        )
+        .expect("unknown transport observation should be valid");
+
+        assert_eq!(pass.stage, ObservationStage::TransportReachability);
+        assert_eq!(pass.probe_profile, Some(ProbeProfile::TransportTcpConnect));
+        assert_eq!(pass.backend, None);
+        assert_eq!(pass.outcome, ObservationOutcome::Pass);
+        assert_eq!(pass.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(unknown.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unknown.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(
+            unknown.failure_category,
+            Some(FailureCategory::MeasurementError)
+        );
+        for record in [pass, unknown] {
+            store.key().verify_record(&record).unwrap();
+            let serialized = serde_json::to_string(&record).unwrap();
+            for secret in [
+                "socks5://",
+                "private-user",
+                "private-password",
+                "proxy-secret.invalid",
+                "source-a.invalid",
+            ] {
+                assert!(!serialized.contains(secret));
+            }
+            assert!(record.source_fingerprint.is_some());
+        }
+    }
 
     #[test]
     fn compatibility_rejection_artifact_redacts_secrets_and_keeps_relevant_fields() {
@@ -2377,6 +3751,7 @@ mod tests {
         assert_eq!(record["fields"]["seed"]["present"], true);
         assert_eq!(record["fields"]["plugin"]["category"], "other");
         assert_eq!(record["source_count"], 2);
+        assert!(record.get("fingerprint").is_none());
         assert!(!serialized.contains("private.example"));
         assert!(!serialized.contains("00000000-0000-0000-0000-000000000001"));
         assert!(!serialized.contains("public-key-value"));
@@ -3528,31 +4903,81 @@ async fn resolve_host_ips(host: &str, port: u16) -> Option<Vec<IpAddr>> {
     Some(ips)
 }
 
-async fn tcp_latency_endpoint(host: &str, port: u16) -> Option<u64> {
-    let addresses = resolve_host_addresses(host, port).await?;
+async fn tcp_latency_addresses(addresses: Vec<SocketAddr>) -> TransportProbeResult {
+    if addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::DnsFailure);
+    }
 
-    let start = Instant::now();
-
-    let probe = stream::iter(addresses)
+    let started = Instant::now();
+    let probes = stream::iter(addresses)
         .map(|address| async move {
             match TcpStream::connect(address).await {
                 Ok(stream) => {
                     drop(stream);
-                    Some(start.elapsed().as_millis() as u64)
+                    Ok(started.elapsed().as_millis() as u64)
                 }
-
-                Err(_) => None,
+                Err(error) => Err(error.kind()),
             }
         })
-        .buffer_unordered(MAX_TCP_ADDRESS_CONCURRENCY)
-        .filter_map(|result| async move { result });
+        .buffer_unordered(MAX_TCP_ADDRESS_CONCURRENCY);
+    futures::pin_mut!(probes);
 
-    futures::pin_mut!(probe);
+    let probe = async {
+        let mut failures = Vec::new();
+        while let Some(result) = probes.next().await {
+            match result {
+                Ok(latency) => return Ok(latency),
+                Err(kind) => failures.push(kind),
+            }
+        }
+        Err(failures)
+    };
 
-    timeout(Duration::from_secs(TCP_TIMEOUT_SECS), probe.next())
-        .await
-        .ok()
-        .flatten()
+    match timeout(Duration::from_secs(TCP_TIMEOUT_SECS), probe).await {
+        Ok(Ok(latency)) => TransportProbeResult::Pass(latency),
+        Ok(Err(failures))
+            if !failures.is_empty()
+                && failures
+                    .iter()
+                    .all(|kind| *kind == std::io::ErrorKind::ConnectionRefused) =>
+        {
+            TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
+        }
+        Ok(Err(failures)) if failures.contains(&std::io::ErrorKind::TimedOut) => {
+            TransportProbeResult::Unknown(FailureCategory::ConnectionTimeout)
+        }
+        Ok(Err(_)) => TransportProbeResult::Unknown(FailureCategory::ProxyConnection),
+        Err(_) => TransportProbeResult::Unknown(FailureCategory::ConnectionTimeout),
+    }
+}
+
+async fn tcp_latency_endpoint(host: &str, port: u16) -> TransportProbeResult {
+    let addresses = match timeout(
+        Duration::from_secs(TCP_TIMEOUT_SECS),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    {
+        Ok(Ok(addresses)) => addresses.collect::<Vec<_>>(),
+        Ok(Err(_)) => return TransportProbeResult::Unknown(FailureCategory::DnsFailure),
+        Err(_) => return TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+    };
+
+    if addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::DnsFailure);
+    }
+
+    let mut seen = HashSet::new();
+    let public_addresses = addresses
+        .into_iter()
+        .filter(|address| is_public_ip(&address.ip()) && seen.insert(*address))
+        .collect::<Vec<_>>();
+
+    if public_addresses.is_empty() {
+        return TransportProbeResult::Unknown(FailureCategory::MeasurementError);
+    }
+
+    tcp_latency_addresses(public_addresses).await
 }
 
 async fn transport_reachable(config: &str) -> bool {
@@ -3641,7 +5066,7 @@ fn transport_probe_key(config: &str) -> Option<TransportProbeKey> {
     }
 }
 
-async fn test_transport_configs(configs: &[String]) -> Vec<Option<u64>> {
+async fn test_transport_configs(configs: &[String]) -> Vec<TransportProbeResult> {
     let mut probe_groups = HashMap::<TransportProbeKey, Vec<usize>>::new();
 
     for (index, config) in configs.iter().enumerate() {
@@ -3661,25 +5086,23 @@ async fn test_transport_configs(configs: &[String]) -> Vec<Option<u64>> {
             let representative = configs[indices[0]].clone();
 
             async move {
-                let latency = transport_latency(&representative).await;
-                (indices, latency)
+                let result = transport_probe_result(&representative).await;
+                (indices, result)
             }
         })
         .buffer_unordered(TEST_CONNECTION_CONCURRENCY)
         .collect::<Vec<_>>()
         .await;
 
-    let mut latencies = vec![None; configs.len()];
+    let mut results = vec![TransportProbeResult::NotTested; configs.len()];
 
-    for (indices, latency) in probe_results {
-        if let Some(latency) = latency {
-            for index in indices {
-                latencies[index] = Some(latency);
-            }
+    for (indices, result) in probe_results {
+        for index in indices {
+            results[index] = result;
         }
     }
 
-    latencies
+    results
 }
 
 fn validation_binary_path(name: &str) -> String {
@@ -4606,21 +6029,33 @@ async fn wireguard_latency(config: &str) -> Option<u64> {
         .flatten()
 }
 
-async fn transport_latency(config: &str) -> Option<u64> {
+async fn transport_probe_result(config: &str) -> TransportProbeResult {
     if is_kcp_transport_config(config) || is_quic_transport_config(config) {
-        return None;
+        return TransportProbeResult::NotTested;
     }
 
     match config_scheme(config).as_str() {
-        "hysteria" | "hysteria2" | "hy2" | "tuic" => quic_latency(config).await,
+        "hysteria" | "hysteria2" | "hy2" | "tuic" => match quic_latency(config).await {
+            Some(latency) => TransportProbeResult::Pass(latency),
+            None => TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+        },
+        "wg" => match wireguard_latency(config).await {
+            Some(latency) => TransportProbeResult::Pass(latency),
+            None => TransportProbeResult::Unknown(FailureCategory::MeasurementError),
+        },
+        _ => match endpoint(config) {
+            Some((host, port)) => tcp_latency_endpoint(&host, port).await,
+            None => TransportProbeResult::NotTested,
+        },
+    }
+}
 
-        "wg" => wireguard_latency(config).await,
-
-        _ => {
-            let (host, port) = endpoint(config)?;
-
-            tcp_latency_endpoint(&host, port).await
-        }
+async fn transport_latency(config: &str) -> Option<u64> {
+    match transport_probe_result(config).await {
+        TransportProbeResult::Pass(latency) => Some(latency),
+        TransportProbeResult::Fail(_)
+        | TransportProbeResult::NotTested
+        | TransportProbeResult::Unknown(_) => None,
     }
 }
 
@@ -4676,6 +6111,527 @@ async fn diagnose_configs(configs: &[String]) {
                 "FAIL"
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod transport_observation_tests {
+    use super::{
+        append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
+        append_transport_observations, classify_http_handshake_observation,
+        classify_transport_observation, dedup_key, http_candidate_is_eligible,
+        tcp_latency_addresses, transport_observation_sample_indices, FailureCategory,
+        HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
+        TransportProbeResult,
+    };
+    use proxyrift::observation_v2::{
+        ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
+        TargetHealth,
+    };
+    use std::collections::{HashMap, HashSet};
+    use std::net::SocketAddr;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn transport_observation_sample_is_endpoint_unique_and_balanced_across_sources_and_protocols() {
+        let mut configs = Vec::new();
+        let mut source_map = HashMap::new();
+        let mut results = Vec::new();
+
+        for index in 0..240 {
+            let group = index % 6;
+            let source = format!("source-{}", group / 2);
+            let config = if group % 2 == 0 {
+                format!("socks5://user:password@node-{index}.example:1080")
+            } else {
+                format!("vless://00000000-0000-0000-0000-{index:012x}@node-{index}.example:443")
+            };
+            source_map.insert(config.clone(), HashSet::from([source]));
+            configs.push(config);
+            results.push(TransportProbeResult::Pass(10));
+        }
+
+        let duplicate_endpoint = "socks5://another-user:another-password@node-0.example:1080";
+        source_map.insert(
+            duplicate_endpoint.to_string(),
+            HashSet::from(["source-0".to_string()]),
+        );
+        configs.push(duplicate_endpoint.to_string());
+        results.push(TransportProbeResult::Pass(11));
+
+        let not_tested_config = "socks5://user:password@not-tested.example:1080".to_string();
+        source_map.insert(
+            not_tested_config.clone(),
+            HashSet::from(["source-0".to_string()]),
+        );
+        configs.push(not_tested_config);
+        results.push(TransportProbeResult::NotTested);
+
+        let selected =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-a", 90);
+        let repeated =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-a", 90);
+        assert_eq!(selected.len(), 90);
+        assert_eq!(selected, repeated);
+
+        let selected_keys = selected
+            .iter()
+            .map(|index| super::transport_probe_key(&configs[*index]).unwrap())
+            .collect::<HashSet<_>>();
+        assert_eq!(selected_keys.len(), selected.len());
+
+        let mut groups = HashMap::<(String, String), usize>::new();
+        for index in &selected {
+            let config = &configs[*index];
+            let mut protocol = super::config_scheme(config);
+            if protocol == "hy2" {
+                protocol = "hysteria2".to_string();
+            }
+            let source = super::observation_source_identity(source_map.get(config)).unwrap();
+            *groups.entry((protocol, source)).or_default() += 1;
+        }
+        assert_eq!(groups.len(), 6);
+        assert!(groups.values().all(|count| *count == 15));
+
+        let next_run =
+            transport_observation_sample_indices(&configs, &results, &source_map, "run-b", 90);
+        assert_ne!(selected, next_run);
+    }
+
+    #[test]
+    fn http_rejected_candidates_have_explicit_not_tested_light_stages() {
+        let config = "socks5://user:password@example.invalid:1080#label".to_string();
+        let configs = vec![config.clone()];
+        let mut events = Vec::new();
+
+        append_light_downstream_not_tested_events(
+            &mut events,
+            &configs,
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+        );
+
+        let expected = [
+            ObservationStage::LightConsumerCompatibility,
+            ObservationStage::LightPrecheck,
+            ObservationStage::StrictValidation,
+            ObservationStage::Stability1MiB,
+            ObservationStage::SustainedStream9MiB,
+            ObservationStage::Reconnect,
+            ObservationStage::PublicationEligibility,
+        ];
+        assert_eq!(events.len(), expected.len());
+        for (event, stage) in events.iter().zip(expected) {
+            assert_eq!(event.config, config);
+            assert_eq!(event.stage, stage);
+            assert_eq!(event.outcome, ObservationOutcome::NotTested);
+            assert_eq!(event.target_health, TargetHealth::NotEvaluated);
+            assert_eq!(event.attempts, 0);
+            assert_eq!(event.successes, 0);
+            assert_eq!(event.failure_category, None);
+            assert_eq!(event.evidence_kind, None);
+        }
+    }
+
+    #[test]
+    fn deferred_transport_candidates_remain_eligible_for_http_handshake() {
+        let deferred = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=quic";
+        let rejected = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=quic";
+        let http_candidate_keys = HashSet::from([dedup_key(deferred)]);
+        assert!(http_candidate_is_eligible(deferred, &http_candidate_keys));
+        assert!(!http_candidate_is_eligible(rejected, &http_candidate_keys));
+    }
+
+    #[test]
+    fn candidates_not_sent_to_http_handshake_get_not_tested_records() {
+        let attempted = "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?type=tcp";
+        let skipped = "vless://00000000-0000-0000-0000-000000000002@example.invalid:443?type=tcp";
+        let configs = vec![attempted.to_string(), skipped.to_string()];
+        let http_candidate_keys = HashSet::from([dedup_key(attempted)]);
+        let mut events = Vec::<RuntimeObservationEvent>::new();
+
+        append_http_handshake_not_tested_events(
+            &mut events,
+            &configs,
+            &http_candidate_keys,
+            &HashMap::new(),
+        );
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].config, skipped);
+        assert_eq!(events[0].stage, ObservationStage::HttpHandshake);
+        assert_eq!(events[0].outcome, ObservationOutcome::NotTested);
+        assert_eq!(events[0].target_health, TargetHealth::NotEvaluated);
+        assert_eq!(events[0].attempts, 0);
+        assert_eq!(events[0].successes, 0);
+        assert_eq!(events[0].failure_category, None);
+        assert_eq!(events[0].evidence_kind, None);
+    }
+
+    #[test]
+    fn http_handshake_outcomes_keep_candidate_and_target_failures_distinct() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 1,
+            target_identity: None,
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 1,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        assert_eq!(
+            classify_http_handshake_observation(true, true, false, &unavailable),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Pass,
+                target_health: TargetHealth::NotEvaluated,
+                failure_category: None,
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(false, false, false, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::NotTested,
+                target_health: TargetHealth::NotEvaluated,
+                failure_category: None,
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, false, &unavailable),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::TargetUnavailable,
+                target_health: TargetHealth::Unavailable,
+                failure_category: Some(FailureCategory::TargetUnavailable),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, true, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Fail,
+                target_health: TargetHealth::Healthy,
+                failure_category: Some(FailureCategory::HardValidationFailed),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, false, &healthy),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Unknown,
+                target_health: TargetHealth::Healthy,
+                failure_category: Some(FailureCategory::MeasurementIncomplete),
+            }
+        );
+        assert_eq!(
+            classify_http_handshake_observation(true, false, false, &unknown),
+            HttpHandshakeObservation {
+                outcome: ObservationOutcome::Unknown,
+                target_health: TargetHealth::Unknown,
+                failure_category: Some(FailureCategory::MeasurementError),
+            }
+        );
+    }
+
+    #[test]
+    fn transport_negative_labels_require_healthy_independent_targets() {
+        let healthy = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([7; 32]),
+        };
+        let unavailable = TargetHealthEvidence {
+            health: TargetHealth::Unavailable,
+            target_count: 2,
+            target_success_count: 0,
+            unavailable_count: 2,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([8; 32]),
+        };
+        let unknown = TargetHealthEvidence {
+            health: TargetHealth::Unknown,
+            target_count: 2,
+            target_success_count: 1,
+            unavailable_count: 0,
+            unknown_count: 1,
+            rate_limited_count: 0,
+            target_identity: Some([9; 32]),
+        };
+        let not_evaluated = TargetHealthEvidence {
+            health: TargetHealth::NotEvaluated,
+            target_count: 0,
+            target_success_count: 0,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        };
+
+        let confirmed = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &healthy,
+        );
+        assert_eq!(confirmed.outcome, ObservationOutcome::Fail);
+        assert_eq!(confirmed.target_health, TargetHealth::Healthy);
+
+        let outage = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &unavailable,
+        );
+        assert_eq!(outage.outcome, ObservationOutcome::TargetUnavailable);
+        assert_eq!(outage.target_health, TargetHealth::Unavailable);
+
+        let ambiguous = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &unknown,
+        );
+        assert_eq!(ambiguous.outcome, ObservationOutcome::Unknown);
+        assert_eq!(ambiguous.target_health, TargetHealth::Unknown);
+
+        let unprobed = classify_transport_observation(
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            &not_evaluated,
+        );
+        assert_eq!(unprobed.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unprobed.target_health, TargetHealth::NotEvaluated);
+    }
+
+    #[test]
+    fn transport_target_health_pool_is_deterministic_and_rotates_across_runs() {
+        let run_ids = [
+            "51318789012_1",
+            "51318810869_1",
+            "51331065744_1",
+            "51401475995_1",
+        ];
+        let pools = run_ids
+            .iter()
+            .map(|run_id| {
+                let pool = super::transport_target_health_pool(run_id);
+                assert_eq!(pool.len(), 2);
+                assert_ne!(pool[0], pool[1]);
+                pool.join("|")
+            })
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            super::transport_target_health_pool("51401475995_1"),
+            super::transport_target_health_pool("51401475995_1")
+        );
+        assert!(pools.len() >= 3);
+    }
+
+    #[tokio::test]
+    async fn transport_observations_preserve_pass_fail_unknown_and_not_tested() {
+        let controlled_artifact =
+            std::env::var_os("PROXYRIFT_TRANSPORT_OBSERVATION_TEST_ARTIFACT").map(PathBuf::from);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = controlled_artifact
+            .as_ref()
+            .map(|path| path.with_extension("store"))
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!(
+                    "proxyrift-transport-observation-v2-{}-{nonce}.jsonl",
+                    std::process::id()
+                ))
+            });
+        let key =
+            ObservationKey::from_secret(&"transport-observation-test-key-".repeat(2)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pass_address = listener.local_addr().unwrap();
+        let accept_task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let pass_result = tcp_latency_addresses(vec![pass_address]).await;
+        accept_task.await.unwrap();
+        assert!(matches!(pass_result, TransportProbeResult::Pass(_)));
+
+        let refused_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused_address: SocketAddr = refused_listener.local_addr().unwrap();
+        drop(refused_listener);
+        let refused_result = tcp_latency_addresses(vec![refused_address]).await;
+        assert_eq!(
+            refused_result,
+            TransportProbeResult::Fail(FailureCategory::ConnectionRefused)
+        );
+
+        let configs = vec![
+            format!(
+                "socks5://private-user:private-password@127.0.0.1:{}#private-label",
+                pass_address.port()
+            ),
+            format!(
+                "socks5://failed-user:failed-password@127.0.0.1:{}#failed-label",
+                refused_address.port()
+            ),
+            "socks5://unknown-user:unknown-password@does-not-resolve.invalid:1080#unknown-label"
+                .to_string(),
+            "socks5://timeout-user:timeout-password@timeout.example:1080#timeout-label".to_string(),
+            "vless://00000000-0000-0000-0000-000000000001@not-tested.invalid:443?type=kcp"
+                .to_string(),
+        ];
+        let results = vec![
+            pass_result,
+            refused_result,
+            TransportProbeResult::Unknown(FailureCategory::DnsFailure),
+            TransportProbeResult::Fail(FailureCategory::ConnectionTimeout),
+            TransportProbeResult::NotTested,
+        ];
+        let healthy_target = TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: Some([5; 32]),
+        };
+        let healthy_context = super::TransportObservationContext {
+            target_health: &healthy_target,
+            probe_vantage: None,
+        };
+        append_transport_observations(
+            &store,
+            &configs,
+            &results,
+            &HashMap::new(),
+            "transport-observation-test-run",
+            now,
+            healthy_context,
+        );
+
+        let records = store.read(now).unwrap();
+        assert_eq!(records.len(), 5);
+        assert!(records
+            .iter()
+            .all(|record| record.stage == ObservationStage::TransportReachability));
+        assert!(records.iter().all(|record| record.backend.is_none()));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::Pass
+                && record.probe_profile == Some(ProbeProfile::TransportTcpConnect)
+                && record.median_latency_ms.is_some()
+        }));
+        assert!(records.iter().any(|record| {
+            record.outcome == ObservationOutcome::Fail
+                && record.failure_category == Some(FailureCategory::ConnectionRefused)
+                && record.attempts == 1
+                && record.successes == 0
+        }));
+        let pass_record = records
+            .iter()
+            .find(|record| record.outcome == ObservationOutcome::Pass)
+            .unwrap();
+        assert_eq!(pass_record.target_health, TargetHealth::Healthy);
+        assert_eq!(pass_record.target_count, Some(2));
+        assert_eq!(pass_record.target_success_count, Some(2));
+        assert!(pass_record.target_fingerprint.is_some());
+
+        let timeout_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::ConnectionTimeout))
+            .unwrap();
+        assert_eq!(timeout_record.outcome, ObservationOutcome::Fail);
+        assert_eq!(timeout_record.target_health, TargetHealth::Healthy);
+        assert_eq!(timeout_record.target_count, Some(2));
+        assert_eq!(timeout_record.successes, 0);
+
+        let unknown_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::DnsFailure))
+            .unwrap();
+        assert_eq!(unknown_record.outcome, ObservationOutcome::Unknown);
+        assert_eq!(unknown_record.target_health, TargetHealth::Healthy);
+        assert!(unknown_record.target_fingerprint.is_some());
+
+        let refused_record = records
+            .iter()
+            .find(|record| record.failure_category == Some(FailureCategory::ConnectionRefused))
+            .unwrap();
+        assert_eq!(refused_record.outcome, ObservationOutcome::Fail);
+        assert_eq!(refused_record.target_health, TargetHealth::NotEvaluated);
+
+        let not_tested_record = records
+            .iter()
+            .find(|record| record.outcome == ObservationOutcome::NotTested)
+            .unwrap();
+        assert_eq!(not_tested_record.target_health, TargetHealth::NotEvaluated);
+        assert_eq!(not_tested_record.attempts, 0);
+        assert_eq!(not_tested_record.failure_category, None);
+
+        let serialized = serde_json::to_string(&records).unwrap();
+        let stored = std::fs::read_to_string(store.path()).unwrap();
+        for secret in [
+            "socks5://",
+            "private-user",
+            "private-password",
+            "private-label",
+            "failed-user",
+            "failed-password",
+            "failed-label",
+            "unknown-user",
+            "unknown-password",
+            "timeout-password",
+            "timeout-label",
+            "not-tested.invalid",
+        ] {
+            assert!(!serialized.contains(secret));
+            assert!(!stored.contains(secret));
+        }
+
+        if let Some(path) = controlled_artifact.as_ref() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::copy(store.path(), path).unwrap();
+            let artifact = std::fs::read_to_string(path).unwrap();
+            assert_eq!(artifact, stored);
+            for secret in [
+                "socks5://",
+                "private-password",
+                "failed-password",
+                "unknown-password",
+            ] {
+                assert!(!artifact.contains(secret));
+            }
+        }
+
+        let lock_path = store.path().with_file_name(format!(
+            "{}.lock",
+            store.path().file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_file(store.path());
+        let _ = std::fs::remove_file(lock_path);
     }
 }
 
@@ -4874,5 +6830,44 @@ mod stale_probe_budget_tests {
         assert!(forward
             .values()
             .all(|(_, sources)| sources.iter().all(|source| *source != 3)));
+    }
+}
+
+#[cfg(test)]
+mod runtime_observation_evidence_tests {
+    use super::{
+        EvidenceKind, ObservationOutcome, ObservationStage, RuntimeObservationEvent, TargetHealth,
+    };
+    use std::collections::HashSet;
+
+    #[test]
+    fn static_classification_stages_do_not_claim_probe_evidence() {
+        let sources = HashSet::new();
+        for stage in [
+            ObservationStage::ProtocolCompatibility,
+            ObservationStage::CandidateEligibility,
+        ] {
+            let event = RuntimeObservationEvent::new(
+                "socks5://node.example:1080",
+                Some(&sources),
+                stage,
+                ObservationOutcome::Pass,
+                TargetHealth::NotEvaluated,
+                None,
+                Some(EvidenceKind::DerivedSelection),
+            );
+            assert_eq!(event.evidence_kind, None);
+        }
+
+        let transport = RuntimeObservationEvent::new(
+            "socks5://node.example:1080",
+            Some(&sources),
+            ObservationStage::TransportReachability,
+            ObservationOutcome::Pass,
+            TargetHealth::NotEvaluated,
+            None,
+            Some(EvidenceKind::DirectProbe),
+        );
+        assert_eq!(transport.evidence_kind, Some(EvidenceKind::DirectProbe));
     }
 }
