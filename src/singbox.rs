@@ -2955,8 +2955,7 @@ mod tests {
         let multi_error = singbox_outbound(multi).expect_err("gRPC multi mode is Xray-only");
         assert!(multi_error.contains("gRPC multiMode unsupported"));
 
-        let authority_error =
-            singbox_outbound(authority).expect_err("gRPC authority is Xray-only");
+        let authority_error = singbox_outbound(authority).expect_err("gRPC authority is Xray-only");
         assert!(authority_error.contains("gRPC authority unsupported"));
     }
 
