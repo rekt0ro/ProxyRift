@@ -2407,6 +2407,11 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 
 - Changes are limited to `src/observation_v2.rs`, `scripts/update/sync_observation_v2.py`, their focused tests, and this test-only handoff. No workflow ordering, ML feature/threshold/label logic, candidate selection, ranking, quota, publication, or production scheduler behavior is changed.
 - Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only. Phase 5 remains NOT STARTED. The all-phases deployment freeze remains active. `main` and production subscription outputs are untouched.
-- The local environment does not have the pinned Rust toolchain or Cargo, so Rust formatting/tests/Clippy cannot be run locally. Exact-SHA functional CI remains the authoritative Rust validation gate for this commit.
+#### Exact code verification
 
-**Handoff decision:** The 60,000-record eviction bottleneck is corrected on test with capacity sized above the 24-hour Stability horizon and a visible eviction warning. The seven-day age and artifact policies remain intact. Phase 4 still requires representative negative labels, independent holdouts, calibrated improvement over baselines, and mature time-aware Stability evidence before acceptance.
+- Final retention implementation commit on test: `d6c71e05e6b7b8f5979308ddbecce6fd48fdf268`, with GitHub-verified signature.
+- Exact-SHA functional CI run `51581765705` completed successfully: all 57 steps passed, including all Python tests, Cargo.lock verification, Ruby/shell/workflow checks, consumer-contract fixtures, `cargo fmt --all -- --check`, `cargo test --release --all-targets`, ML Intelligence V2 no-data fallback, `cargo clippy --release --all-targets -- -D warnings`, whitespace, and clean-worktree verification.
+- Clippy initially identified constant-value assertions in the new capacity test. They were moved to a compile-time assertion; no lint suppression or `allow` attribute was added.
+- The local environment still has no Cargo/Rust toolchain, so local Rust format/tests/Clippy were unavailable. The exact-SHA functional CI above is the validation result for the final signed source tree.
+
+**Handoff decision:** The 60,000-record eviction bottleneck is corrected on test with capacity sized above the 24-hour Stability horizon and a visible eviction warning. The seven-day age and artifact policies remain intact. Exact-SHA functional CI is green on the final signed source tree. Phase 4 still requires representative negative labels, independent holdouts, calibrated improvement over baselines, and mature time-aware Stability evidence before acceptance.
