@@ -2477,7 +2477,7 @@ async fn run_transfer_gate_consumer(
         if let Some(publishable_count) = reached_publication_count {
             proxyrift::emit_log_if!(
                 !proxyrift::compact_logs_enabled();
-                "[INFO] [Light] Publication target reached ({publishable_count}/{selection_limit}); stopping further transfer validation"
+                "[INFO] [Light] Configured publication cap reached ({publishable_count}/{selection_limit}); stopping further transfer validation"
             );
             publication_target_reached.store(true, Ordering::Relaxed);
             transfer_done.store(true, Ordering::Relaxed);
@@ -4499,9 +4499,10 @@ async fn main() -> Result<(), String> {
         );
     } else if selected.len() < selection_limit {
         println!(
-            "[WARN] Light target not met: {} of {} configs selected. Publishable after freshness policy: {}; 9 MiB sustained passed: {} of {} tested. Selection caps rejected {} by endpoint and {} by family.",
+            "[INFO] [Light capacity] Published {}/{} max | Unused capacity: {} | Eligible after freshness policy: {} | 9 MiB sustained passed: {}/{} | Endpoint/family cap exclusions: {}/{}",
             selected.len(),
             selection_limit,
+            selection_limit.saturating_sub(selected.len()),
             transfer_selected,
             stream_selected,
             stream_tested.len(),
@@ -4544,12 +4545,13 @@ async fn main() -> Result<(), String> {
     );
     if selected.len() < selection_limit {
         println!(
-            "[INFO] [Light feasibility] Target: {} | Reachability: {} | 1 MiB stability: {} | 9 MiB sustained: {} | Selected after freshness policy: {} | Shortfall: {}",
-            selection_limit,
+            "[INFO] [Light funnel] Reachability-selectable: {} | 1 MiB stability-selectable: {} | 9 MiB sustained-selectable: {} | Final-selectable: {} | Published: {}/{} max | Unused capacity: {}",
             strict_selectable,
             stability_selectable,
             transfer_selectable,
+            stream_selectable,
             selected.len(),
+            selection_limit,
             selection_limit.saturating_sub(selected.len())
         );
     }
