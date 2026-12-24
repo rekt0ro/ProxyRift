@@ -1440,14 +1440,8 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
             .filter(|base| {
                 base.candidate_fingerprint == reconnect.candidate_fingerprint
                     && base.source_fingerprint.as_deref() == Some(source)
-                    && base
-                        .run_id
-                        .as_deref()
-                        .map(workflow_run_group_id)
-                        != reconnect
-                            .run_id
-                            .as_deref()
-                            .map(workflow_run_group_id)
+                    && base.run_id.as_deref().map(workflow_run_group_id)
+                        != reconnect.run_id.as_deref().map(workflow_run_group_id)
                     && reconnect.observed_at > base.observed_at
                     && (STABILITY_MIN_DELAY_SECONDS..=STABILITY_MAX_DELAY_SECONDS)
                         .contains(&(reconnect.observed_at - base.observed_at))
@@ -1464,9 +1458,7 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
 
         candidates.insert(base.candidate_fingerprint.clone());
         sources.insert(source.to_string());
-        runs.insert(
-            workflow_run_group_id(base.run_id.as_deref().unwrap_or_default()).to_string(),
-        );
+        runs.insert(workflow_run_group_id(base.run_id.as_deref().unwrap_or_default()).to_string());
         runs.insert(
             workflow_run_group_id(reconnect.run_id.as_deref().unwrap_or_default()).to_string(),
         );
@@ -3096,8 +3088,7 @@ mod tests {
             true,
             None,
         );
-        let (samples, audit) =
-            super::build_stability_samples(&[base, reconnect], now + 30 * 60);
+        let (samples, audit) = super::build_stability_samples(&[base, reconnect], now + 30 * 60);
         assert!(samples.is_empty());
         assert_eq!(
             audit.excluded.get("no_matching_cross_run_elapsed_window"),
