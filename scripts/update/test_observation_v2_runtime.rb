@@ -117,17 +117,19 @@ abort "Observation-only mode must not have repository write or status permission
   observe.dig("permissions", "contents") == "read" &&
     observe.dig("permissions", "actions") == "write" &&
     !observe.dig("permissions").key?("statuses")
-abort "Observation-only mode must restore history, collect bases, run delayed Stability follow-ups, then build Light" unless
+abort "Observation-only mode must restore history, collect bases, build Light measurements, then record delayed Stability follow-ups before ML evaluation" unless
   observe_restore &&
     observe_collector &&
-    observe_followup &&
     observe_light &&
+    observe_followup &&
+    observe_evaluator &&
     observe_restore.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}" &&
     observe_restore["continue-on-error"] == true &&
     observe_steps.index(observe_restore) < observe_steps.index(observe_collector) &&
-    observe_steps.index(observe_collector) < observe_steps.index(observe_followup) &&
-    observe_steps.index(observe_followup) < observe_steps.index(observe_light)
-abort "Observation-only Stability follow-up must use the dedicated pre-build CLI mode and candidate pool" unless
+    observe_steps.index(observe_collector) < observe_steps.index(observe_light) &&
+    observe_steps.index(observe_light) < observe_steps.index(observe_followup) &&
+    observe_steps.index(observe_followup) < observe_steps.index(observe_evaluator)
+abort "Observation-only Stability follow-up must use the dedicated delayed CLI mode and candidate pool" unless
   observe_followup.fetch("run", "").include?("--stability-followup-only") &&
     observe_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
     observe_followup.fetch("run", "").include?("--singbox") &&
