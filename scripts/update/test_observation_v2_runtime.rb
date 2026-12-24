@@ -72,7 +72,7 @@ abort "Observation V2 restore must use the allowlisted branch and scoped artifac
     restore_observations["continue-on-error"] == true
 abort "Production collector must receive the signed-observation key and independent target-health switch" unless
   collect_transport &&
-    collect_transport.dig("run", "").include?("./target/release/ProxyRift") &&
+    collect_transport.fetch("run", "").include?("./target/release/ProxyRift") &&
     collect_transport.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
     collect_transport.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
     collect_transport.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
