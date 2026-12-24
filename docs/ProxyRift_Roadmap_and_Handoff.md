@@ -994,7 +994,7 @@ After updating the file, fetch it back from `test`, verify the full content and 
 - Phase 1 — COMPLETE / ACCEPTED on 2026-12-21. Section 14.12 is authoritative. Observation V2 schema/storage, HMAC identities, five distinct outcomes, privacy/data-quality checks, runtime stage recording, and the success-only backward-compatible historical-speed adapter were accepted. This acceptance does not prove that the production HMAC secret is provisioned or authorize production activation.
 - Phase 2 — COMPLETE / ACCEPTED on 2026-12-21 for its controlled implementation and regression-acceptance scope. Section 14.15 is authoritative. The acceptance covers target-health quorum, typed per-attempt evidence, bounded concurrency/retry/resource behavior, supported transport-specific probes, and controlled repeatability/failure-classification fixtures. It is not a production-population benchmark and does not authorize deployment.
 - Phase 3 — COMPLETE / ACCEPTED on 2026-12-22. Section 14.26 is authoritative. The existing Light selection minimum is 50; 200 is a target/cap, not an acceptance floor. The source-discovery, lifecycle, attribution, and measured-yield evidence met the master Phase 3 gate.
-- Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus now contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Section 14.34 is the latest Phase 4 evidence and readiness-reporting update. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
+- Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Section 14.35 is the latest Phase 4 engineering and verification evidence. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
 - Phase 5 — NOT STARTED. It remains gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate passes.
 - Phases 6–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
 - The all-phases deployment freeze remains ACTIVE. All nine phase gates (0–8) must independently pass and the final Phase 8 report must be recorded before any roadmap implementation or workflow change is promoted to main. Routine main subscription/state refreshes remain production operations and do not count as promotion.
@@ -2346,3 +2346,41 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Cargo.lock still contains Tokio 1.54.2 and Serde 1.0.229; current crates.io releases are Tokio 1.55.0 and Serde 1.0.230. The local runtime has no Cargo/Rust toolchain and cannot reach the package network. Do not hand-edit Cargo.lock; regenerate it with Cargo in a supported environment and validate the resulting full lockfile before merging this separate maintenance update.
 
 **Handoff decision:** Phases 0–3 are accepted as recorded in their authoritative evidence sections. Phase 4 remains in progress and shadow-only. The live corpus proves that Observation V2 and the time-aware follow-up path are operating, but no ML model is ready for acceptance. The readiness-reporting update is on test and awaits exact-SHA functional CI plus a schema-4 observation-only report. Main and production subscription outputs remain untouched.
+
+
+### 14.35 Observation V2 stage-order regression, isolated Stability batches, and workflow-level ML holdouts — 2026-12-24
+
+#### Confirmed root cause
+
+- The observation-only workflow originally ran delayed Stability follow-ups before the Light validation builder. Both operations wrote records for the same candidate/source using the same Observation V2 run_id.
+- The follow-up writer appended Reconnect first. The later Light builder then attempted to append earlier pipeline stages (LightPrecheck, StrictValidation, Stability1MiB, and SustainedStream9MiB) into that same candidate/source/run stage-transition group.
+- Observation V2 correctly rejected this non-monotonic sequence with "stage order regressed within a candidate attempt". The identical append failure was found in the logs for all eight overnight runs: 51469553535, 51479036340, 51488197514, 51497162794, 51505936738, 51514526610, 51523297424, and 51532464599. The strict shadow sample ran, but the rejected append meant its current Light-stage evidence was not persisted. The existing legacy Light-training fallback remained in place; old signed records were not rewritten.
+- Moving the reconnect step after the Light builder was rejected because the Light builder already writes PublicationEligibility, so a later Reconnect under the same run grouping would create the inverse stage-order regression.
+
+#### Corrected Observation V2 and ML design on test
+
+- The observation-only workflow retains the safe sequence: restore signed history → collect transport evidence → run delayed Stability follow-ups → build Light validation measurements → evaluate ML Intelligence V2.
+- The delayed Stability writer appends a bounded _stability_followup suffix to the GitHub workflow run/attempt ID. This creates a separate logical Observation V2 stage-transition group while retaining the parent workflow ID in the value.
+- ML does not treat the suffix as a second workflow execution. workflow_run_group_id normalizes the logical sub-batch to its parent workflow for unique-run accounting, cross-partition overlap detection/exclusion, holdout run-disjointness, and same-workflow Stability base/reconnect matching.
+- A Stability reconnect from the same GitHub workflow as its base 9 MiB measurement is therefore not a valid cross-run label, even though its Observation V2 logical batch ID is suffixed. The elapsed-time window and direct-probe/healthy-target/no-intervening-disruption requirements remain unchanged.
+- This prevents both failure modes: Reconnect no longer collides with the primary Light pipeline's monotonic stage sequence, and the extra logical ID cannot leak one physical workflow into multiple ML holdout partitions or manufacture a cross-run Stability label.
+- The suffix has explicit length/character validation. Regression tests cover valid/invalid suffixes, same-workflow reconnect rejection, and a shared parent workflow appearing through both base and suffixed reconnect records; the split must exclude overlap and preserve pairwise run disjointness.
+- Existing ML thresholds, model/feature versions, elapsed-time feature, classifier/regressor behavior, label semantics, and shadow_only restrictions are unchanged. No ranking, eligibility, quota, validation, or publication behavior is enabled by this fix.
+
+#### Exact code verification
+
+- Final source/workflow branch head at this verification: 3a2660a16764bd6fbd4eec7a5318f69200723644 on test.
+- Exact-SHA functional CI run 51552902438 completed successfully: all 57 steps passed, including Ruby source syntax and workflow wiring, Python tests, shell/YAML validation, cargo fmt --all -- --check, cargo test --release --all-targets, ML Intelligence V2 no-data fallback smoke test, Clippy, whitespace check, and clean worktree verification.
+- Changed implementation/test paths carried by the Phase 4 work include .github/workflows/update.yml, .github/workflows/validate.yml, scripts/update/test_observation_v2_runtime.rb, src/bin/polish_light.rs, and src/ml_intelligence_v2.rs. This was test-only; main remains at 40a0adc544621c0b1b344f033be9b58e838fb2dd at the handoff check.
+- The previous in-flight observation-only run 51545140068 used the pre-fix code SHA 3581d4c08c6c1f20965c22f3748b21fda904a30c; it is not evidence that the isolated-batch fix ran live. The first subsequent observation-only run on the fixed source SHA must be checked for a successful Light append, no stage-order regression, and a schema-4 ML report containing per-task readiness diagnostics.
+- The existing hourly production main scheduler and production subscription outputs were not changed. The next verification must come from the normal test-only observation schedule; do not infer runtime success from CI alone.
+
+#### Phase gate and next actions
+
+1. Inspect the first observation-only artifact generated from this fixed source line. Confirm the Light-stage records persist alongside the separately grouped Reconnect records, without a stage-order error.
+2. Confirm the schema-4 ML artifact still reports the same readiness statuses for the same evidence; inspect the new blocking reasons and normalized workflow/run coverage.
+3. Continue collecting independent negative direct-probe labels, strict-stage coverage, distinct runs, candidate/source/target/endpoint-disjoint holdouts, and mature time-aware Stability outcomes. Unknown, NotTested, target outages, skipped jobs, and ambiguous attempts must never be converted into proxy-failure labels.
+4. Keep Phase 4 IN PROGRESS / NOT ACCEPTED / shadow-only until representative repeated chronological and candidate-group holdouts, calibrated improvement over matched baselines, subgroup coverage, mature Stability labels, and a reviewed activation/fallback policy are all demonstrated.
+5. Phase 5 remains NOT STARTED until formal Phase 4 acceptance. The all-phases deployment freeze remains active.
+
+**Handoff decision:** The stage-order persistence defect and the potential ML workflow-run leakage introduced by isolated Stability sub-batches are fixed on test and exact-SHA CI is green. Live execution of the fix still awaits the next scheduled observation-only run. Phases 0–3 remain accepted; Phase 4 remains in progress and shadow-only; Phase 5 has not started. Main and production subscription outputs remain untouched.
