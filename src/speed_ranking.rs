@@ -1461,8 +1461,9 @@ fn structural_vector(
 #[cfg(test)]
 mod tests {
     use super::{
-        candidate_fingerprint, feature_signature, speed_features_for_observation,
-        fit_speed_regression_model, predict_speed_regression, speed_history_by_key, speed_ranking_score, top_quintile_speed_lift, SpeedRankingScores,
+        build_speed_training_features, candidate_fingerprint, evaluate_speed_regressor, feature_signature,
+        fit_speed_regression_model, predict_speed_regression, speed_features_for_observation,
+        speed_history_by_key, speed_ranking_score, top_quintile_speed_lift, SpeedRankingScores,
         SpeedObservation, DEFAULT_SCORE, SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
     };
     use serde_json::Value;
@@ -1513,6 +1514,46 @@ mod tests {
         .expect("valid candidates should be scored");
         assert!(predictions[0].is_finite());
         assert!(predictions[1] > predictions[0]);
+    }
+
+    #[test]
+    fn speed_model_promotes_after_unseen_candidate_holdout_passes() {
+        let observations = (0..100)
+            .map(|index| {
+                let feature = index as f64 / 99.0;
+                let mut structural = vec![0.0; STRUCTURAL_FEATURE_COUNT];
+                structural[0] = feature;
+                SpeedObservation {
+                    observed_at: 1_800_000_000 + (index / 10) as u64 * 60,
+                    fingerprint: format!("candidate-{index}"),
+                    family: format!("family-{index}"),
+                    structural,
+                    speed_kbps: (5.0 + 1.5 * feature).exp(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let features = build_speed_training_features(&observations, 10_000.0_f64.ln());
+        let (accepted, report) =
+            evaluate_speed_regressor(&observations, &features, 1_800_001_000);
+
+        assert!(accepted, "representative unseen candidates should qualify: {report}");
+        assert_eq!(report["train_rows"].as_u64(), Some(80));
+        assert_eq!(report["holdout_rows"].as_u64(), Some(20));
+        assert_eq!(
+            report["validation"].as_str(),
+            Some("chronological_80_20_first_observation_of_unseen_candidates")
+        );
+    }
+
+    #[test]
+    fn speed_model_remains_inactive_when_training_data_is_insufficient() {
+        let (accepted, report) = evaluate_speed_regressor(&[], &[], 1_800_001_000);
+
+        assert!(!accepted);
+        assert_eq!(
+            report["reason"].as_str(),
+            Some("insufficient_speed_samples_or_temporal_coverage")
+        );
     }
 
     #[test]

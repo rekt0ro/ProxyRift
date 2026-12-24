@@ -77,7 +77,10 @@ validator = File.read("src/validator.rs", encoding: "UTF-8")
 manifest = File.read("Cargo.toml", encoding: "UTF-8")
 builder = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
 
-abort "Main production entry point must preserve native Rust speed model and exclude test-branch SpeedRanking" unless
+abort "Native speed ranking must not link the legacy booster crate" if
+  manifest.lines.any? { |line| line.match?(/^\s*lgbm\s*=/) }
+
+abort "Main production entry point must use the native Rust speed-ranking model" unless
   main.include?("use proxyrift::speed_ranking::SpeedRankingScores;") &&
     main.include?("SpeedRankingScores::train_and_score(&speed_ranking_candidates)") &&
     main.include?(".score(config_b)") &&
