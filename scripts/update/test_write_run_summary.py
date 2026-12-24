@@ -36,12 +36,15 @@ class RunSummaryTests(unittest.TestCase):
             "revalidated_candidate_max_percent": 20,
         }), encoding="utf-8")
         (self.temp_data / "speed-ranking-scores.json").write_text(json.dumps({
-            "version": 1, "training_rows": 1200, "feature_count": 53,
+            "version": 6, "trained": True, "training_rows": 1200, "feature_count": 61,
             "scores": {"candidate-private-uri": 0.8},
             "model_report": {
-                "ranking_strategy": "historical_speed_prior", "target": "log(stream_throughput_kbps)",
+                "ranking_strategy": "stream_speed_regression", "target": "log(stream_throughput_kbps)",
+                "accepted": True, "reason": "promoted_after_temporal_speed_validation",
                 "speed_samples": 1200, "unique_candidates": 1100, "candidate_count": 200,
-                "scored_candidate_count": 200, "unique_timestamps": 15,
+                "scored_candidate_count": 200, "unique_timestamps": 15, "train_rows": 960, "holdout_rows": 240,
+                "model_log_mae": 0.1, "baseline_log_mae": 0.13, "relative_mae_improvement": 0.2307692,
+                "top_20pct_speed_lift": 1.24, "minimum_top_20pct_speed_lift": 1.05,
             },
         }), encoding="utf-8")
         (self.subscriptions / "light-training-stats.json").write_text(
@@ -81,23 +84,24 @@ class RunSummaryTests(unittest.TestCase):
         self.assertEqual(self.summary_file.read_text(encoding="utf-8"), report_path.read_text(encoding="utf-8"))
         return report_path.read_text(encoding="utf-8")
 
-    def test_summary_includes_validation_selection_and_speed_history_details(self) -> None:
+    def test_summary_includes_validation_selection_and_model_details(self) -> None:
         summary = self.generate()
         for expected in (
             "| Candidates received | 20,000 |",
             "| Full-path validation (10 MiB) | 200 / 317 |",
             "| 1 MiB stability | 220 / 232 |",
             "| 9 MiB sustained stream | 211 / 232 |",
+            "| Candidate score coverage | 200 / 200 candidates scored (100.0%; complete) |",
             "| New candidates (not in retained history) | 100 |",
             "| Previously known; 24-hour revalidation expired | 60 |",
             "| Recently reused (validated within 24 hours) | 40 of 200 (maximum 20%) |",
             "| Configs from unseen families | 140 of 200 (70.0%; target 70%) |",
             "| Light published | 200 of 200 target |",
-            "| Ranking method | Historical speed prior |",
-            "| Candidate score coverage | 200 / 200 |",
-            "| Recent speed history | 1,200 validated measurements in the last 72 hours; 120 new this run; 1,100 candidate identities across 15 timestamps |",
-            "| Scoring rule | Exact-candidate history blended with family history; otherwise the recent median is used. |",
-            "| Trained ML model | Not used; scoring is deterministic and implemented in Rust. |",
+            "| Ranking mode | Speed model |",
+            "| Recent speed data | 1,200 speed measurements in the last 72 hours; 120 new this run; 1,100 candidate identities across 15 timestamps |",
+            "| Temporal validation split | 960 training rows / 240 holdout rows |",
+            "| Evaluation | Evaluated — model MAE 0.100 vs baseline 0.130 (23.1% lower); top-20% holdout speed lift 1.24x (minimum 1.05x). |",
+            "| Decision | Active |",
             "| test | test | test |",
         ):
             with self.subTest(expected=expected):
@@ -105,22 +109,27 @@ class RunSummaryTests(unittest.TestCase):
         self.assertNotIn("| Sustained stream |", summary)
         self.assertNotIn("candidate-private-uri", summary)
 
-    def test_neutral_fallback_is_reported_without_claiming_a_trained_model(self) -> None:
+    def test_fallback_model_is_not_described_as_evaluated(self) -> None:
         path = self.temp_data / "speed-ranking-scores.json"
         score = json.loads(path.read_text(encoding="utf-8"))
         report = score["model_report"]
+        score["trained"] = False
         report.update({
-            "ranking_strategy": "neutral_default",
-            "reason": "no_recent_speed_history",
-            "speed_samples": 0, "unique_candidates": 0, "unique_timestamps": 0,
+            "ranking_strategy": "historical_stream_speed_prior_fallback",
+            "accepted": False,
+            "reason": "insufficient_speed_samples_or_temporal_coverage",
+            "speed_samples": 20, "unique_candidates": 12, "unique_timestamps": 1,
+            "baseline_log_mae": None, "model_log_mae": None, "relative_mae_improvement": None,
+            "top_20pct_speed_lift": None, "train_rows": 0, "holdout_rows": 0,
         })
         path.write_text(json.dumps(score), encoding="utf-8")
         stats = self.subscriptions / "light-training-stats.json"
-        stats.write_text(json.dumps({"dataset": {"speed_samples": 0, "new_speed_samples": 0}}), encoding="utf-8")
+        stats.write_text(json.dumps({"dataset": {"speed_samples": 20, "new_speed_samples": 8}}), encoding="utf-8")
         summary = self.generate()
-        self.assertIn("| Ranking method | Neutral ranking |", summary)
-        self.assertIn("| Trained ML model | Not used; scoring is deterministic and implemented in Rust. |", summary)
-        self.assertNotIn("| Evaluation |", summary)
+        self.assertIn("| Ranking mode | Recent speed estimates |", summary)
+        self.assertIn("| Temporal validation split | Not available — validation data requirements were not met |", summary)
+        self.assertIn("| Evaluation | Not evaluated — insufficient speed samples or temporal coverage", summary)
+        self.assertIn("| Decision | Not enabled — collecting more recent speed measurements |", summary)
 
 
 if __name__ == "__main__":

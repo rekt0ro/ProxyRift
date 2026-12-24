@@ -158,7 +158,7 @@ fn ordered_stored_values(by_id: BTreeMap<String, Value>) -> Vec<Value> {
 
 pub(crate) fn load_compatible_rows_for_training(path: &str) -> Result<Vec<Value>, String> {
     File::open(path)
-        .map_err(|error| format!("failed to open speed history data {path}: {error}"))?;
+        .map_err(|error| format!("failed to open speed model training data {path}: {error}"))?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?

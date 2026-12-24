@@ -85,6 +85,27 @@ runs:
         echo "::group::Run summary generation"
         trap 'echo "::endgroup::"' EXIT
         python3 scripts/update/write_run_summary.py
+    - name: Verify speed model summary against run report
+      if: ${{ always() && inputs.light_outcome == 'success' }}
+      env:
+        PROXYRIFT_TMP_DIR: /tmp/proxyrift
+      shell: bash
+      run: python3 scripts/update/verify_speed_model_summary.py "$PROXYRIFT_TMP_DIR/run-summary.md" "$PROXYRIFT_TMP_DIR/speed-ranking-scores.json" "subscriptions/light-training-stats.json"
+    - name: Prepare sanitized speed model evaluation artifact
+      if: ${{ always() && inputs.light_outcome == 'success' }}
+      env:
+        PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        SPEED_MODEL_ARTIFACT_PATH: ${{ runner.temp }}/speed-model-evaluation.json
+      shell: bash
+      run: python3 scripts/update/write_speed_model_artifact.py "$PROXYRIFT_TMP_DIR/speed-ranking-scores.json" "$SPEED_MODEL_ARTIFACT_PATH"
+    - name: Upload speed model evaluation artifact
+      if: ${{ always() && inputs.light_outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: speed-model-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/speed-model-evaluation.json
+        if-no-files-found: error
+        retention-days: 14
     - name: Upload compatibility rejection diagnostics
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

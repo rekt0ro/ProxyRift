@@ -182,6 +182,9 @@ jobs:
             python3 "$test_script"
           done
 
+      - name: Validate Phase 4 Observation V2 runtime wiring
+        run: ruby scripts/update/test_observation_v2_runtime.rb
+
       - name: Validate core-pin workflow shell syntax
         run: ruby scripts/update/test_core_pin_workflow.rb
 

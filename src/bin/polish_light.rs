@@ -5149,7 +5149,7 @@ fn light_validation_report_configuration(
         },
         "total_download_bytes": LIGHT_TRANSFER_STABILITY_BYTES
             + STREAM_CONTINUITY_SEGMENTS * STREAM_CONTINUITY_SEGMENT_BYTES,
-        "speed_ranking_score": speed_ranking_scores.score(config)
+        "speed_model_score": speed_ranking_scores.score(config)
     }))
 }
 
@@ -5280,7 +5280,7 @@ fn persist_light_training_data(
         "collecting data"
     };
     println!(
-        "[INFO] [Speed ranking] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | History: {history_status}",
+        "[INFO] [Speed model] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | Model: {model_status}",
         stats.new_rows,
         stats.rows,
         stats.unique_runs,
@@ -6183,7 +6183,7 @@ async fn main() -> Result<(), String> {
                 .collect::<HashSet<_>>()
                 .len();
             println!(
-                "[INFO] [Speed ranking] Merged Light pool score coverage | Scored: {}/{} | History samples: {}",
+                "[INFO] [Speed model] Merged Light pool score coverage | Scored: {}/{} | Trained: {}",
                 scores.len(),
                 unique_candidates,
                 scores.training_rows()
@@ -6193,7 +6193,7 @@ async fn main() -> Result<(), String> {
         Err(error) => {
             let _ = std::fs::remove_file("/tmp/proxyrift/speed-ranking-scores.json");
             println!(
-                "[WARN] [Speed ranking] Merged Light pool scoring failed; writing neutral full-pool scores: {error}"
+                "[WARN] [Speed model] Merged Light pool scoring failed; writing neutral full-pool scores: {error}"
             );
             match SpeedRankingScores::neutral_for_candidates(
                 &candidates,
@@ -6201,7 +6201,7 @@ async fn main() -> Result<(), String> {
             ) {
                 Ok(scores) => {
                     println!(
-                        "[INFO] [Speed ranking] Neutral score coverage | Scored: {}/{}",
+                        "[INFO] [Speed model] Neutral score coverage | Scored: {}/{}",
                         scores.len(),
                         candidates
                             .iter()
@@ -6213,7 +6213,7 @@ async fn main() -> Result<(), String> {
                 }
                 Err(fallback_error) => {
                     return Err(format!(
-                        "Speed ranking scoring failed ({error}) and full-pool neutral fallback failed ({fallback_error})"
+                        "Speed model scoring failed ({error}) and full-pool neutral fallback failed ({fallback_error})"
                     ));
                 }
             }

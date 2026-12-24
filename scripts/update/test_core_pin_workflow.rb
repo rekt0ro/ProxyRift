@@ -273,6 +273,8 @@ abort "Pinned Python setup must be the final composite step" unless setup_python
 abort "Python and Ruby setup must happen after all cache restores" unless
   !cache_restore_indices.empty? && cache_restore_indices.all? { |index| index < setup_ruby_index } &&
     setup_ruby_index < setup_python_index
+abort "Prepare action must not install a third-party ML runtime" unless
+  prepare_steps.none? { |entry| entry["name"].to_s.match?(/install .*model runtime/i) }
 rust_resolver = prepare_steps.find { |entry| entry["name"] == "Resolve pinned Rust toolchain" }
 abort "Rust toolchain resolution must not require the pinned Python runtime" unless
   rust_resolver && rust_resolver["run"].include?("sed -nE") &&

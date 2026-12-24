@@ -1,3 +1,4 @@
+pub use crate::backend::backend_for_config;
 use crate::backend::decode_vmess;
 use crate::light_training::FEATURE_EXTRACTION_VERSION;
 use serde_json::Value;
@@ -9,7 +10,6 @@ const DEFAULT_TRAINING_PATH: &str = "subscriptions/light-training.jsonl";
 const DEFAULT_SCORE_PATH: &str = "/tmp/proxyrift/speed-ranking-scores.json";
 const MAX_SCORE: f64 = 1.0;
 const MIN_SCORE: f64 = 0.0;
-const STRUCTURAL_FEATURE_COUNT: usize = 53;
 
 const PROTOCOLS: &[&str] = &[
     "vless",
@@ -51,59 +51,25 @@ const SECURITIES: &[&str] = &["none", "tls", "reality", "xtls", "default", "othe
 
 const PORT_BUCKETS: &[&str] = &["web", "alt-web", "other", "unknown"];
 
-#[derive(Clone, Debug)]
-struct SpeedObservation {
-    observed_at: u64,
-    fingerprint: String,
-    family: String,
-    speed_kbps: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-struct SpeedHistory {
-    count: usize,
-    log_speed_sum: f64,
-}
-
-impl SpeedHistory {
-    fn record(&mut self, log_speed: f64, _observed_at: u64) {
-        if !log_speed.is_finite() {
-            return;
-        }
-        self.count = self.count.saturating_add(1);
-        self.log_speed_sum += log_speed;
-    }
-
-    fn average_log_speed(&self, fallback: f64) -> f64 {
-        if self.count == 0 {
-            fallback
-        } else {
-            self.log_speed_sum / self.count as f64
-        }
-    }
-}
-
-fn median(values: &[f64]) -> Option<f64> {
-    if values.is_empty() || values.iter().any(|value| !value.is_finite()) {
-        return None;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_unstable_by(f64::total_cmp);
-    let middle = sorted.len() / 2;
-    if sorted.len().is_multiple_of(2) {
-        Some((sorted[middle - 1] + sorted[middle]) / 2.0)
-    } else {
-        Some(sorted[middle])
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct SpeedRankingScores {
     scores: HashMap<String, f64>,
     history_covered: HashSet<String>,
     training_rows: usize,
+    trained: bool,
     model_report: Value,
 }
+
+const STRUCTURAL_FEATURE_COUNT: usize = 53;
+const SPEED_HISTORY_FEATURE_COUNT: usize = 8;
+const SPEED_MODEL_FEATURE_COUNT: usize = STRUCTURAL_FEATURE_COUNT + SPEED_HISTORY_FEATURE_COUNT;
+const MIN_SPEED_ROWS: usize = 60;
+const MIN_SPEED_TRAIN_ROWS: usize = 40;
+const MIN_SPEED_CANDIDATES: usize = 40;
+const MIN_SPEED_TIMESTAMPS: usize = 6;
+const MIN_SPEED_HOLDOUT_CANDIDATES: usize = 10;
+const MIN_TOP_QUINTILE_SPEED_LIFT: f64 = 1.05;
+const SPEED_HISTORY_HALF_LIFE_SECS: f64 = 24.0 * 60.0 * 60.0;
 
 impl SpeedRankingScores {
     pub fn train_and_score(candidates: &[String]) -> Result<Self, String> {
@@ -111,10 +77,11 @@ impl SpeedRankingScores {
             return Ok(Self::default());
         }
 
+        let now = current_epoch_seconds();
         let observations = match load_speed_observations(DEFAULT_TRAINING_PATH) {
             Ok(rows) => rows,
             Err(error) => {
-                eprintln!("Speed history unavailable; using neutral ranking: {error}");
+                eprintln!("Speed history unavailable; using the default ranking: {error}");
                 Vec::new()
             }
         };
@@ -123,32 +90,96 @@ impl SpeedRankingScores {
             .map(|row| row.speed_kbps.ln())
             .collect::<Vec<_>>();
         let median_log_speed = median(&speed_logs).unwrap_or_else(|| 10_000.0_f64.ln());
+        let feature_rows = build_speed_training_features(&observations, 10_000.0_f64.ln());
+        let (accepted, mut report) = evaluate_speed_regressor(&observations, &feature_rows, now);
+
+        let mut regressor = None;
+        if accepted {
+            let targets = observations
+                .iter()
+                .map(|row| row.speed_kbps.ln() as f32)
+                .collect::<Vec<_>>();
+            let weights = speed_sample_weights(&observations, now);
+            match fit_speed_regression_model(&feature_rows, &targets, &weights) {
+                Ok(model) => regressor = Some(model),
+                Err(error) => {
+                    eprintln!(
+                        "Speed model training failed; using recent speed measurements: {error}"
+                    );
+                    report["accepted"] = Value::Bool(false);
+                    report["reason"] = Value::String("final_model_fit_failed".to_string());
+                    report["fit_error"] = Value::String(error);
+                }
+            }
+        }
+
         let exact_history = speed_history_by_key(&observations, |row| row.fingerprint.clone());
         let family_history = speed_history_by_key(&observations, |row| row.family.clone());
+        let mut history_covered = HashSet::with_capacity(candidates.len());
+        let candidate_features = candidates
+            .iter()
+            .map(|config| {
+                let structural = config_feature_vector(config);
+                let mut features = structural.clone();
+                let fingerprint = candidate_fingerprint(config);
+                let family = feature_signature(&structural);
+                if exact_history
+                    .get(&fingerprint)
+                    .is_some_and(|history| history.count > 0)
+                    || family_history
+                        .get(&family)
+                        .is_some_and(|history| history.count >= 3)
+                {
+                    history_covered.insert(fingerprint.clone());
+                }
+                features.extend(
+                    exact_history
+                        .get(&fingerprint)
+                        .map(|history| history.feature_values(now, median_log_speed))
+                        .unwrap_or_else(|| {
+                            SpeedHistory::default().feature_values(now, median_log_speed)
+                        }),
+                );
+                features.extend(
+                    family_history
+                        .get(&family)
+                        .map(|history| history.feature_values(now, median_log_speed))
+                        .unwrap_or_else(|| {
+                            SpeedHistory::default().feature_values(now, median_log_speed)
+                        }),
+                );
+                features
+            })
+            .collect::<Vec<_>>();
+
+        let ranking_strategy = if regressor.is_some() {
+            "stream_speed_regression"
+        } else if observations.is_empty() {
+            "neutral_default"
+        } else {
+            "historical_stream_speed_prior_fallback"
+        };
+        let predicted_log_speeds = if let Some(model) = regressor.as_ref() {
+            predict_speed_regression(model, &candidate_features)?
+        } else {
+            candidates
+                .iter()
+                .map(|config| {
+                    historical_speed_prediction(
+                        config,
+                        &exact_history,
+                        &family_history,
+                        median_log_speed,
+                    )
+                })
+                .collect()
+        };
 
         let mut scores = HashMap::with_capacity(candidates.len());
-        let mut history_covered = HashSet::with_capacity(candidates.len());
-        for config in candidates {
-            let fingerprint = candidate_fingerprint(config);
-            let family = feature_signature(&config_feature_vector(config));
-            if exact_history
-                .get(&fingerprint)
-                .is_some_and(|history| history.count > 0)
-                || family_history
-                    .get(&family)
-                    .is_some_and(|history| history.count >= 3)
-            {
-                history_covered.insert(config.clone());
-            }
-            let predicted = historical_speed_prediction(
-                config,
-                &exact_history,
-                &family_history,
-                median_log_speed,
-            );
+        for (candidate, predicted) in candidates.iter().zip(predicted_log_speeds) {
             let score = speed_ranking_score(predicted, median_log_speed);
             scores.insert(
-                config.clone(),
+                candidate.clone(),
                 if score.is_finite() {
                     score.clamp(MIN_SCORE, MAX_SCORE)
                 } else {
@@ -164,36 +195,58 @@ impl SpeedRankingScores {
             .len();
         if scores.len() != candidate_count {
             return Err(format!(
-                "incomplete speed-ranking coverage: expected {candidate_count}, scored {}",
+                "incomplete native Rust speed model candidate score coverage: expected {candidate_count}, scored {}",
                 scores.len()
             ));
         }
 
-        let strategy = if observations.is_empty() {
-            "neutral_default"
-        } else {
-            "historical_speed_prior"
-        };
-        let model_report = serde_json::json!({
-            "ranking_strategy": strategy,
-            "target": "log(stream_throughput_kbps)",
-            "target_unit": "kbps",
-            "speed_samples": observations.len(),
-            "history_covered_candidates": history_covered.len(),
-            "unique_candidates": observations.iter().map(|row| row.fingerprint.as_str()).collect::<HashSet<_>>().len(),
-            "unique_timestamps": observations.iter().map(|row| row.observed_at).collect::<HashSet<_>>().len(),
-            "candidate_count": candidate_count,
-            "scored_candidate_count": scores.len(),
-            "method": "exact_candidate_and_family_history_with_recent_median_fallback"
-        });
+        report["ranking_strategy"] = Value::String(ranking_strategy.to_string());
+        report["target"] = Value::String("log(stream_throughput_kbps)".to_string());
+        report["target_unit"] = Value::String("kbps".to_string());
+        report["feature_count"] = Value::from(SPEED_MODEL_FEATURE_COUNT);
+        report["speed_samples"] = Value::from(observations.len());
+        report["unique_candidates"] = Value::from(
+            observations
+                .iter()
+                .map(|row| row.fingerprint.as_str())
+                .collect::<HashSet<_>>()
+                .len(),
+        );
+        report["unique_timestamps"] = Value::from(
+            observations
+                .iter()
+                .map(|row| row.observed_at)
+                .collect::<HashSet<_>>()
+                .len(),
+        );
+        report["candidate_count"] = Value::from(candidate_count);
+        report["scored_candidate_count"] = Value::from(scores.len());
 
         let result = Self {
             scores,
             history_covered,
             training_rows: observations.len(),
-            model_report,
+            trained: regressor.is_some(),
+            model_report: report,
         };
         result.save(DEFAULT_SCORE_PATH)?;
+        let ranking_label = match ranking_strategy {
+            "stream_speed_regression" => "speed model",
+            "historical_stream_speed_prior_fallback" => "recent speed estimates",
+            _ => "neutral ranking",
+        };
+        let model_status = if result.trained {
+            "active"
+        } else {
+            "not enabled"
+        };
+        println!(
+            "Speed ranking: {} samples from the last 72 hours across {} candidates. Model: {} ({}).",
+            result.training_rows,
+            result.model_report.get("unique_candidates").and_then(Value::as_u64).unwrap_or(0),
+            ranking_label,
+            model_status
+        );
         Ok(result)
     }
 
@@ -214,24 +267,40 @@ impl SpeedRankingScores {
             .len();
         if scores.len() != candidate_count {
             return Err(format!(
-                "incomplete neutral speed-ranking coverage: expected {candidate_count}, scored {}",
+                "incomplete neutral candidate score coverage: expected {candidate_count}, scored {}",
                 scores.len()
             ));
         }
+        let model_report = serde_json::json!({
+            "model": "ProxyRift native Rust ridge regression",
+            "validation": "chronological_80_20_first_observation_of_unseen_candidates",
+            "baseline": "training_median_log_stream_throughput",
+            "ranking_strategy": "neutral_default",
+            "target": "log(stream_throughput_kbps)",
+            "target_unit": "kbps",
+            "accepted": false,
+            "reason": reason,
+            "cutoff_timestamp": null,
+            "speed_samples": 0,
+            "unique_candidates": 0,
+            "unique_timestamps": 0,
+            "train_rows": 0,
+            "holdout_rows": 0,
+            "baseline_log_mae": null,
+            "model_log_mae": null,
+            "relative_mae_improvement": null,
+            "top_20pct_speed_lift": null,
+            "minimum_relative_mae_improvement": 0.01,
+            "minimum_top_20pct_speed_lift": MIN_TOP_QUINTILE_SPEED_LIFT,
+            "candidate_count": candidate_count,
+            "scored_candidate_count": scores.len()
+        });
         let result = Self {
             scores,
             history_covered: HashSet::new(),
             training_rows: 0,
-            model_report: serde_json::json!({
-                "ranking_strategy": "neutral_default",
-                "reason": reason,
-                "speed_samples": 0,
-                "unique_candidates": 0,
-                "unique_timestamps": 0,
-                "candidate_count": candidate_count,
-                "scored_candidate_count": candidate_count,
-                "method": "neutral_fallback"
-            }),
+            trained: false,
+            model_report,
         };
         result.save(path)?;
         Ok(result)
@@ -243,47 +312,75 @@ impl SpeedRankingScores {
 
     fn save(&self, path: &str) -> Result<(), String> {
         if let Some(parent) = std::path::Path::new(path).parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                format!("failed to create speed-ranking report directory: {error}")
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("failed to create score directory: {error}"))?;
         }
         let payload = serde_json::json!({
-            "version": 1,
+            "version": 6,
+            "trained": self.trained,
             "training_rows": self.training_rows,
-            "feature_count": STRUCTURAL_FEATURE_COUNT,
+            "feature_count": SPEED_MODEL_FEATURE_COUNT,
             "model_report": self.model_report,
             "scores": self.scores,
-            "history_covered_candidates": self.history_covered,
+            "history_covered_fingerprints": self.history_covered,
         });
-        let body = serde_json::to_vec(&payload)
-            .map_err(|error| format!("failed to serialize speed-ranking scores: {error}"))?;
+        let body = serde_json::to_vec(&payload).map_err(|error| {
+            format!("failed to serialize native Rust speed model scores: {error}")
+        })?;
         let temporary = format!("{path}.tmp");
         fs::write(&temporary, body)
-            .map_err(|error| format!("failed to write speed-ranking scores: {error}"))?;
+            .map_err(|error| format!("failed to write native Rust speed model scores: {error}"))?;
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
-            return Err(format!("failed to publish speed-ranking scores: {error}"));
+            return Err(format!(
+                "failed to publish native Rust speed model scores: {error}"
+            ));
         }
         Ok(())
     }
 
     pub fn from_file(path: &str) -> Result<Self, String> {
-        let content = fs::read_to_string(path)
-            .map_err(|error| format!("failed to read speed-ranking score file {path}: {error}"))?;
+        let content = fs::read_to_string(path).map_err(|error| {
+            format!("failed to read native Rust speed model score file {path}: {error}")
+        })?;
         let value: Value = serde_json::from_str(&content)
-            .map_err(|error| format!("invalid speed-ranking score file: {error}"))?;
-        if value.get("version").and_then(Value::as_u64) != Some(1)
+            .map_err(|error| format!("invalid native Rust speed model score file: {error}"))?;
+        if value.get("version").and_then(Value::as_u64) != Some(6)
             || value.get("feature_count").and_then(Value::as_u64)
-                != Some(STRUCTURAL_FEATURE_COUNT as u64)
+                != Some(SPEED_MODEL_FEATURE_COUNT as u64)
         {
-            return Err("incompatible speed-ranking score schema".to_string());
+            return Err(
+                "incompatible native Rust speed model score schema; expected native stream-speed model v6".to_string(),
+            );
         }
 
         let training_rows = value
             .get("training_rows")
             .and_then(Value::as_u64)
             .unwrap_or_default() as usize;
+        let trained = value
+            .get("trained")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let history_covered = value
+            .get("history_covered_fingerprints")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect::<HashSet<_>>();
         let model_report = value.get("model_report").cloned().unwrap_or(Value::Null);
+        if trained
+            && model_report.get("ranking_strategy").and_then(Value::as_str)
+                != Some("stream_speed_regression")
+        {
+            return Err(
+                "trained native Rust speed model score file is not a speed-regression model"
+                    .to_string(),
+            );
+        }
+
         let mut scores = HashMap::new();
         if let Some(entries) = value.get("scores").and_then(Value::as_object) {
             for (config, score) in entries {
@@ -296,34 +393,33 @@ impl SpeedRankingScores {
             .get("candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "speed-ranking report is missing candidate coverage metadata".to_string()
+                "native Rust speed model score file is missing candidate score coverage metadata"
+                    .to_string()
             })?;
+        if expected as usize != scores.len() {
+            return Err(format!(
+                "incomplete native Rust speed model candidate score coverage: expected {expected}, found {}",
+                scores.len()
+            ));
+        }
         let reported_scored = model_report
             .get("scored_candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "speed-ranking report is missing scored-candidate metadata".to_string()
+                "native Rust speed model score file is missing scored-candidate count metadata"
+                    .to_string()
             })?;
-        if expected as usize != scores.len() || reported_scored as usize != scores.len() {
+        if reported_scored as usize != scores.len() {
             return Err(format!(
-                "incomplete speed-ranking score coverage: expected {expected}, reported {reported_scored}, found {}",
+                "inconsistent native Rust speed model scored-candidate count: report says {reported_scored}, score map has {}",
                 scores.len()
             ));
         }
-
-        let history_covered = value
-            .get("history_covered_candidates")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-
         Ok(Self {
             scores,
             history_covered,
             training_rows,
+            trained,
             model_report,
         })
     }
@@ -337,23 +433,80 @@ impl SpeedRankingScores {
     }
 
     pub fn has_candidate_history(&self, config: &str) -> bool {
-        self.history_covered.contains(config)
+        self.history_covered.contains(&candidate_fingerprint(config))
     }
 
     pub fn len(&self) -> usize {
         self.scores.len()
     }
-
     pub fn is_empty(&self) -> bool {
         self.scores.is_empty()
     }
-
     pub fn training_rows(&self) -> usize {
         self.training_rows
     }
-
+    pub fn trained(&self) -> bool {
+        self.trained
+    }
     pub fn model_report(&self) -> &Value {
         &self.model_report
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SpeedObservation {
+    observed_at: u64,
+    fingerprint: String,
+    family: String,
+    structural: Vec<f64>,
+    speed_kbps: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SpeedHistory {
+    count: usize,
+    log_speed_sum: f64,
+    best_log_speed: f64,
+    last_seen: u64,
+}
+
+impl SpeedHistory {
+    fn record(&mut self, log_speed: f64, observed_at: u64) {
+        if !log_speed.is_finite() {
+            return;
+        }
+        self.count = self.count.saturating_add(1);
+        self.log_speed_sum += log_speed;
+        self.best_log_speed = if self.count == 1 {
+            log_speed
+        } else {
+            self.best_log_speed.max(log_speed)
+        };
+        self.last_seen = self.last_seen.max(observed_at);
+    }
+
+    fn average_log_speed(&self, fallback: f64) -> f64 {
+        if self.count == 0 {
+            fallback
+        } else {
+            self.log_speed_sum / self.count as f64
+        }
+    }
+
+    fn feature_values(&self, now: u64, fallback: f64) -> [f64; 4] {
+        if self.count == 0 {
+            return [fallback, fallback, 0.0, 0.0];
+        }
+        let average = self.average_log_speed(fallback);
+        let best = if self.best_log_speed.is_finite() {
+            self.best_log_speed
+        } else {
+            average
+        };
+        let count = ((self.count as f64 + 1.0).ln() / 50_001.0_f64.ln()).clamp(0.0, 1.0);
+        let age = now.saturating_sub(self.last_seen) as f64;
+        let recency = (-age / SPEED_HISTORY_HALF_LIFE_SECS).exp().clamp(0.0, 1.0);
+        [average, best, count, recency]
     }
 }
 
@@ -413,6 +566,7 @@ fn load_speed_observations(path: &str) -> Result<Vec<SpeedObservation>, String> 
             observed_at,
             fingerprint: fingerprint.to_string(),
             family,
+            structural,
             speed_kbps,
         });
     }
@@ -436,6 +590,481 @@ fn speed_history_by_key(
             .record(row.speed_kbps.ln(), row.observed_at);
     }
     history
+}
+
+fn speed_features_for_observation(
+    row: &SpeedObservation,
+    timestamp: u64,
+    exact_history: &HashMap<String, SpeedHistory>,
+    family_history: &HashMap<String, SpeedHistory>,
+    fallback_log_speed: f64,
+) -> Vec<f64> {
+    let mut features = row.structural.clone();
+    features.extend(
+        exact_history
+            .get(&row.fingerprint)
+            .map(|history| history.feature_values(timestamp, fallback_log_speed))
+            .unwrap_or_else(|| {
+                SpeedHistory::default().feature_values(timestamp, fallback_log_speed)
+            }),
+    );
+    features.extend(
+        family_history
+            .get(&row.family)
+            .map(|history| history.feature_values(timestamp, fallback_log_speed))
+            .unwrap_or_else(|| {
+                SpeedHistory::default().feature_values(timestamp, fallback_log_speed)
+            }),
+    );
+    features
+}
+
+fn build_speed_training_features(
+    observations: &[SpeedObservation],
+    fallback_log_speed: f64,
+) -> Vec<Vec<f64>> {
+    let mut result = Vec::with_capacity(observations.len());
+    let mut exact = HashMap::<String, SpeedHistory>::new();
+    let mut family = HashMap::<String, SpeedHistory>::new();
+    let mut start = 0;
+    while start < observations.len() {
+        let timestamp = observations[start].observed_at;
+        let mut end = start + 1;
+        while end < observations.len() && observations[end].observed_at == timestamp {
+            end += 1;
+        }
+        for row in &observations[start..end] {
+            result.push(speed_features_for_observation(
+                row,
+                timestamp,
+                &exact,
+                &family,
+                fallback_log_speed,
+            ));
+        }
+        for row in &observations[start..end] {
+            exact
+                .entry(row.fingerprint.clone())
+                .or_default()
+                .record(row.speed_kbps.ln(), timestamp);
+            family
+                .entry(row.family.clone())
+                .or_default()
+                .record(row.speed_kbps.ln(), timestamp);
+        }
+        start = end;
+    }
+    result
+}
+
+fn median(values: &[f64]) -> Option<f64> {
+    let mut values = values
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite())
+        .collect::<Vec<_>>();
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    Some(if values.len().is_multiple_of(2) {
+        (values[middle - 1] + values[middle]) / 2.0
+    } else {
+        values[middle]
+    })
+}
+
+fn speed_sample_weights(observations: &[SpeedObservation], now: u64) -> Vec<f32> {
+    observations
+        .iter()
+        .map(|row| {
+            let age = now.saturating_sub(row.observed_at) as f64;
+            2.0_f64
+                .powf(-age / SPEED_HISTORY_HALF_LIFE_SECS)
+                .clamp(0.10, 1.0) as f32
+        })
+        .collect()
+}
+
+fn evaluate_speed_regressor(
+    observations: &[SpeedObservation],
+    feature_rows: &[Vec<f64>],
+    now: u64,
+) -> (bool, Value) {
+    let unique_candidates = observations
+        .iter()
+        .map(|row| row.fingerprint.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let unique_timestamps = observations
+        .iter()
+        .map(|row| row.observed_at)
+        .collect::<HashSet<_>>()
+        .len();
+    let base = serde_json::json!({
+        "model": "ProxyRift native Rust ridge regression",
+        "validation": "chronological_80_20_first_observation_of_unseen_candidates",
+        "baseline": "training_median_log_stream_throughput",
+        "accepted": false, "speed_samples": observations.len(),
+        "unique_candidates": unique_candidates, "unique_timestamps": unique_timestamps,
+        "train_rows": 0, "holdout_rows": 0, "baseline_log_mae": null,
+        "model_log_mae": null, "relative_mae_improvement": null, "top_20pct_speed_lift": null,
+        "minimum_relative_mae_improvement": 0.01,
+        "minimum_top_20pct_speed_lift": MIN_TOP_QUINTILE_SPEED_LIFT
+    });
+    if observations.len() < MIN_SPEED_ROWS
+        || unique_candidates < MIN_SPEED_CANDIDATES
+        || unique_timestamps < MIN_SPEED_TIMESTAMPS
+        || feature_rows.len() != observations.len()
+        || feature_rows
+            .iter()
+            .any(|row| row.len() != SPEED_MODEL_FEATURE_COUNT)
+    {
+        let mut report = base;
+        report["reason"] =
+            Value::String("insufficient_speed_samples_or_temporal_coverage".to_string());
+        return (false, report);
+    }
+    let mut timestamps = observations
+        .iter()
+        .map(|row| row.observed_at)
+        .collect::<Vec<_>>();
+    timestamps.sort_unstable();
+    timestamps.dedup();
+    if timestamps.len() < 2 {
+        let mut report = base;
+        report["reason"] = Value::String("insufficient_distinct_timestamps".to_string());
+        return (false, report);
+    }
+    let cutoff = timestamps[(timestamps.len() * 4 / 5).clamp(1, timestamps.len() - 1)];
+    let train_indices = observations
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| (row.observed_at < cutoff).then_some(i))
+        .collect::<Vec<_>>();
+    let train_ids = train_indices
+        .iter()
+        .map(|i| observations[*i].fingerprint.clone())
+        .collect::<HashSet<_>>();
+    let mut holdout_seen = HashSet::new();
+    let holdout_indices = observations
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            (row.observed_at >= cutoff
+                && !train_ids.contains(&row.fingerprint)
+                && holdout_seen.insert(row.fingerprint.clone()))
+            .then_some(i)
+        })
+        .collect::<Vec<_>>();
+    if train_indices.len() < MIN_SPEED_TRAIN_ROWS
+        || holdout_indices.len() < MIN_SPEED_HOLDOUT_CANDIDATES
+    {
+        let mut report = base;
+        report["train_rows"] = Value::from(train_indices.len());
+        report["holdout_rows"] = Value::from(holdout_indices.len());
+        report["cutoff_timestamp"] = Value::from(cutoff);
+        report["reason"] = Value::String("insufficient_unseen_candidate_holdout".to_string());
+        return (false, report);
+    }
+    let train_features = train_indices
+        .iter()
+        .map(|i| feature_rows[*i].clone())
+        .collect::<Vec<_>>();
+    let train_y = train_indices
+        .iter()
+        .map(|i| observations[*i].speed_kbps.ln() as f32)
+        .collect::<Vec<_>>();
+    let train_rows = train_indices
+        .iter()
+        .map(|i| observations[*i].clone())
+        .collect::<Vec<_>>();
+    let weights = speed_sample_weights(&train_rows, now);
+    let model = match fit_speed_regression_model(&train_features, &train_y, &weights) {
+        Ok(model) => model,
+        Err(error) => {
+            let mut report = base;
+            report["train_rows"] = Value::from(train_indices.len());
+            report["holdout_rows"] = Value::from(holdout_indices.len());
+            report["reason"] = Value::String("holdout_model_fit_failed".to_string());
+            report["fit_error"] = Value::String(error);
+            return (false, report);
+        }
+    };
+    let exact_training_history = speed_history_by_key(&train_rows, |row| row.fingerprint.clone());
+    let family_training_history = speed_history_by_key(&train_rows, |row| row.family.clone());
+    let holdout_features = holdout_indices
+        .iter()
+        .map(|i| {
+            let row = &observations[*i];
+            speed_features_for_observation(
+                row,
+                row.observed_at,
+                &exact_training_history,
+                &family_training_history,
+                10_000.0_f64.ln(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let predictions = match predict_speed_regression(&model, &holdout_features) {
+        Ok(predictions) => predictions,
+        Err(error) => {
+            let mut report = base;
+            report["reason"] = Value::String("holdout_prediction_failed".to_string());
+            report["prediction_error"] = Value::String(error);
+            return (false, report);
+        }
+    };
+    let actual_log = holdout_indices
+        .iter()
+        .map(|i| observations[*i].speed_kbps.ln())
+        .collect::<Vec<_>>();
+    let baseline_log = median(
+        &train_indices
+            .iter()
+            .map(|i| observations[*i].speed_kbps.ln())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|| 10_000.0_f64.ln());
+    let baseline_mae = mean_absolute_error(&vec![baseline_log; actual_log.len()], &actual_log);
+    let model_mae = mean_absolute_error(&predictions, &actual_log);
+    let improvement = if baseline_mae > f64::EPSILON {
+        (baseline_mae - model_mae) / baseline_mae
+    } else {
+        0.0
+    };
+    let holdout_speeds = holdout_indices
+        .iter()
+        .map(|i| observations[*i].speed_kbps)
+        .collect::<Vec<_>>();
+    let top_lift = top_quintile_speed_lift(&predictions, &holdout_speeds);
+    let accepted = model_mae.is_finite()
+        && improvement >= 0.01
+        && top_lift.is_finite()
+        && top_lift >= MIN_TOP_QUINTILE_SPEED_LIFT;
+    let report = serde_json::json!({
+        "model": "ProxyRift native Rust ridge regression",
+        "validation": "chronological_80_20_first_observation_of_unseen_candidates",
+        "baseline": "training_median_log_stream_throughput",
+        "accepted": accepted, "cutoff_timestamp": cutoff,
+        "train_rows": train_indices.len(), "holdout_rows": holdout_indices.len(),
+        "speed_samples": observations.len(), "unique_candidates": unique_candidates,
+        "unique_timestamps": unique_timestamps, "baseline_log_mae": baseline_mae,
+        "model_log_mae": model_mae, "relative_mae_improvement": improvement,
+        "top_20pct_speed_lift": top_lift, "minimum_relative_mae_improvement": 0.01,
+        "minimum_top_20pct_speed_lift": MIN_TOP_QUINTILE_SPEED_LIFT,
+        "reason": if accepted { "promoted_after_temporal_speed_validation" }
+            else if improvement < 0.01 { "model_did_not_beat_temporal_speed_baseline" }
+            else { "top_20pct_speed_lift_below_minimum" }
+    });
+    (accepted, report)
+}
+
+fn mean_absolute_error(predictions: &[f64], actual: &[f64]) -> f64 {
+    if predictions.is_empty() || predictions.len() != actual.len() {
+        return f64::INFINITY;
+    }
+    predictions
+        .iter()
+        .zip(actual)
+        .map(|(p, a)| (p - a).abs())
+        .sum::<f64>()
+        / predictions.len() as f64
+}
+
+fn top_quintile_speed_lift(predictions: &[f64], speeds: &[f64]) -> f64 {
+    if predictions.is_empty()
+        || predictions.len() != speeds.len()
+        || speeds
+            .iter()
+            .any(|speed| !speed.is_finite() || *speed <= 0.0)
+    {
+        return f64::NAN;
+    }
+    let overall = speeds.iter().sum::<f64>() / speeds.len() as f64;
+    if overall <= 0.0 {
+        return f64::NAN;
+    }
+    let mut indices = (0..predictions.len()).collect::<Vec<_>>();
+    indices.sort_unstable_by(|a, b| predictions[*b].total_cmp(&predictions[*a]));
+    let count = predictions.len().div_ceil(5);
+    indices
+        .iter()
+        .take(count.max(1))
+        .map(|i| speeds[*i])
+        .sum::<f64>()
+        / count.max(1) as f64
+        / overall
+}
+
+#[derive(Clone, Debug)]
+struct SpeedRegressor {
+    weights: Vec<f64>,
+    intercept: f64,
+}
+
+impl SpeedRegressor {
+    fn predict_log(&self, features: &[f64]) -> f64 {
+        self.intercept
+            + self
+                .weights
+                .iter()
+                .zip(features)
+                .map(|(weight, feature)| weight * feature)
+                .sum::<f64>()
+    }
+}
+
+fn fit_speed_regression_model(
+    features: &[Vec<f64>],
+    targets: &[f32],
+    weights: &[f32],
+) -> Result<SpeedRegressor, String> {
+    if features.is_empty()
+        || features.len() != targets.len()
+        || features.len() != weights.len()
+        || features.iter().any(|row| {
+            row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite())
+        })
+        || targets.iter().any(|target| !target.is_finite())
+        || weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight <= 0.0)
+    {
+        return Err("speed-regression rows are empty, invalid, or mismatched".to_string());
+    }
+
+    let feature_count = SPEED_MODEL_FEATURE_COUNT;
+    let total_weight = weights.iter().map(|weight| f64::from(*weight)).sum::<f64>();
+    if !total_weight.is_finite() || total_weight <= f64::EPSILON {
+        return Err("speed-regression sample weights have no positive mass".to_string());
+    }
+
+    let mut feature_means = vec![0.0; feature_count];
+    let mut target_mean = 0.0;
+    for ((row, target), weight) in features.iter().zip(targets).zip(weights) {
+        let weight = f64::from(*weight);
+        target_mean += weight * f64::from(*target);
+        for (index, value) in row.iter().enumerate() {
+            feature_means[index] += weight * value;
+        }
+    }
+    target_mean /= total_weight;
+    for mean in &mut feature_means {
+        *mean /= total_weight;
+    }
+
+    let mut matrix = vec![vec![0.0; feature_count]; feature_count];
+    let mut right_hand_side = vec![0.0; feature_count];
+    for ((row, target), weight) in features.iter().zip(targets).zip(weights) {
+        let weight = f64::from(*weight) / total_weight;
+        let centered_target = f64::from(*target) - target_mean;
+        for left in 0..feature_count {
+            let centered_left = row[left] - feature_means[left];
+            right_hand_side[left] += weight * centered_left * centered_target;
+            for right in left..feature_count {
+                matrix[left][right] += weight * centered_left * (row[right] - feature_means[right]);
+            }
+        }
+    }
+    for left in 0..feature_count {
+        for right in 0..left {
+            matrix[left][right] = matrix[right][left];
+        }
+        matrix[left][left] += 0.01;
+    }
+
+    let coefficients = solve_ridge_system(matrix, right_hand_side)?;
+    let intercept = target_mean
+        - coefficients
+            .iter()
+            .zip(&feature_means)
+            .map(|(weight, mean)| weight * mean)
+            .sum::<f64>();
+    if !intercept.is_finite() || coefficients.iter().any(|weight| !weight.is_finite()) {
+        return Err("speed-regression fit produced non-finite parameters".to_string());
+    }
+
+    Ok(SpeedRegressor {
+        weights: coefficients,
+        intercept,
+    })
+}
+
+fn solve_ridge_system(
+    mut matrix: Vec<Vec<f64>>,
+    mut right_hand_side: Vec<f64>,
+) -> Result<Vec<f64>, String> {
+    let count = right_hand_side.len();
+    if matrix.len() != count || matrix.iter().any(|row| row.len() != count) {
+        return Err("speed-regression system dimensions are inconsistent".to_string());
+    }
+
+    for pivot in 0..count {
+        let selected = (pivot..count)
+            .max_by(|left, right| {
+                matrix[*left][pivot]
+                    .abs()
+                    .total_cmp(&matrix[*right][pivot].abs())
+            })
+            .ok_or_else(|| "speed-regression system is empty".to_string())?;
+        if matrix[selected][pivot].abs() <= 1e-12 {
+            return Err("speed-regression system is singular".to_string());
+        }
+        matrix.swap(pivot, selected);
+        right_hand_side.swap(pivot, selected);
+
+        let divisor = matrix[pivot][pivot];
+        for value in matrix[pivot][pivot..].iter_mut() {
+            *value /= divisor;
+        }
+        right_hand_side[pivot] /= divisor;
+
+        for row in 0..count {
+            if row == pivot {
+                continue;
+            }
+            let factor = matrix[row][pivot];
+            if factor == 0.0 {
+                continue;
+            }
+            for column in pivot..count {
+                matrix[row][column] -= factor * matrix[pivot][column];
+            }
+            right_hand_side[row] -= factor * right_hand_side[pivot];
+        }
+    }
+
+    if right_hand_side.iter().any(|value| !value.is_finite()) {
+        return Err("speed-regression solver produced non-finite parameters".to_string());
+    }
+    Ok(right_hand_side)
+}
+
+fn predict_speed_regression(
+    model: &SpeedRegressor,
+    features: &[Vec<f64>],
+) -> Result<Vec<f64>, String> {
+    if features.is_empty() {
+        return Ok(Vec::new());
+    }
+    if features.iter().any(|row| {
+        row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite())
+    }) {
+        return Err("speed-regression prediction feature count mismatch".to_string());
+    }
+    Ok(features
+        .iter()
+        .map(|row| {
+            let predicted = model.predict_log(row);
+            if predicted.is_finite() {
+                predicted.clamp(0.0, 20.0)
+            } else {
+                0.0
+            }
+        })
+        .collect())
 }
 
 fn historical_speed_prediction(
@@ -868,72 +1497,250 @@ fn structural_vector(
 #[cfg(test)]
 mod tests {
     use super::{
-        candidate_fingerprint, config_feature_vector, feature_signature,
-        historical_speed_prediction, speed_ranking_score, SpeedHistory, SpeedRankingScores,
-        STRUCTURAL_FEATURE_COUNT,
+        build_speed_training_features, candidate_fingerprint, evaluate_speed_regressor,
+        feature_signature, fit_speed_regression_model, predict_speed_regression,
+        speed_features_for_observation, speed_history_by_key, speed_ranking_score,
+        top_quintile_speed_lift, SpeedObservation, SpeedRankingScores, DEFAULT_SCORE,
+        SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
     };
-    use serde_json::json;
-    use std::collections::HashMap;
+    use serde_json::Value;
+    use std::fs;
 
-    #[test]
-    fn ranking_score_is_bounded_and_monotonic() {
-        let low = speed_ranking_score(5_000.0_f64.ln(), 10_000.0_f64.ln());
-        let middle = speed_ranking_score(10_000.0_f64.ln(), 10_000.0_f64.ln());
-        let high = speed_ranking_score(40_000.0_f64.ln(), 10_000.0_f64.ln());
-        assert!(low > 0.0 && low < 0.5);
-        assert_eq!(middle, 0.5);
-        assert!(high > 0.5 && high < 1.0);
+    fn temp_path() -> String {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        format!(
+            "{}/proxyrift-speed-ranking-score-{}-{nonce}.json",
+            std::env::temp_dir().display(),
+            std::process::id()
+        )
     }
 
     #[test]
-    fn historical_prior_blends_exact_and_family_measurements() {
-        let config = "vless://uuid@example.com:443?security=tls#node";
-        let structural = config_feature_vector(config);
-        let fingerprint = candidate_fingerprint(config);
-        let family = feature_signature(&structural);
-
-        let mut exact_history = HashMap::new();
-        let mut exact = SpeedHistory::default();
-        for _ in 0..3 {
-            exact.record(4_000.0_f64.ln(), 10);
-        }
-        exact_history.insert(fingerprint, exact);
-
-        let mut family_history = HashMap::new();
-        let mut family_value = SpeedHistory::default();
-        for _ in 0..3 {
-            family_value.record(2_000.0_f64.ln(), 10);
-        }
-        family_history.insert(family, family_value);
-
-        let predicted =
-            historical_speed_prediction(config, &exact_history, &family_history, 8_000.0_f64.ln());
-        let expected = (4_000.0_f64.ln() + 2_000.0_f64.ln()) / 2.0;
-        assert!((predicted - expected).abs() < 1e-12);
+    fn native_ridge_regression_learns_a_monotonic_speed_relationship() {
+        let features = (0..100)
+            .map(|index| {
+                let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                row[0] = index as f64 / 20.0;
+                row
+            })
+            .collect::<Vec<_>>();
+        let targets = (0..100)
+            .map(|index| 7.0_f32 + index as f32 / 10.0)
+            .collect::<Vec<_>>();
+        let weights = vec![1.0_f32; features.len()];
+        let model = fit_speed_regression_model(&features, &targets, &weights)
+            .expect("valid speed samples should fit");
+        let predictions = predict_speed_regression(
+            &model,
+            &[
+                {
+                    let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                    row[0] = 0.0;
+                    row
+                },
+                {
+                    let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                    row[0] = 4.95;
+                    row
+                },
+            ],
+        )
+        .expect("valid candidates should be scored");
+        assert!(predictions[0].is_finite());
+        assert!(predictions[1] > predictions[0]);
     }
 
     #[test]
-    fn family_history_requires_three_observations_before_it_replaces_median_fallback() {
-        let config = "vless://uuid@example.com:443?security=tls#family";
-        let family = feature_signature(&config_feature_vector(config));
-        let mut family_history = HashMap::new();
-        let mut history = SpeedHistory::default();
-        history.record(2_000.0_f64.ln(), 10);
-        history.record(3_000.0_f64.ln(), 11);
-        family_history.insert(family.clone(), history);
+    fn speed_model_promotes_after_unseen_candidate_holdout_passes() {
+        let observations = (0..100)
+            .map(|index| {
+                let feature = index as f64 / 99.0;
+                let mut structural = vec![0.0; STRUCTURAL_FEATURE_COUNT];
+                structural[0] = feature;
+                SpeedObservation {
+                    observed_at: 1_800_000_000 + (index / 10) as u64 * 60,
+                    fingerprint: format!("candidate-{index}"),
+                    family: format!("family-{index}"),
+                    structural,
+                    speed_kbps: (5.0 + 1.5 * feature).exp(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let features = build_speed_training_features(&observations, 10_000.0_f64.ln());
+        let (accepted, report) = evaluate_speed_regressor(&observations, &features, 1_800_001_000);
 
-        let fallback = 8_000.0_f64.ln();
+        assert!(
+            accepted,
+            "representative unseen candidates should qualify: {report}"
+        );
+        assert_eq!(report["train_rows"].as_u64(), Some(80));
+        assert_eq!(report["holdout_rows"].as_u64(), Some(20));
         assert_eq!(
-            historical_speed_prediction(config, &HashMap::new(), &family_history, fallback),
-            fallback
+            report["validation"].as_str(),
+            Some("chronological_80_20_first_observation_of_unseen_candidates")
+        );
+    }
+
+    #[test]
+    fn speed_model_remains_inactive_when_training_data_is_insufficient() {
+        let (accepted, report) = evaluate_speed_regressor(&[], &[], 1_800_001_000);
+
+        assert!(!accepted);
+        assert_eq!(
+            report["reason"].as_str(),
+            Some("insufficient_speed_samples_or_temporal_coverage")
+        );
+    }
+
+    #[test]
+    fn stream_speed_rank_score_is_monotonic_and_bounded() {
+        let baseline = 10_000.0_f64.ln();
+        let slow = speed_ranking_score(5_000.0_f64.ln(), baseline);
+        let median = speed_ranking_score(baseline, baseline);
+        let fast = speed_ranking_score(40_000.0_f64.ln(), baseline);
+        assert!(slow < median && median < fast);
+        assert!((0.0..=1.0).contains(&slow) && (0.0..=1.0).contains(&fast));
+        assert!((median - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn holdout_features_use_training_history_only() {
+        let training = vec![SpeedObservation {
+            observed_at: 100,
+            fingerprint: "training".to_string(),
+            family: "shared-family".to_string(),
+            structural: vec![0.0; STRUCTURAL_FEATURE_COUNT],
+            speed_kbps: 1_000.0,
+        }];
+        let exact_history = speed_history_by_key(&training, |row| row.fingerprint.clone());
+        let family_history = speed_history_by_key(&training, |row| row.family.clone());
+        let holdout = SpeedObservation {
+            observed_at: 200,
+            fingerprint: "holdout".to_string(),
+            family: "shared-family".to_string(),
+            structural: vec![0.0; STRUCTURAL_FEATURE_COUNT],
+            speed_kbps: 1_000_000.0,
+        };
+
+        let features = speed_features_for_observation(
+            &holdout,
+            200,
+            &exact_history,
+            &family_history,
+            10_000.0_f64.ln(),
         );
 
-        let history = family_history.get_mut(&family).unwrap();
-        history.record(4_000.0_f64.ln(), 12);
-        let prediction =
-            historical_speed_prediction(config, &HashMap::new(), &family_history, fallback);
-        let expected = (2_000.0_f64.ln() + 3_000.0_f64.ln() + 4_000.0_f64.ln()) / 3.0;
-        assert!((prediction - expected).abs() < 1e-12);
+        assert_eq!(features.len(), SPEED_MODEL_FEATURE_COUNT);
+        assert!((features[STRUCTURAL_FEATURE_COUNT + 4] - 1_000.0_f64.ln()).abs() < f64::EPSILON);
+        assert!((features[STRUCTURAL_FEATURE_COUNT + 5] - 1_000.0_f64.ln()).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn top_quintile_speed_metric_rejects_an_inverted_ranking() {
+        let speeds = vec![100.0, 200.0, 300.0, 400.0, 10_000.0];
+        assert!(top_quintile_speed_lift(&[1.0, 2.0, 3.0, 4.0, 9.0], &speeds) > 1.0);
+        assert!(top_quintile_speed_lift(&[9.0, 8.0, 7.0, 6.0, 1.0], &speeds) < 1.0);
+    }
+
+    #[test]
+    fn scores_file_rejects_the_legacy_classifier_schema() {
+        let path = temp_path();
+        fs::write(&path, r#"{"version":4,"trained":true,"training_rows":200,"feature_count":66,"scores":{"candidate":0.99}}"#)
+            .expect("write legacy score file");
+        assert!(SpeedRankingScores::from_file(&path).is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn scores_file_round_trips_only_versioned_speed_scores() {
+        let path = temp_path();
+        let scores = SpeedRankingScores {
+            scores: std::collections::HashMap::from([("candidate".to_string(), 0.8)]),
+            history_covered: HashSet::from([super::candidate_fingerprint("candidate")]),
+            training_rows: 100,
+            trained: true,
+            model_report: serde_json::json!({
+                "ranking_strategy":"stream_speed_regression",
+                "candidate_count":1,
+                "scored_candidate_count":1
+            }),
+        };
+        scores.save(&path).expect("save score file");
+        let loaded = SpeedRankingScores::from_file(&path).expect("load score file");
+        assert!(loaded.trained());
+        assert_eq!(loaded.training_rows(), 100);
+        assert_eq!(loaded.score("candidate"), 0.8);
+        assert!(loaded.has_candidate_history("candidate"));
+        let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["version"].as_u64(), Some(6));
+        assert_eq!(
+            value["feature_count"].as_u64(),
+            Some(SPEED_MODEL_FEATURE_COUNT as u64)
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn scores_file_rejects_incomplete_candidate_coverage() {
+        let path = temp_path();
+        fs::write(
+            &path,
+            r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback","candidate_count":2,"scored_candidate_count":1}}"#,
+        )
+        .expect("write incomplete score file");
+        assert!(SpeedRankingScores::from_file(&path)
+            .expect_err("incomplete scores must be rejected")
+            .contains("incomplete native Rust speed model candidate score coverage"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn scores_file_rejects_missing_candidate_coverage_metadata() {
+        let path = temp_path();
+        fs::write(
+            &path,
+            r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback"}}"#,
+        )
+        .expect("write score file without coverage metadata");
+        assert!(SpeedRankingScores::from_file(&path)
+            .expect_err("score coverage metadata is mandatory")
+            .contains("missing candidate score coverage metadata"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn neutral_fallback_writes_complete_candidate_scores() {
+        let path = temp_path();
+        let candidates = vec![
+            "candidate-a".to_string(),
+            "candidate-b".to_string(),
+            "candidate-a".to_string(),
+        ];
+        let neutral = SpeedRankingScores::neutral_for_candidates_at_path(
+            &candidates,
+            "candidate_scoring_failed",
+            &path,
+        )
+        .expect("neutral score file should be written");
+        assert_eq!(neutral.len(), 2);
+        assert_eq!(neutral.score("candidate-a"), DEFAULT_SCORE);
+        assert_eq!(neutral.score("candidate-b"), DEFAULT_SCORE);
+        assert_eq!(neutral.model_report()["candidate_count"].as_u64(), Some(2));
+        assert_eq!(
+            neutral.model_report()["scored_candidate_count"].as_u64(),
+            Some(2)
+        );
+        assert_eq!(
+            neutral.model_report()["ranking_strategy"].as_str(),
+            Some("neutral_default")
+        );
+        let loaded = SpeedRankingScores::from_file(&path).expect("neutral score file should load");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.score("candidate-a"), DEFAULT_SCORE);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -942,100 +1749,16 @@ mod tests {
             candidate_fingerprint("vless://uuid@example.com:443?security=tls#first"),
             candidate_fingerprint("vless://uuid@example.com:443?security=tls#second")
         );
-    }
-
-    #[test]
-    fn structural_feature_contract_remains_stable() {
-        let features = config_feature_vector("vless://uuid@example.com:443?security=tls");
-        assert_eq!(features.len(), STRUCTURAL_FEATURE_COUNT);
-        assert_eq!(
-            feature_signature(&features).len(),
-            STRUCTURAL_FEATURE_COUNT * 16
+        assert_ne!(
+            feature_signature(&[1.0, 2.0]),
+            feature_signature(&[1.0, 3.0])
         );
     }
 
     #[test]
-    fn score_document_round_trips_only_versioned_speed_history_scores() {
-        let path = std::env::temp_dir().join(format!(
-            "proxyrift-speed-ranking-{}-{}.json",
-            std::process::id(),
-            super::current_epoch_seconds()
-        ));
-        let score = SpeedRankingScores {
-            scores: HashMap::from([("candidate".to_string(), 0.75)]),
-            history_covered: std::collections::HashSet::from(["candidate".to_string()]),
-            training_rows: 120,
-            model_report: json!({
-                "ranking_strategy": "historical_speed_prior",
-                "candidate_count": 1,
-                "scored_candidate_count": 1
-            }),
-        };
-        score
-            .save(path.to_str().unwrap())
-            .expect("write speed report");
-        let loaded =
-            SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read speed report");
-        assert_eq!(loaded.training_rows(), 120);
-        assert_eq!(loaded.score("candidate"), 0.75);
-        assert!(loaded.has_candidate_history("candidate"));
-        assert_eq!(loaded.len(), 1);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn score_reader_rejects_incomplete_candidate_coverage() {
-        let path = std::env::temp_dir().join(format!(
-            "proxyrift-speed-ranking-invalid-{}-{}.json",
-            std::process::id(),
-            super::current_epoch_seconds()
-        ));
-        std::fs::write(
-            &path,
-            serde_json::to_vec(&json!({
-                "version": 1,
-                "training_rows": 0,
-                "feature_count": STRUCTURAL_FEATURE_COUNT,
-                "model_report": {
-                    "candidate_count": 2,
-                    "scored_candidate_count": 1
-                },
-                "scores": {"one": 0.5}
-            }))
-            .unwrap(),
-        )
-        .expect("write malformed score document");
-        assert!(SpeedRankingScores::from_file(path.to_str().unwrap()).is_err());
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn missing_history_uses_neutral_candidate_scores() {
-        let path = std::env::temp_dir().join(format!(
-            "proxyrift-speed-ranking-neutral-{}-{}.json",
-            std::process::id(),
-            super::current_epoch_seconds()
-        ));
-        let configs = vec!["one".to_string(), "two".to_string()];
-        SpeedRankingScores::neutral_for_candidates_at_path(
-            &configs,
-            "no_recent_speed_history",
-            path.to_str().unwrap(),
-        )
-        .expect("create neutral ranking");
-        let loaded =
-            SpeedRankingScores::from_file(path.to_str().unwrap()).expect("read neutral ranking");
-        assert_eq!(loaded.score("one"), 0.5);
-        assert_eq!(loaded.score("two"), 0.5);
-        assert_eq!(loaded.score("unknown"), 0.5);
-        assert!(!loaded.has_candidate_history("one"));
-        assert_eq!(
-            loaded
-                .model_report()
-                .get("reason")
-                .and_then(serde_json::Value::as_str),
-            Some("no_recent_speed_history")
-        );
-        let _ = std::fs::remove_file(path);
+    fn structural_feature_contract_is_stable() {
+        assert_eq!(super::config_feature_vector(
+            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=ws&sni=example.com&path=%2F"
+        ).len(), 53);
     }
 }

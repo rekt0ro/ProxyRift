@@ -346,6 +346,13 @@ fn observation_backend_for_config(config: &str) -> Backend {
 }
 
 fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
+    write_runtime_observations_with_speed_ranking(events, None);
+}
+
+fn write_runtime_observations_with_speed_ranking(
+    events: Vec<RuntimeObservationEvent>,
+    speed_ranking: Option<&SpeedRankingScores>,
+) {
     if events.is_empty() {
         return;
     }
@@ -403,7 +410,14 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
                     target_identity: event.target_identity.as_deref(),
                     pipeline_version: Some("2"),
                     validator_version: Some(VALIDATOR_VERSION),
-                    model_version: None,
+                    model_version: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                        && speed_ranking.is_some_and(|scores| scores.trained())
+                    {
+                        Some("proxyrift-ridge-speed-regression")
+                    } else {
+                        None
+                    },
                     target_version: None,
                     probe_profile: event.probe_profile,
                     run_id: Some(&run_id),
@@ -432,8 +446,20 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
                     evidence_kind: event.evidence_kind,
                     target_count: event.target_count,
                     target_success_count: event.target_success_count,
-                    speed_prior_score: None,
-                    speed_prior_available: None,
+                    speed_prior_score: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                    {
+                        speed_ranking.map(|scores| scores.score(&event.config))
+                    } else {
+                        None
+                    },
+                    speed_prior_available: if event.stage == ObservationStage::HttpHandshake
+                        && event.outcome == ObservationOutcome::Pass
+                    {
+                        speed_ranking.map(|scores| scores.trained())
+                    } else {
+                        None
+                    },
                 },
             );
             match record {
@@ -1142,9 +1168,7 @@ fn append_transport_observations(
     }
     match store.append(records, observed_at) {
         Ok(count) => println!("[INFO] [Observation V2] Transport observations appended: {count}"),
-        Err(error) => println!(
-            "[ERROR] [Observation V2] Transport observation append failed | reason: {error}"
-        ),
+        Err(_) => println!("[ERROR] [Observation V2] Transport observation append failed"),
     }
 }
 
@@ -2044,8 +2068,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 &http_candidate_keys,
                 &named_config_sources,
             );
-            write_runtime_observations(events);
-            (results, passed)
+            (results, passed, events)
         }
         Err(_) => {
             let mut events = http_handshake_candidates
@@ -2093,32 +2116,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             return Err("HTTP-handshake validation could not complete".into());
         }
     };
-    let (http_probe_results, singbox_http_passed_keys) = http_probe_results;
+    let (http_probe_results, singbox_http_passed_keys, http_observation_events) =
+        http_probe_results;
     let mut http_latency_by_key = HashMap::<String, u64>::with_capacity(http_probe_results.len());
     for (config, metrics) in &http_probe_results {
-        if metrics.successes > 0
-            && !metrics.successful_targets.is_empty()
-            && metrics.median_ms.is_finite()
-            && metrics.median_ms >= 0.0
-            && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS
-        {
-            http_latency_by_key.insert(dedup_key(config), metrics.median_ms.round() as u64);
+        if metrics.median_ms.is_finite() && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS {
+            http_latency_by_key
+                .insert(dedup_key(config), metrics.median_ms.max(0.0).round() as u64);
         }
     }
-
-    let light_eligible_http_keys = http_latency_by_key.keys().cloned().collect::<HashSet<_>>();
-    let mut downstream_not_tested_events = Vec::new();
-    let mut observation_candidate_configs =
-        compatibility_rejections.keys().cloned().collect::<Vec<_>>();
-    observation_candidate_configs.extend(configs.iter().cloned());
-    append_light_downstream_not_tested_events(
-        &mut downstream_not_tested_events,
-        &observation_candidate_configs,
-        &HashMap::new(),
-        &light_eligible_http_keys,
-        &named_config_sources,
-    );
-    write_runtime_observations(downstream_not_tested_events);
 
     let mut ranked_working_configs = http_handshake_candidates
         .iter()
@@ -2130,6 +2136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .collect::<Vec<_>>();
 
     if ranked_working_configs.is_empty() {
+        write_runtime_observations(http_observation_events);
         println!(
             "[WARN] No configs passed the HTTP handshake reachability check; preserving existing published subscriptions."
         );
@@ -2151,8 +2158,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let speed_ranking = match SpeedRankingScores::train_and_score(&speed_ranking_candidates) {
         Ok(scores) => {
             println!(
-                "[INFO] [Speed ranking] Historical speed prior | Samples: {} | Candidates: {}",
-                scores.training_rows(),
+                "[INFO] [Speed ranking] Post-handshake candidate model | Trained: {} | Candidates: {}",
+                scores.trained(),
                 speed_ranking_candidates.len()
             );
             scores
@@ -2162,6 +2169,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             SpeedRankingScores::default()
         }
     };
+
+    write_runtime_observations_with_speed_ranking(http_observation_events, Some(&speed_ranking));
 
     ranked_working_configs.sort_unstable_by(|(config_a, latency_a), (config_b, latency_b)| {
         speed_ranking
@@ -2912,7 +2921,6 @@ fn compatibility_rejection_artifact_record(
     source_count: usize,
 ) -> Value {
     let context = cheap_compatibility_rejection_context(config, reason);
-
     serde_json::json!({
         "reason": reason,
         "scheme": context.scheme,
