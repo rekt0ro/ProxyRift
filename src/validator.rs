@@ -8277,8 +8277,7 @@ mod tests {
         assert_eq!(shadowsocks["settings"]["method"], "aes-256-gcm");
         assert_eq!(shadowsocks["settings"]["password"], "secret");
 
-        let http = parse_config("http://user:secret@example.com:8080")
-            .expect("HTTP should parse");
+        let http = parse_config("http://user:secret@example.com:8080").expect("HTTP should parse");
         assert_eq!(http["settings"]["user"], "user");
         assert_eq!(http["settings"]["pass"], "secret");
 
