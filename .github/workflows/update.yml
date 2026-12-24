@@ -203,6 +203,7 @@ jobs:
             });
 
       - name: Run delayed Stability follow-ups
+        continue-on-error: true
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift

@@ -84,6 +84,7 @@ abort "Delayed Stability follow-up must run after transport collection and befor
   stability_followup &&
     steps.index(collect_transport) < steps.index(stability_followup) &&
     steps.index(stability_followup) < steps.index(build_light) &&
+    stability_followup["continue-on-error"] == true &&
     stability_followup.fetch("run", "").include?("--stability-followup-only") &&
     stability_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
     stability_followup.fetch("run", "").include?("--singbox") &&
