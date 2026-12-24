@@ -1293,8 +1293,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut stale_probe_config_candidates = HashMap::<String, (String, HashSet<usize>)>::new();
     let mut stale_probe_config_priorities = BinaryHeap::<([u8; 32], String)>::new();
     let source_http_warnings = Arc::new(Mutex::new(Vec::<(usize, u16, String)>::new()));
-    let source_size_warnings =
-        Arc::new(Mutex::new(Vec::<(usize, String, Option<u64>, Option<usize>)>::new()));
+    let source_size_warnings = Arc::new(Mutex::new(
+        Vec::<(usize, String, Option<u64>, Option<usize>)>::new(),
+    ));
     let source_fetch_failures = Arc::new(Mutex::new(HashMap::<&'static str, usize>::new()));
 
     let mut source_results = stream::iter(sources.iter().cloned().enumerate())
@@ -3632,10 +3633,9 @@ mod tests {
         append_limited_chunk, assign_config_names, compatibility_rejection_artifact_record,
         decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
-        source_host_label,
-        split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
-        wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
-        ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
+        source_host_label, split_concatenated_configs, tcp_endpoint_groups, transport_probe_key,
+        trim_config, wireguard_key, FailureCategory, ObservationOutcome, ObservationStage,
+        ObservationStore, ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -3644,10 +3644,9 @@ mod tests {
 
     #[test]
     fn source_host_label_excludes_credentials_path_and_query() {
-        let url = Url::parse(
-            "https://user:secret@example.com:8443/private/feed?token=secret#fragment",
-        )
-        .expect("source URL should parse");
+        let url =
+            Url::parse("https://user:secret@example.com:8443/private/feed?token=secret#fragment")
+                .expect("source URL should parse");
 
         assert_eq!(source_host_label(&url), "example.com");
     }
