@@ -50,6 +50,7 @@ expected_observation_steps = [
   "Restore prior signed Observation V2 history",
   "Collect & transport-test configs",
   "Build Light subscription",
+  "Run delayed Stability follow-ups",
   "Evaluate ML Intelligence V2 in shadow mode"
 ].sort
 actual_observation_steps = steps.select do |step|
@@ -76,6 +77,23 @@ abort "Production collector must receive the signed-observation key and independ
     collect_transport.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
     collect_transport.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
     collect_transport.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
+stability_followup = steps.find do |step|
+  step["name"] == "Run delayed Stability follow-ups"
+end
+abort "Delayed Stability follow-up must run after transport collection and before Light validation" unless
+  stability_followup &&
+    steps.index(collect_transport) < steps.index(stability_followup) &&
+    steps.index(stability_followup) < steps.index(build_light) &&
+    stability_followup.fetch("run", "").include?("--stability-followup-only") &&
+    stability_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
+    stability_followup.fetch("run", "").include?("--singbox") &&
+    stability_followup.fetch("run", "").include?("--xray") &&
+    stability_followup.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}"
+abort "Delayed Stability follow-up must use an isolated logical run ID" unless
+  File.read("src/bin/polish_light.rs", encoding: "UTF-8").match?(
+    /append_observation_run_id_suffix\(\s*&observation_run_id\(started_at\),\s*"stability_followup",?\s*\)/m
+  )
+
 abort "Light builder must receive the Observation V2 key for stage capture" unless
   build_light &&
     build_light.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&

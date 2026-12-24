@@ -202,6 +202,15 @@ jobs:
               context: "Update Configs"
             });
 
+      - name: Run delayed Stability follow-ups
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: |
+          echo "::group::Delayed Stability follow-up details"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/polish_light --stability-followup-only --candidates subscriptions/.light-candidates.txt --workers 48 --xray xray --singbox "$HOME/.local/bin/sing-box"
+
       - name: "Build Light subscription"
         id: build_light
         env:
