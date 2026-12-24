@@ -433,7 +433,8 @@ impl SpeedRankingScores {
     }
 
     pub fn has_candidate_history(&self, config: &str) -> bool {
-        self.history_covered.contains(&candidate_fingerprint(config))
+        self.history_covered
+            .contains(&candidate_fingerprint(config))
     }
 
     pub fn len(&self) -> usize {
