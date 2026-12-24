@@ -65,7 +65,7 @@ report_upload = finalize_steps.find { |step| step["name"] == "Upload ML Intellig
 abort "Observation archive must be optional, signed, and retained for seven days" unless
   observation_upload &&
     observation_upload["uses"] == artifact_action &&
-    observation_upload.dig("with", "name") == "observation-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    observation_upload.dig("with", "name") == "ProxyRift • Run #${{ github.run_number }} • 03 Observation V2 history • Attempt ${{ github.run_attempt }}" &&
     observation_upload.dig("with", "if-no-files-found") == "ignore" &&
     observation_upload.dig("with", "retention-days").to_s == "7" &&
     observation_upload.dig("with", "path").to_s.scan(/\[0-9a-f\]/).length == 16
@@ -73,7 +73,7 @@ abort "Observation archive must be optional, signed, and retained for seven days
 abort "Aggregate ML report must be archived with the same branch-local retention" unless
   report_upload &&
     report_upload["uses"] == artifact_action &&
-    report_upload.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    report_upload.dig("with", "name") == "ProxyRift • Run #${{ github.run_number }} • 04 ML Intelligence V2 shadow • Attempt ${{ github.run_attempt }}" &&
     report_upload.dig("with", "path") == "/tmp/proxyrift/ml-intelligence-v2-report.json" &&
     report_upload.dig("with", "if-no-files-found") == "ignore" &&
     report_upload.dig("with", "retention-days").to_s == "7"
