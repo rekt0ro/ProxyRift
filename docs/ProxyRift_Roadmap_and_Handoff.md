@@ -2516,3 +2516,29 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Phase 6 remains IN PROGRESS / NOT ACCEPTED, limited to GitHub-hosted runner-placement attribution. It cannot deliver independent regional/ISP coverage and does not authorize regional consumer claims.
 - Phase 4 remains in progress and shadow-only. Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains active.
 - All implementation changes remain on `test`. `main`, production subscriptions, and production workflows were not modified by this architecture correction.
+
+### 14.40 Exact-SHA runner collector CI, interrupted live capture, and toolchain audit — 2026-12-24
+
+#### Collector correction and code CI
+
+- The final collector correction is on signed test HEAD abe0fb3d9167367af94b4b6a86e38a021b8ef534 (fix: bind runner placement logs to exact attempt). GitHub reports the commit signature as verified.
+- Functional CI run 51605216008 (CI #3091) completed successfully against that exact SHA at 2026-12-24 14:40 UTC. Its validate job completed with 56 successful steps, three skipped steps, and no failed steps. This included Cargo.lock metadata verification, workflow/composite-action YAML, shell, Python and Ruby checks, all Python tests, Observation V2 runtime wiring, consumer export and golden-contract validation, Rust formatting, Rust tests, ML V2 no-data fallback, Clippy, whitespace, and clean-worktree checks. The related signing workflow run 51605216020 also succeeded. Signing is reported separately from the functional CI gate.
+- The previous CI run for unsigned source SHA 818ad489e495ee535c6c84717daa2da683b09e3d was cancelled during the signing replacement. It is superseded by the successful exact-SHA run above.
+
+#### Interrupted Observation-only run and artifact accounting
+
+- Update Configs run #2370 (51604222528) used parent SHA fe7f848c482bcea333458a506daa7b8cc8449025, before the attempt-specific collector correction. The run was cancelled after the source collection and delayed Stability follow-up steps succeeded, while Light validation was in progress. Light validation therefore did not complete; ML Intelligence V2 evaluation and the later signed-observation verification step were skipped. The downstream runner-placement job was cancelled and no runner-vantage artifact was produced.
+- The run did upload its cumulative Observation V2 snapshot as artifact 17775489356 (observation-v2-51604222528-1, 9,618,334 compressed bytes). The snapshot contained 75,961 signed records in total, including 3,768 records from run #2370. Those records remain part of the retained observation history, but the interrupted run is not a complete Light/ML evaluation and does not satisfy Phase 6 collector verification.
+- Run #2370 cannot validate the new collector because it checked out the parent SHA, and its runner-placement job never ran to completion. The next required runtime evidence is a successful test-only Observation-only Capture run using abe0fb3... or a later test SHA, followed by review of its runner-vantage-{run_id}-{attempt} artifact and its exact run/attempt/job/SHA binding.
+
+#### Toolchain, actions, and dependency automation audit
+
+- The pinned Rust toolchain remains 1.100.1; Python remains 3.15.3; Ruby remains 4.0.10. These pins were checked against their official stable release sources for this audit. The attempted Rust 1.101.0 pin recorded in §14.38 was not a stable downloadable toolchain and remains superseded by the correction in §14.39.
+- All external GitHub Actions used by the current workflows were checked against their official latest stable release tags and immutable commit SHAs. The current pins remain aligned: checkout v7.0.1, setup-python v7.1.0, upload-artifact v7.0.2, cache v6.1.0, github-script v9.0.0, setup-rust-toolchain v2.0.2, setup-ruby v1.349.0, create-pull-request v8.1.4, and CodeQL Action v4.39.7. No action pin change was needed.
+- Dependabot already updates GitHub Actions and Cargo daily. Added the supported rust-toolchain ecosystem with a daily schedule so the repository's rust-toolchain.toml is monitored as well. No Cargo manifest or lockfile was hand-edited; Cargo dependency updates remain under the existing daily Cargo updater.
+
+#### Scope and gates
+
+- Phase 6 remains IN PROGRESS / NOT ACCEPTED, limited to GitHub-hosted runner-placement attribution. Functional CI validates the collector code, but a successful live runner-placement artifact from the corrected source SHA is still outstanding. No consumer-geography, ISP, ASN, or independent regional claim is authorized.
+- Phase 4 remains IN PROGRESS / shadow-only and not formally accepted. Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains ACTIVE.
+- The only repository changes in this addendum are on test: the Dependabot Rust toolchain updater and this handoff entry. No production workflow was dispatched by this work, and main was not modified.
