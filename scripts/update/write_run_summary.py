@@ -62,13 +62,6 @@ def format_percentage(value_text: str) -> str:
     return f"{float(value_text) * 100:.1f}%"
 
 
-def format_compact_number(value_text: str) -> str:
-    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value_text):
-        return value_text
-    number = float(value_text)
-    return str(int(number)) if number.is_integer() else f"{number:g}"
-
-
 def format_model_decision(accepted: str, reason: str, minimum_lift: str) -> str:
     if accepted.lower() == "true":
         return "Active"
@@ -197,10 +190,17 @@ def job_started_and_publish_completed(jobs: Any) -> tuple[Any, Any]:
     return "", ""
 
 
+def format_duration(seconds: int) -> str:
+    minutes, remainder = divmod(abs(seconds), 60)
+    if minutes:
+        return f"{minutes}m {remainder:02d}s" if remainder else f"{minutes}m"
+    return f"{remainder}s"
+
+
 def format_minutes(seconds: str | int) -> str:
     text = str(seconds)
     if re.fullmatch(r"[0-9]+", text):
-        return f"{int(text) / 60:.1f} min"
+        return format_duration(int(text))
     return UNKNOWN
 
 
@@ -209,7 +209,8 @@ def format_delta(current: str | int, previous: str | int) -> str:
     if re.fullmatch(r"[0-9]+", current_text) and re.fullmatch(r"[0-9]+", previous_text):
         delta = int(current_text) - int(previous_text)
         pct = (delta / int(previous_text) * 100) if int(previous_text) > 0 else 0
-        return f"{delta / 60:+.1f} min ({pct:+.1f}%)"
+        sign = "+" if delta > 0 else "-" if delta < 0 else ""
+        return f"{sign}{format_duration(delta)} ({pct:+.1f}%)"
     return UNKNOWN
 
 
@@ -222,12 +223,6 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     prepare = env.get("PREPARE_OUTCOME", "")
     publish = env.get("PUBLISH_OUTCOME", "")
     overall_status = stage_status(env.get("JOB_STATUS", ""))
-
-    collection_status = stage_status(discovery)
-    if collection_status == "Complete" and collect != "success":
-        collection_status = stage_status(collect)
-    if collection_status == "Complete" and light != "success":
-        collection_status = stage_status(light)
 
     generation_status = stage_status(generation)
     if generation_status == "Complete" and prepare != "success":
@@ -253,7 +248,6 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     raw_strategy = str(model_report.get("ranking_strategy", "neutral_default"))
     ranking_strategy = "stream_speed_regression" if trained == "true" else raw_strategy
 
-    ml_rows = value(training_stats, "dataset.speed_samples") if training_stats else "n/a"
     ml_new_rows = value(training_stats, "dataset.new_speed_samples") if training_stats else "n/a"
     speed_samples = value(score_doc, "model_report.speed_samples", "n/a")
     unique_candidates = value(score_doc, "model_report.unique_candidates", "n/a")
@@ -284,13 +278,64 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     if metrics["published_from_fresh_families"].isdigit() and metrics["published"].isdigit() and int(metrics["published"]) > 0:
         fresh_actual = f"{int(metrics['published_from_fresh_families']) / int(metrics['published']) * 100:.1f}%"
 
+    light_report = read_json(tmp_dir / "light-validation-report.json")
+    light_evidence_available = (
+        isinstance(light_report, dict)
+        and isinstance(light_report.get("configurations"), list)
+    )
+    light_configurations = light_report.get("configurations", []) if light_evidence_available else []
+    required_download_bytes = light_report.get("required_download_bytes") if light_evidence_available else None
+    validated_light_count = 0
+    if isinstance(light_configurations, list):
+        for config in light_configurations:
+            if not isinstance(config, dict):
+                continue
+            one_mib = config.get("one_mib", {})
+            nine_mib = config.get("nine_mib_sustained", {})
+            if (
+                config.get("validation_passed") is True
+                and config.get("validated_core") == "sing-box"
+                and config.get("total_download_bytes") == required_download_bytes
+                and isinstance(one_mib, dict)
+                and one_mib.get("bytes") == 1_048_576
+                and one_mib.get("passed") is True
+                and isinstance(nine_mib, dict)
+                and nine_mib.get("bytes") == 9_437_184
+                and nine_mib.get("passed") is True
+            ):
+                validated_light_count += 1
+
+    try:
+        stats_published_count = int(metrics["published"])
+    except ValueError:
+        stats_published_count = -1
+    light_evidence_count = len(light_configurations) if light_evidence_available else -1
+    light_evidence_consistent = (
+        light_evidence_available
+        and light_count == stats_published_count == light_evidence_count
+        and validated_light_count == light_evidence_count
+        and required_download_bytes == 10_485_760
+    )
+
+    shadow_report = read_json(tmp_dir / "ml-intelligence-v2-report.json")
+    shadow_classifiers = shadow_report.get("classifiers", []) if isinstance(shadow_report, dict) else []
+    shadow_regressors = shadow_report.get("regressors", []) if isinstance(shadow_report, dict) else []
+    shadow_classifier_ready = sum(
+        1 for item in shadow_classifiers
+        if isinstance(item, dict) and item.get("status") == "shadow_ready"
+    ) if isinstance(shadow_classifiers, list) else 0
+    shadow_regressor_ready = sum(
+        1 for item in shadow_regressors
+        if isinstance(item, dict) and item.get("status") == "shadow_ready"
+    ) if isinstance(shadow_regressors, list) else 0
+
     repository = env.get("GH_REPOSITORY", "")
     run_id = env.get("GITHUB_RUN_ID", "")
     run_number_text = env.get("GITHUB_RUN_NUMBER", "")
     try:
-        run_number = int(run_number_text)
+        run_number_index = int(run_number_text)
     except ValueError:
-        run_number = 0
+        run_number_index = 0
     current_jobs = gh_json(repository, f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100") if repository and run_id else None
     collect_elapsed = step_elapsed(current_jobs, "Collect & transport-test configs")
     light_elapsed = step_elapsed(current_jobs, "Build Light subscription")
@@ -308,14 +353,14 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     previous_total_elapsed = UNKNOWN
     previous_collect_elapsed = UNKNOWN
     previous_light_elapsed = UNKNOWN
-    runs = gh_json(repository, f"/repos/{repository}/actions/workflows/update.yml/runs?per_page=30") if repository and run_number else None
+    runs = gh_json(repository, f"/repos/{repository}/actions/workflows/update.yml/runs?per_page=30") if repository and run_number_index else None
     if isinstance(runs, dict) and isinstance(runs.get("workflow_runs"), list):
         previous = [
             item for item in runs["workflow_runs"]
             if isinstance(item, dict)
             and item.get("status") == "completed"
             and isinstance(item.get("run_number"), int)
-            and item["run_number"] < run_number
+            and item["run_number"] < run_number_index
         ]
         previous.sort(key=lambda item: item["run_number"])
         if previous:
@@ -346,73 +391,122 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     else:
         validation_split = "Not available — validation data requirements were not met"
 
-    rows = [
-        "# ProxyRift Update",
-        "",
-        f"**Overall status:** {overall_status}",
-        "",
-        "## Pipeline status",
-        "",
-        "| Stage | Result |",
-        "|---|---|",
-        f"| Discovery and validation | {collection_status} |",
-        f"| Subscription generation | {generation_status} |",
-        f"| Publishing | {publish_status} |",
-        "",
-        "## Runtime",
-        "",
-    ]
-    if previous_run_number:
-        rows.extend([
-            f"| Stage | This run | Previous (#{previous_run_number}) | Change |",
-            "|---|---:|---:|---:|",
-            f"| Total pipeline | {current_total_display} | {previous_total_display} | {total_delta_display} |",
-            f"| Collection and transport | {current_collect_display} | {previous_collect_display} | {collect_delta_display} |",
-            f"| Light validation | {current_light_display} | {previous_light_display} | {light_delta_display} |",
-        ])
+    run_number_label = run_number_text
+    run_id = env.get("GITHUB_RUN_ID", "")
+    server_url = env.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    run_url = f"{server_url}/{repository}/actions/runs/{run_id}" if repository and run_id else ""
+
+    try:
+        selection_cap = int(metrics["selection_target"])
+    except ValueError:
+        selection_cap = 0
+
+    if selection_cap > 0:
+        capacity_used = f"{light_count:,} / {selection_cap:,} max ({100 * light_count / selection_cap:.1f}% used)"
     else:
-        rows.extend([
-            "| Stage | This run |",
-            "|---|---:|",
-            f"| Total pipeline | {current_total_display} |",
-            f"| Collection and transport | {current_collect_display} |",
-            f"| Light validation | {current_light_display} |",
-            "",
-            "_No previous completed update run was found for comparison._",
-        ])
-    rows.extend([
+        capacity_used = f"{light_count:,} configs · cap unavailable"
+
+    if light != "success":
+        light_quality = f"Light validation {stage_status(light).lower()}; current output may be retained from the previous run"
+    elif light_evidence_consistent:
+        light_quality = (
+            f"{format_count(validated_light_count)} validation records passed sing-box 10 MiB checks; "
+            "record count matches published Light output"
+        )
+    elif light_evidence_available:
+        light_quality = (
+            "⚠ Validation evidence mismatch — "
+            f"subscription: {format_count(light_count)}, stats: {format_count(stats_published_count)}, "
+            f"report: {format_count(light_evidence_count)}, fully validated: {format_count(validated_light_count)}"
+        )
+    else:
+        light_quality = "Validation evidence unavailable"
+
+    try:
+        mix_total = sum(
+            int(metrics[key])
+            for key in ("published_new_candidates", "published_expired_candidates", "published_revalidated")
+        )
+    except ValueError:
+        mix_total = -1
+    selection_mix_consistent = mix_total == light_count == stats_published_count
+
+    if accepted.lower() == "true":
+        ranking_headline = (
+            f"Speed model active · {format_mae_change(improvement)} MAE · "
+            f"top-20% holdout lift {format_multiplier(speed_lift)}"
+        )
+    else:
+        ranking_headline = (
+            f"{format_ranking_strategy(ranking_strategy)} · "
+            f"{format_model_decision(accepted, reason, minimum_lift)}"
+        )
+
+    stage_items = [
+        ("Sources", stage_status(discovery)),
+        ("Collection", stage_status(collect)),
+        ("Light", stage_status(light)),
+        ("Exports", generation_status),
+        ("Publishing", publish_status),
+    ]
+    stage_summary = " · ".join(f"{name}: {result.lower()}" for name, result in stage_items)
+    status_label = {
+        "Complete": "✓ Publication pipeline complete",
+        "Failed": "✕ Publication pipeline failed",
+        "Cancelled": "Ⅱ Publication pipeline cancelled",
+    }.get(overall_status, "• Publication pipeline status unknown")
+    run_heading = f"# ProxyRift · Update #{run_number_label}" if run_number_label else "# ProxyRift · Update"
+
+    rows = [
+        run_heading,
         "",
-        "## Published output",
+        f"**{status_label}**" + (f" · [Open workflow run]({run_url})" if run_url else ""),
         "",
-        "| Subscription | Published configs |",
+        "| All subscription | Light subscription | Light capacity | Time to publish |",
+        "|---:|---:|---:|---:|",
+        f"| {format_count(all_count)} | {format_count(light_count)} | {capacity_used} | {current_total_display} |",
+        "",
+        f"**Light quality:** {light_quality}.",
+        f"**Pipeline:** {stage_summary}.",
+        f"**Production ranking:** {ranking_headline}.",
+        "",
+        "<details>",
+        "<summary>Light validation · candidate funnel and selection</summary>",
+        "",
+        "The Light capacity is a maximum, not a required fill target. The published count is intentionally best-effort under the existing quality, freshness, endpoint, and family policies.",
+        "",
+        f"**Light validation evidence:** {light_quality}.",
+        "",
+        "| Candidate funnel | Passed / tested |",
         "|---|---:|",
-        f"| All | {format_count(all_count)} |",
-        f"| Light | {format_count(light_count)} |",
-        "",
-        "## Light validation",
-        "",
-        "| Stage | Passed / tested |",
-        "|---|---:|",
-        f"| Candidates received | {format_count(metrics['input_candidates'])} |",
+        f"| Candidate pool | {format_count(metrics['input_candidates'])} |",
         f"| Full-path validation (10 MiB) | {format_count(metrics['full_path_verified'])} / {format_count(metrics['full_path_tested'])} |",
         f"| 1 MiB stability | {format_count(metrics['transfer_stability_passed'])} / {format_count(metrics['transfer_stability_tested'])} |",
         f"| 9 MiB sustained stream | {format_count(metrics['transfer_passed'])} / {format_count(metrics['transfer_tested'])} |",
         "",
-        "_The 1 MiB stability check and 9 MiB sustained transfer total 10 MiB per candidate. The internal Stream counters mirror the sustained-transfer result and are not a separate test._",
+        "The funnel figures above describe aggregate candidate testing. The per-config validation report is a separate evidence set whose record count is reconciled with the published Light output; funnel cohorts are not added together.",
         "",
-        "## Light selection mix",
-        "",
-        "| Category | Result |",
+        "| Selection mix | Configs |",
         "|---|---:|",
-        f"| New candidates (not in retained history) | {format_count(metrics['published_new_candidates'])} |",
+        f"| New candidates | {format_count(metrics['published_new_candidates'])} |",
         f"| Previously known; 24-hour revalidation expired | {format_count(metrics['published_expired_candidates'])} |",
-        f"| Recently reused (validated within 24 hours) | {format_count(metrics['published_revalidated'])} of {format_count(metrics['published'])} (maximum {metrics['revalidated_candidate_max_percent']}%) |",
-        f"| Configs from unseen families | {format_count(metrics['published_from_fresh_families'])} of {format_count(metrics['published'])} ({fresh_actual}; target {metrics['fresh_family_target_percent']}%) |",
-        f"| Light published | {format_count(metrics['published'])} of {format_count(metrics['selection_target'])} target |",
+        f"| Recently revalidated (maximum {metrics['revalidated_candidate_max_percent']}%) | {format_count(metrics['published_revalidated'])} ({format_percentage(str(int(metrics['published_revalidated']) / light_count) if metrics['published_revalidated'].isdigit() and light_count > 0 else 'n/a')}) |",
+        f"| Fresh-family coverage | {format_count(metrics['published_from_fresh_families'])} / {format_count(light_count)} ({fresh_actual}; minimum {metrics['fresh_family_target_percent']}%) |",
         "",
-        "_New means the candidate was not found in retained validation history or prior Light subscription revisions. Revalidation-expired means it was previously known but had not been fully validated within the last 24 hours. Unseen-family coverage measures diversity of published configs, not candidate age; it is a separate dimension._",
+        "_New means the candidate was absent from retained validation history and prior Light revisions. Expired candidates were previously known but had not passed full validation within 24 hours. Recently revalidated configs are reused only within the configured maximum share._",
         "",
-        "## Speed ranking (native Rust ridge regression)",
+        (
+            f"Selection accounting reconciles: {format_count(mix_total)} configs."
+            if selection_mix_consistent
+            else f"⚠ Selection accounting mismatch: mix totals {format_count(mix_total)}; published output has {format_count(light_count)}."
+        ),
+        "",
+        "</details>",
+        "",
+        "<details>",
+        "<summary>Production speed model · evaluation details</summary>",
+        "",
+        "This is the production ranking model. Its activation is gated by chronological, unseen-candidate holdout validation.",
         "",
         "| Measure | Result |",
         "|---|---|",
@@ -423,15 +517,64 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         f"| Evaluation | {format_model_evaluation(reason, model_mae, baseline_mae, improvement, speed_lift, speed_samples, unique_candidates, unique_timestamps, train_rows, holdout_rows, minimum_lift)} |",
         f"| Decision | {format_model_decision(accepted, reason, minimum_lift)} |",
         "",
+        "</details>",
+        "",
+    ]
+
+    if isinstance(shadow_report, dict) and shadow_report:
+        shadow_mode = str(shadow_report.get("mode", "unknown")).replace("_", " ")
+        shadow_status = str(shadow_report.get("phase4_acceptance_status", "unknown")).replace("_", " ")
+        rows.extend([
+            "<details>",
+            "<summary>ML Intelligence V2 · experimental shadow report</summary>",
+            "",
+            f"- Mode: {shadow_mode}",
+            f"- Observations loaded: {format_count(shadow_report.get('observation_records', 'n/a'))}",
+            f"- Classifiers ready: {shadow_classifier_ready} / {len(shadow_classifiers) if isinstance(shadow_classifiers, list) else 0}",
+            f"- Regressors ready: {shadow_regressor_ready} / {len(shadow_regressors) if isinstance(shadow_regressors, list) else 0}",
+            f"- Acceptance: {shadow_status}",
+            "- Shadow-only experiment; it does not affect production ranking or subscription publication.",
+            "",
+            "</details>",
+            "",
+        ])
+
+    rows.extend([
         "<details>",
-        "<summary>Validation tool versions</summary>",
+        "<summary>Runtime comparison and core versions</summary>",
+        "",
+    ])
+    if previous_run_number:
+        rows.extend([
+            f"Previous completed run: #{previous_run_number}.",
+            "",
+            "| Stage | This run | Previous | Change |",
+            "|---|---:|---:|---:|",
+            f"| Total time to publication | {current_total_display} | {previous_total_display} | {total_delta_display} |",
+            f"| Collection and transport | {current_collect_display} | {previous_collect_display} | {collect_delta_display} |",
+            f"| Light validation | {current_light_display} | {previous_light_display} | {light_delta_display} |",
+        ])
+    else:
+        rows.extend([
+            "| Stage | This run |",
+            "|---|---:|",
+            f"| Total time to publication | {current_total_display} |",
+            f"| Collection and transport | {current_collect_display} |",
+            f"| Light validation | {current_light_display} |",
+            "",
+            "No previous completed update run was available for comparison.",
+        ])
+    rows.extend([
         "",
         "| Xray | sing-box | Mihomo |",
         "|---|---|---|",
         f"| {tool_versions[0]} | {tool_versions[1]} | {tool_versions[2]} |",
+        "",
         "</details>",
         "",
-        "_Generated by the ProxyRift update workflow._",
+        "_This report covers discovery through publication; the run page shows the final workflow status after cleanup._",
+        "",
+        "_Generated by the ProxyRift Update Configs workflow._",
     ])
     return "\n".join(rows) + "\n"
 

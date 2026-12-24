@@ -258,10 +258,17 @@ class PublicationGateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("sing-box entry count does not match format-count manifest", result.stderr)
 
-    def test_light_exact_production_target_passes(self) -> None:
-        self.make_outputs(light=200)
-        result = self.run_gate(LIGHT_MIN_PUBLISH="200")
+    def test_light_below_maximum_capacity_passes(self) -> None:
+        self.make_outputs(light=165)
+        result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("Light: 165 (minimum 50)", result.stdout)
+
+    def test_light_at_maximum_capacity_passes(self) -> None:
+        self.make_outputs(light=200)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("Light: 200 (minimum 50)", result.stdout)
 
 
 if __name__ == "__main__":

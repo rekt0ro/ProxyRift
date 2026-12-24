@@ -132,13 +132,6 @@ fn u16_at(value: &Value, path: &[&str]) -> Result<u16, String> {
     }
 }
 
-fn first_user(value: &Value) -> Result<&Value, String> {
-    value["settings"]["vnext"]
-        .get(0)
-        .and_then(|node| node["users"].get(0))
-        .ok_or_else(|| "missing outbound user".to_string())
-}
-
 fn singbox_ech_settings(value: &str) -> Result<Value, String> {
     let value = value.trim();
     if value.is_empty() {
@@ -935,15 +928,14 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
 
     match scheme.as_str() {
         "vless" => {
-            let user = first_user(&xray)?;
             let mut outbound = json!({
                 "type": "vless",
-                "server": string_at(&xray, &["settings", "vnext", "0", "address"])?,
-                "server_port": u16_at(&xray, &["settings", "vnext", "0", "port"])?,
-                "uuid": string_at(user, &["id"])?,
+                "server": string_at(&xray, &["settings", "address"])?,
+                "server_port": u16_at(&xray, &["settings", "port"])?,
+                "uuid": string_at(&xray, &["settings", "id"])?,
             });
 
-            if let Some(flow) = user.get("flow").and_then(Value::as_str) {
+            if let Some(flow) = xray["settings"].get("flow").and_then(Value::as_str) {
                 if flow != "xtls-rprx-vision" {
                     return Err(format!("unsupported sing-box VLESS flow {flow}"));
                 }
@@ -982,7 +974,6 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
         }
         "vmess" => {
             let source = parse_vmess_raw(config)?;
-            let user = first_user(&xray)?;
             let network = stream
                 .get("network")
                 .and_then(Value::as_str)
@@ -1017,11 +1008,17 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
 
             let mut outbound = json!({
                 "type": "vmess",
-                "server": string_at(&xray, &["settings", "vnext", "0", "address"])?,
-                "server_port": u16_at(&xray, &["settings", "vnext", "0", "port"])?,
-                "uuid": string_at(user, &["id"])?,
-                "security": vmess_security(string_at(user, &["security"] )?)?,
-                "alter_id": user.get("alterId").and_then(Value::as_u64).unwrap_or(0),
+                "server": string_at(&xray, &["settings", "address"])?,
+                "server_port": u16_at(&xray, &["settings", "port"])?,
+                "uuid": string_at(&xray, &["settings", "id"])?,
+                "security": vmess_security(string_at(&xray, &["settings", "security"] )?)?,
+                "alter_id": source
+                    .get("aid")
+                    .and_then(|value| {
+                        value.as_u64()
+                            .or_else(|| value.as_str().and_then(|value| value.parse::<u64>().ok()))
+                    })
+                    .unwrap_or(0),
                 "packet_encoding": packet_encoding,
             });
 
@@ -1040,14 +1037,11 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
         }
         "trojan" => {
             let url = Url::parse(clean(config)).map_err(|error| error.to_string())?;
-            let password = xray["settings"]["servers"]
-                .get(0)
-                .and_then(|server| server["password"].as_str())
-                .ok_or_else(|| "missing Trojan password".to_string())?;
+            let password = string_at(&xray, &["settings", "password"])?;
             let mut outbound = json!({
                 "type": "trojan",
-                "server": string_at(&xray, &["settings", "servers", "0", "address"])?,
-                "server_port": u16_at(&xray, &["settings", "servers", "0", "port"])?,
+                "server": string_at(&xray, &["settings", "address"])?,
+                "server_port": u16_at(&xray, &["settings", "port"])?,
                 "password": password,
             });
 
@@ -1066,10 +1060,10 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
             let url = Url::parse(clean(config)).map_err(|error| error.to_string())?;
             let mut outbound = json!({
                 "type": "shadowsocks",
-                "server": string_at(&xray, &["settings", "servers", "0", "address"])?,
-                "server_port": u16_at(&xray, &["settings", "servers", "0", "port"])?,
-                "method": string_at(&xray, &["settings", "servers", "0", "method"])?,
-                "password": string_at(&xray, &["settings", "servers", "0", "password"])?,
+                "server": string_at(&xray, &["settings", "address"])?,
+                "server_port": u16_at(&xray, &["settings", "port"])?,
+                "method": string_at(&xray, &["settings", "method"])?,
+                "password": string_at(&xray, &["settings", "password"])?,
             });
 
             if let Some(plugin) = url.query_pairs().find_map(|(key, value)| {
@@ -1111,13 +1105,13 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
         "http" => {
             let mut outbound = json!({
                 "type": "http",
-                "server": string_at(&xray, &["settings", "servers", "0", "address"])?,
-                "server_port": u16_at(&xray, &["settings", "servers", "0", "port"])?,
+                "server": string_at(&xray, &["settings", "address"])?,
+                "server_port": u16_at(&xray, &["settings", "port"])?,
             });
 
-            if let Some(user) = value_at(&xray, &["settings", "servers", "0", "users", "0"]) {
-                outbound["username"] = json!(string_at(user, &["user"])?);
-                outbound["password"] = json!(string_at(user, &["pass"])?);
+            if let Some(user) = xray["settings"].get("user").and_then(Value::as_str) {
+                outbound["username"] = json!(user);
+                outbound["password"] = json!(string_at(&xray, &["settings", "pass"])?);
             }
 
             Ok(outbound)
@@ -2942,6 +2936,27 @@ mod tests {
         let value: Value = serde_json::from_str(&rendered).unwrap();
 
         assert_eq!(value["outbounds"][0]["tag"], "ProxyRift 017");
+    }
+
+    #[test]
+    fn maps_vless_grpc_service_name_for_sing_box() {
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=gun";
+        let outbound = singbox_outbound(config).expect("standard gRPC should map to sing-box");
+
+        assert_eq!(outbound["transport"]["type"], "grpc");
+        assert_eq!(outbound["transport"]["service_name"], "Tun");
+    }
+
+    #[test]
+    fn rejects_xray_only_grpc_options_in_sing_box_export() {
+        let multi = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=multi";
+        let authority = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&authority=grpc.example.com";
+
+        let multi_error = singbox_outbound(multi).expect_err("gRPC multi mode is Xray-only");
+        assert!(multi_error.contains("gRPC multiMode unsupported"));
+
+        let authority_error = singbox_outbound(authority).expect_err("gRPC authority is Xray-only");
+        assert!(authority_error.contains("gRPC authority unsupported"));
     }
 
     #[test]

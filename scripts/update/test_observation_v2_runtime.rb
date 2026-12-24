@@ -45,12 +45,19 @@ abort "ML Intelligence V2 must run after production Light state persistence" unl
     evaluator["continue-on-error"] == true &&
     evaluator.fetch("if", "").include?("always()")
 
-abort "Phase 4 summary must be best-effort and must not gate publication" unless
-  summary && summary["continue-on-error"] == true &&
-    summary.fetch("if", "").include?("steps.ml_intelligence_v2.outcome")
-
 finalize = YAML.load_file(".github/actions/finalize-update/action.yml")
 finalize_steps = finalize.fetch("runs").fetch("steps")
+summary_writer = finalize_steps.find { |step| step["name"] == "Write run summary" }
+summary_source = File.read("scripts/update/write_run_summary.py", encoding: "UTF-8")
+
+abort "Phase 4 summary must be consolidated into the always-run run overview" unless
+  summary.nil? &&
+    summary_writer &&
+    summary_writer.fetch("if", "").include?("always()") &&
+    summary_writer.fetch("run", "").include?("scripts/update/write_run_summary.py") &&
+    summary_source.include?("<summary>ML Intelligence V2 · experimental shadow report</summary>") &&
+    summary_source.include?("Shadow-only experiment; it does not affect production ranking or subscription publication.")
+
 artifact_action = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 observation_upload = finalize_steps.find { |step| step["name"] == "Upload signed Observation V2 history" }
 report_upload = finalize_steps.find { |step| step["name"] == "Upload ML Intelligence V2 shadow report" }
@@ -58,7 +65,7 @@ report_upload = finalize_steps.find { |step| step["name"] == "Upload ML Intellig
 abort "Observation archive must be optional, signed, and retained for seven days" unless
   observation_upload &&
     observation_upload["uses"] == artifact_action &&
-    observation_upload.dig("with", "name") == "observation-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    observation_upload.dig("with", "name") == "ProxyRift • Run #${{ github.run_number }} • 03 Observation V2 history • Attempt ${{ github.run_attempt }}" &&
     observation_upload.dig("with", "if-no-files-found") == "ignore" &&
     observation_upload.dig("with", "retention-days").to_s == "7" &&
     observation_upload.dig("with", "path").to_s.scan(/\[0-9a-f\]/).length == 16
@@ -66,7 +73,7 @@ abort "Observation archive must be optional, signed, and retained for seven days
 abort "Aggregate ML report must be archived with the same branch-local retention" unless
   report_upload &&
     report_upload["uses"] == artifact_action &&
-    report_upload.dig("with", "name") == "ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    report_upload.dig("with", "name") == "ProxyRift • Run #${{ github.run_number }} • 04 ML Intelligence V2 shadow • Attempt ${{ github.run_attempt }}" &&
     report_upload.dig("with", "path") == "/tmp/proxyrift/ml-intelligence-v2-report.json" &&
     report_upload.dig("with", "if-no-files-found") == "ignore" &&
     report_upload.dig("with", "retention-days").to_s == "7"

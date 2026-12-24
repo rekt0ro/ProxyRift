@@ -67,7 +67,7 @@ def main() -> int:
         return result.returncode
 
     minimum = int(os.environ.get("LIGHT_MIN_PUBLISH", "50"))
-    target = int(os.environ.get("LIGHT_SELECTION_LIMIT", "200"))
+    selection_cap = int(os.environ.get("LIGHT_SELECTION_LIMIT", "200"))
     if next_file.is_file() and next_file.stat().st_size:
         selected_count = count_lines(next_file)
         if selected_count >= minimum:
@@ -100,7 +100,7 @@ def main() -> int:
                         finally:
                             limited_file.unlink(missing_ok=True)
                         print(f"[INFO] [All] Added {len(limited)} deferred configs verified by Light consumer validation")
-            print(f"[INFO] [Light] Published {selected_count} configs | Target: {target} | Took: {elapsed}")
+            print(f"[INFO] [Light] Published {selected_count} configs | Maximum capacity: {selection_cap} | Took: {elapsed}")
         else:
             print(f"[WARN] [Light] Pool too small | {selected_count}/{minimum} minimum | Preserving previous subscription | Took: {elapsed}")
     else:
