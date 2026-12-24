@@ -1293,9 +1293,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut stale_probe_config_candidates = HashMap::<String, (String, HashSet<usize>)>::new();
     let mut stale_probe_config_priorities = BinaryHeap::<([u8; 32], String)>::new();
     let source_http_warnings = Arc::new(Mutex::new(Vec::<(usize, u16, String)>::new()));
-    let source_size_warnings = Arc::new(Mutex::new(
-        Vec::<(usize, String, Option<u64>, Option<usize>)>::new(),
-    ));
+    let source_size_warnings =
+        Arc::new(Mutex::new(
+            Vec::<(usize, String, Option<u64>, Option<usize>)>::new(),
+        ));
     let source_fetch_failures = Arc::new(Mutex::new(HashMap::<&'static str, usize>::new()));
 
     let mut source_results = stream::iter(sources.iter().cloned().enumerate())
