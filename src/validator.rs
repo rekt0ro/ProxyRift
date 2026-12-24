@@ -870,14 +870,6 @@ fn repair_escaped_query_suffixes(config: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-fn json_u64(value: Option<&Value>) -> u64 {
-    match value {
-        Some(Value::Number(value)) => value.as_u64().unwrap_or(0),
-        Some(Value::String(value)) => value.parse::<u64>().unwrap_or(0),
-        _ => 0,
-    }
-}
-
 fn csv(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -1124,7 +1116,7 @@ fn pin_xray_endpoint(value: &mut Value, ip: &std::net::IpAddr, port: u16) -> boo
         .and_then(Value::as_str)
         .is_some()
     {
-        value["settings"]["address"] = Value::String(ip.to_string());
+        value["settings"]["servers"][0]["address"] = Value::String(ip.to_string());
         return true;
     }
 
