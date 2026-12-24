@@ -3,12 +3,6 @@ name: Update Configs
 # External scheduler: cron-job.org triggers workflow_dispatch on the desired cadence.
 on:
   workflow_dispatch:
-    inputs:
-      observation_only:
-        description: "Run discovery and measurement without subscription or repository publication."
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: update-configs-${{ github.ref }}
@@ -28,7 +22,6 @@ env:
 
 jobs:
   collect:
-    if: ${{ inputs.observation_only != true }}
     concurrency:
       group: proxyrift-github-core-api
       cancel-in-progress: false
@@ -179,6 +172,7 @@ jobs:
         id: collect_transport
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Transport collection details"
@@ -364,6 +358,47 @@ jobs:
               context: "Update Configs"
             });
 
+      - name: Evaluate ML Intelligence V2 in shadow mode
+        id: ml_intelligence_v2
+        if: always() && steps.prepare.outcome == 'success'
+        continue-on-error: true
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: |
+          echo "::group::ML shadow evaluation"
+          trap 'echo "::endgroup::"' EXIT
+          ./target/release/ml_intelligence_v2
+
+      - name: Add Phase 4 shadow status to run summary
+        if: always() && steps.ml_intelligence_v2.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "::group::ML shadow report summary"
+          trap 'echo "::endgroup::"' EXIT
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
+          if not report_path.is_file():
+              raise SystemExit(0)
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          ready_classifiers = sum(item.get("status") == "shadow_ready" for item in report.get("classifiers", []))
+          ready_regressors = sum(item.get("status") == "shadow_ready" for item in report.get("regressors", []))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n## Phase 4 — ML Intelligence V2 (shadow)\n\n")
+              summary.write(f"- Input: {report.get('input_status', 'unknown')}\n")
+              summary.write(f"- Verified observations: {report.get('observation_records', 0)}\n")
+              summary.write(f"- Phase 4 status: {report.get('phase4_acceptance_status', 'unknown')}\n")
+              summary.write(f"- Classifiers ready: {ready_classifiers}\n")
+              summary.write(f"- Regressors ready: {ready_regressors}\n")
+              summary.write("- Comparison baseline: pure-Rust SpeedRankingScores historical speed prior; model output remains shadow-only and does not change ranking or publication.\n")
+              summary.write("- Model readiness is informational; this step never gates the production update.\n")
+          PY
+
       - name: Resolve latest main commit
         id: latest-main
         if: always()
@@ -417,195 +452,8 @@ jobs:
           github_token: ${{ github.token }}
           github_repository: ${{ github.repository }}
 
-  observe:
-    if: ${{ inputs.observation_only == true && github.ref == 'refs/heads/test' }}
-    concurrency:
-      group: proxyrift-github-core-api
-      cancel-in-progress: false
-    name: "Observation-only Capture"
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      actions: write
-      contents: read
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 16
-          show-progress: false
-
-      - name: Prepare observation environment
-        uses: ./.github/actions/prepare-update
-        with:
-          save_caches: "false"
-          lock_hash: ${{ hashFiles('Cargo.lock') }}
-          source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
-          runner_os: ${{ runner.os }}
-          runner_arch: ${{ runner.arch }}
-
-      - name: Verify Observation V2 signing key
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-        run: |
-          echo "::group::HMAC key verification"
-          trap 'echo "::endgroup::"' EXIT
-          PYTHONPATH=scripts/update python3 -c 'import os; from sync_observation_v2 import observation_key_id; observation_key_id(os.environ["PROXYRIFT_OBSERVATION_HMAC_KEY"])'
-
-      - name: Discover GitHub subscription sources
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          echo "::group::Source discovery details"
-          trap 'echo "::endgroup::"' EXIT
-          ./target/release/discover_sources
-
-      - name: Restore prior signed Observation V2 history
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::Signed observation history restore"
-          trap 'echo "::endgroup::"' EXIT
-          python3 scripts/update/sync_observation_v2.py restore
-
-      - name: Collect and transport-test configs
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::Transport collection details"
-          trap 'echo "::endgroup::"' EXIT
-          ./target/release/ProxyRift
-
-      - name: Run delayed Stability follow-ups
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::Delayed Stability follow-up details"
-          trap 'echo "::endgroup::"' EXIT
-          ./target/release/polish_light --stability-followup-only --candidates subscriptions/.light-candidates.txt --workers 48 --xray xray --singbox "$HOME/.local/bin/sing-box"
-
-      - name: Build Light validation measurements
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::Light validation details"
-          trap 'echo "::endgroup::"' EXIT
-          python3 scripts/update/build_light_subscription.py
-
-      - name: Evaluate ML Intelligence V2 in shadow mode
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::ML shadow evaluation"
-          trap 'echo "::endgroup::"' EXIT
-          ./target/release/ml_intelligence_v2
-
-      - name: Verify signed observations were loaded
-        run: |
-          echo "::group::Observation integrity check"
-          trap 'echo "::endgroup::"' EXIT
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
-          report = json.loads(report_path.read_text(encoding="utf-8"))
-          if report.get("input_status") != "verified_observation_records_loaded":
-              raise SystemExit(f"Observation V2 input is not verified: {report.get('input_status')}")
-          count = report.get("observation_records", 0)
-          if not isinstance(count, int) or count < 1:
-              raise SystemExit("No verified Observation V2 records were loaded.")
-          print(f"Verified Observation V2 records loaded: {count}")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("# Observation-only capture\n\n")
-              summary.write(f"- Verified signed observations loaded: {count}\n")
-              summary.write(f"- Direct-probe observations: {report.get('direct_probe_records', 0)}\n")
-              summary.write(f"- Phase 4 acceptance status: {report.get('phase4_acceptance_status', 'unknown')}\n")
-              summary.write(f"- Evaluator code SHA: {report.get('code_sha', 'unknown')}\n")
-              summary.write("- Baseline: test-branch pure-Rust SpeedRankingScores historical speed prior; no main LightGBM data is mixed in.\n")
-              summary.write(f"- Connectivity/strict/transfer classifiers ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('classifiers', []))}\n")
-              summary.write(f"- Stability classifier status: {report.get('stability_classifier', {}).get('status', 'unknown')}\n")
-              summary.write(f"- Performance regressors ready: {sum(item.get('status') == 'shadow_ready' for item in report.get('regressors', []))}\n")
-          PY
-
-      - name: Archive signed Observation V2 history
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: observation-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Archive aggregate ML Intelligence V2 report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/proxyrift/ml-intelligence-v2-report.json
-          if-no-files-found: warn
-          retention-days: 7
-
-  runner-vantage:
-    continue-on-error: true
-    if: ${{ inputs.observation_only == true && github.ref == 'refs/heads/test' && needs.observe.result == 'success' }}
-    needs:
-      - observe
-    name: "Capture GitHub-hosted runner placement"
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 1
-          show-progress: false
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version-file: .python-version
-
-      - name: Collect runner placement metadata from the observation job log
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-          GITHUB_SHA: ${{ github.sha }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          echo "::group::GitHub-hosted runner placement evidence"
-          trap 'echo "::endgroup::"' EXIT
-          python3 scripts/update/collect_runner_vantage.py /tmp/proxyrift/runner-vantage.json
-
-      - name: Upload runner placement evidence
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: runner-vantage-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/proxyrift/runner-vantage.json
-          if-no-files-found: error
-          retention-days: 30
-
   cleanup:
-    if: ${{ always() && inputs.observation_only != true }}
+    if: ${{ always() }}
     name: "Cleanup Caches"
     needs: collect
     runs-on: ubuntu-latest
@@ -639,7 +487,7 @@ jobs:
           bash scripts/update/cleanup_caches.sh
 
   update-status:
-    if: ${{ always() && inputs.observation_only != true }}
+    if: ${{ always() }}
     concurrency:
       group: proxyrift-github-core-api
       cancel-in-progress: false

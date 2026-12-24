@@ -56,6 +56,14 @@ runs:
         path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
         if-no-files-found: ignore
         retention-days: 7
+    - name: Upload ML Intelligence V2 shadow report
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ml-intelligence-v2-${{ github.run_id }}-${{ github.run_attempt }}
+        path: /tmp/proxyrift/ml-intelligence-v2-report.json
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Write run summary
       if: ${{ always() }}
       env:
