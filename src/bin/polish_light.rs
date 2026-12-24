@@ -1,7 +1,6 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use proxyrift::backend::backend_for_config;
-use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::light_training::{
     persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
 };
@@ -10,6 +9,7 @@ use proxyrift::singbox::{
     validate_candidates_with_target_once as validate_singbox_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
 };
+use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
     endpoint, is_light_consumer_compatible, read_lines, target_is_rate_limited,
     target_rate_limit_events, validate_candidates_with_ordered_target_pool_once_with_minimum_body,
@@ -3822,7 +3822,10 @@ async fn main() -> Result<(), String> {
             println!(
                 "[WARN] [Speed model] Merged Light pool scoring failed; writing neutral full-pool scores: {error}"
             );
-            match SpeedRankingScores::neutral_for_candidates(&candidates, "candidate_scoring_failed") {
+            match SpeedRankingScores::neutral_for_candidates(
+                &candidates,
+                "candidate_scoring_failed",
+            ) {
                 Ok(scores) => {
                     println!(
                         "[INFO] [Speed model] Neutral score coverage | Scored: {}/{}",
@@ -4700,8 +4703,8 @@ mod tests {
         selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, SpeedRankingScores,
-        ProxyMetrics, TransferConcurrencyState, TransferTargetState,
+        update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, ProxyMetrics,
+        SpeedRankingScores, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
     };
@@ -5559,8 +5562,12 @@ mod tests {
             .map(|config| super::family_key(config))
             .collect::<HashSet<_>>();
 
-        let ranked =
-            rank_discovery_candidates(&configs, &SpeedRankingScores::default(), 123, &recent_families);
+        let ranked = rank_discovery_candidates(
+            &configs,
+            &SpeedRankingScores::default(),
+            123,
+            &recent_families,
+        );
 
         assert_eq!(ranked.len(), configs.len());
         assert!(ranked[..fresh.len()]
@@ -5576,8 +5583,11 @@ mod tests {
         let positions =
             HashMap::from([(configs[77].clone(), 0usize), (configs[0].clone(), 1usize)]);
 
-        let ranked =
-            super::rank_strict_recheck_candidates(&configs, &SpeedRankingScores::default(), &positions);
+        let ranked = super::rank_strict_recheck_candidates(
+            &configs,
+            &SpeedRankingScores::default(),
+            &positions,
+        );
 
         assert_eq!(ranked[0], configs[77]);
     }

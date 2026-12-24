@@ -99,8 +99,7 @@ impl SpeedRankingScores {
                 .map(|row| row.speed_kbps.ln() as f32)
                 .collect::<Vec<_>>();
             let weights = speed_sample_weights(&observations, now);
-            match fit_speed_regression_model(&feature_rows, &targets, &weights)
-            {
+            match fit_speed_regression_model(&feature_rows, &targets, &weights) {
                 Ok(model) => regressor = Some(model),
                 Err(error) => {
                     eprintln!(
@@ -311,21 +310,25 @@ impl SpeedRankingScores {
             "model_report": self.model_report,
             "scores": self.scores,
         });
-        let body = serde_json::to_vec(&payload)
-            .map_err(|error| format!("failed to serialize native Rust speed model scores: {error}"))?;
+        let body = serde_json::to_vec(&payload).map_err(|error| {
+            format!("failed to serialize native Rust speed model scores: {error}")
+        })?;
         let temporary = format!("{path}.tmp");
         fs::write(&temporary, body)
             .map_err(|error| format!("failed to write native Rust speed model scores: {error}"))?;
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
-            return Err(format!("failed to publish native Rust speed model scores: {error}"));
+            return Err(format!(
+                "failed to publish native Rust speed model scores: {error}"
+            ));
         }
         Ok(())
     }
 
     pub fn from_file(path: &str) -> Result<Self, String> {
-        let content = fs::read_to_string(path)
-            .map_err(|error| format!("failed to read native Rust speed model score file {path}: {error}"))?;
+        let content = fs::read_to_string(path).map_err(|error| {
+            format!("failed to read native Rust speed model score file {path}: {error}")
+        })?;
         let value: Value = serde_json::from_str(&content)
             .map_err(|error| format!("invalid native Rust speed model score file: {error}"))?;
         if value.get("version").and_then(Value::as_u64) != Some(6)
@@ -350,7 +353,10 @@ impl SpeedRankingScores {
             && model_report.get("ranking_strategy").and_then(Value::as_str)
                 != Some("stream_speed_regression")
         {
-            return Err("trained native Rust speed model score file is not a speed-regression model".to_string());
+            return Err(
+                "trained native Rust speed model score file is not a speed-regression model"
+                    .to_string(),
+            );
         }
 
         let mut scores = HashMap::new();
@@ -365,7 +371,8 @@ impl SpeedRankingScores {
             .get("candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "native Rust speed model score file is missing candidate score coverage metadata".to_string()
+                "native Rust speed model score file is missing candidate score coverage metadata"
+                    .to_string()
             })?;
         if expected as usize != scores.len() {
             return Err(format!(
@@ -377,7 +384,8 @@ impl SpeedRankingScores {
             .get("scored_candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "native Rust speed model score file is missing scored-candidate count metadata".to_string()
+                "native Rust speed model score file is missing scored-candidate count metadata"
+                    .to_string()
             })?;
         if reported_scored as usize != scores.len() {
             return Err(format!(
@@ -746,18 +754,17 @@ fn evaluate_speed_regressor(
         .map(|i| observations[*i].clone())
         .collect::<Vec<_>>();
     let weights = speed_sample_weights(&train_rows, now);
-    let model =
-        match fit_speed_regression_model(&train_features, &train_y, &weights) {
-            Ok(model) => model,
-            Err(error) => {
-                let mut report = base;
-                report["train_rows"] = Value::from(train_indices.len());
-                report["holdout_rows"] = Value::from(holdout_indices.len());
-                report["reason"] = Value::String("holdout_model_fit_failed".to_string());
-                report["fit_error"] = Value::String(error);
-                return (false, report);
-            }
-        };
+    let model = match fit_speed_regression_model(&train_features, &train_y, &weights) {
+        Ok(model) => model,
+        Err(error) => {
+            let mut report = base;
+            report["train_rows"] = Value::from(train_indices.len());
+            report["holdout_rows"] = Value::from(holdout_indices.len());
+            report["reason"] = Value::String("holdout_model_fit_failed".to_string());
+            report["fit_error"] = Value::String(error);
+            return (false, report);
+        }
+    };
     let exact_training_history = speed_history_by_key(&train_rows, |row| row.fingerprint.clone());
     let family_training_history = speed_history_by_key(&train_rows, |row| row.family.clone());
     let holdout_features = holdout_indices
@@ -873,7 +880,8 @@ struct SpeedRegressor {
 impl SpeedRegressor {
     fn predict_log(&self, features: &[f64]) -> f64 {
         self.intercept
-            + self.weights
+            + self
+                .weights
                 .iter()
                 .zip(features)
                 .map(|(weight, feature)| weight * feature)
@@ -889,11 +897,13 @@ fn fit_speed_regression_model(
     if features.is_empty()
         || features.len() != targets.len()
         || features.len() != weights.len()
-        || features
-            .iter()
-            .any(|row| row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite()))
+        || features.iter().any(|row| {
+            row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite())
+        })
         || targets.iter().any(|target| !target.is_finite())
-        || weights.iter().any(|weight| !weight.is_finite() || *weight <= 0.0)
+        || weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight <= 0.0)
     {
         return Err("speed-regression rows are empty, invalid, or mismatched".to_string());
     }
@@ -927,8 +937,7 @@ fn fit_speed_regression_model(
             let centered_left = row[left] - feature_means[left];
             right_hand_side[left] += weight * centered_left * centered_target;
             for right in left..feature_count {
-                matrix[left][right] +=
-                    weight * centered_left * (row[right] - feature_means[right]);
+                matrix[left][right] += weight * centered_left * (row[right] - feature_means[right]);
             }
         }
     }
@@ -1461,10 +1470,11 @@ fn structural_vector(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_speed_training_features, candidate_fingerprint, evaluate_speed_regressor, feature_signature,
-        fit_speed_regression_model, predict_speed_regression, speed_features_for_observation,
-        speed_history_by_key, speed_ranking_score, top_quintile_speed_lift, SpeedRankingScores,
-        SpeedObservation, DEFAULT_SCORE, SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
+        build_speed_training_features, candidate_fingerprint, evaluate_speed_regressor,
+        feature_signature, fit_speed_regression_model, predict_speed_regression,
+        speed_features_for_observation, speed_history_by_key, speed_ranking_score,
+        top_quintile_speed_lift, SpeedObservation, SpeedRankingScores, DEFAULT_SCORE,
+        SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
     };
     use serde_json::Value;
     use std::fs;
@@ -1533,10 +1543,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let features = build_speed_training_features(&observations, 10_000.0_f64.ln());
-        let (accepted, report) =
-            evaluate_speed_regressor(&observations, &features, 1_800_001_000);
+        let (accepted, report) = evaluate_speed_regressor(&observations, &features, 1_800_001_000);
 
-        assert!(accepted, "representative unseen candidates should qualify: {report}");
+        assert!(
+            accepted,
+            "representative unseen candidates should qualify: {report}"
+        );
         assert_eq!(report["train_rows"].as_u64(), Some(80));
         assert_eq!(report["holdout_rows"].as_u64(), Some(20));
         assert_eq!(
