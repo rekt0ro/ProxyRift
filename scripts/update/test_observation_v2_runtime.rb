@@ -160,6 +160,11 @@ abort "Observation entry points must not read self-declared probe-vantage enviro
 
 runner_vantage = update.fetch("jobs").fetch("runner-vantage")
 runner_vantage_steps = runner_vantage.fetch("steps")
+runner_vantage_collector = File.read("scripts/update/collect_runner_vantage.py", encoding: "UTF-8")
+abort "Runner placement collector must request the explicit workflow run attempt" unless
+  runner_vantage_collector.include?("/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page=1") &&
+  runner_vantage_collector.include?("job.get(\"head_sha\")")
+
 runner_vantage_capture = runner_vantage_steps.find do |step|
   step["name"] == "Collect runner placement metadata from the observation job log"
 end

@@ -78,8 +78,7 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
     def test_collector_binds_exact_run_attempt_job_and_sha(self) -> None:
         jobs = {
             "jobs": [
-                {"id": 99, "name": collector.SOURCE_JOB_NAME, "run_attempt": 2, "status": "completed", "conclusion": "success"},
-                {"id": 100, "name": collector.SOURCE_JOB_NAME, "run_attempt": 1, "status": "completed", "conclusion": "success"},
+                {"id": 100, "name": collector.SOURCE_JOB_NAME, "status": "completed", "conclusion": "success"}
             ]
         }
         archive = self.archive({"1_Set up job.txt": self.provisioner_log})
@@ -95,6 +94,11 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
         self.assertEqual(result["region"], "southcentralus")
         self.assertEqual(result["runner_image"], "ubuntu-26.04")
         self.assertEqual(api.call_count, 1)
+        self.assertTrue(
+            api.call_args.args[0].endswith(
+                "/actions/runs/51584507978/attempts/1/jobs?per_page=100&page=1"
+            )
+        )
         self.assertTrue(download.call_args.args[0].endswith("/actions/jobs/100/logs"))
 
     def test_missing_metadata_is_unavailable_without_guessing(self) -> None:
@@ -104,7 +108,7 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
             "_github_json",
             return_value={
                 "jobs": [
-                    {"id": 100, "name": collector.SOURCE_JOB_NAME, "run_attempt": 1, "status": "completed", "conclusion": "success"}
+                    {"id": 100, "name": collector.SOURCE_JOB_NAME, "status": "completed", "conclusion": "success"}
                 ]
             },
         ):

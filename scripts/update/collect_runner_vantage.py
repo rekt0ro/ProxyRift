@@ -215,7 +215,7 @@ def collect_runner_metadata(environ: dict[str, str] | None = None) -> dict[str, 
     ):
         return _unavailable_document(env, "missing_or_invalid_run_context")
     try:
-        jobs_url = f"{API_ROOT}/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100&page=1"
+        jobs_url = f"{API_ROOT}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page=1"
         jobs_payload = _github_json(jobs_url, token)
         jobs = jobs_payload.get("jobs")
         if not isinstance(jobs, list):
@@ -225,7 +225,8 @@ def collect_runner_metadata(environ: dict[str, str] | None = None) -> dict[str, 
                 job for job in jobs
                 if isinstance(job, dict)
                 and job.get("name") == SOURCE_JOB_NAME
-                and str(job.get("run_attempt", "")) == attempt
+                and (job.get("run_attempt") is None or str(job.get("run_attempt")) == attempt)
+                and (job.get("head_sha") is None or str(job.get("head_sha")).lower() == commit_sha.lower())
                 and job.get("status") == "completed"
                 and job.get("conclusion") == "success"
                 and isinstance(job.get("id"), int)

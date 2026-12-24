@@ -12,7 +12,7 @@ It does not create independent consumer-network vantage points. The `Region` rep
 ## 2. Allowed architecture
 
 - The source measurement job remains the existing test-branch `Observation-only Capture` job on `ubuntu-latest`.
-- A downstream job in the same `update.yml` workflow reads that completed job's log through the GitHub Actions API using the workflow's read-only token.
+- A downstream job in the same `update.yml` workflow reads that completed job's log through the GitHub Actions API using the workflow's read-only token. It calls the attempt-specific jobs endpoint, so it does not depend on an optional `run_attempt` field in each job object, and checks the source job SHA when the API includes it.
 - The collector extracts only the `Runner Image Provisioner` cloud/region and `Runner Image` image/version fields.
 - It writes one small JSON document and uploads it as a GitHub Actions artifact with a bounded 30-day retention.
 - No raw log is stored. The artifact is not a database and is not copied to any external storage.
