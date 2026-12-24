@@ -2562,3 +2562,22 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 
 - This correction changes only .github/dependabot.yml and docs/ProxyRift_Roadmap_and_Handoff.md on test. No production workflow was dispatched, main was not modified, and the all-phases deployment freeze remains ACTIVE.
 - Phase 6 remains IN PROGRESS / NOT ACCEPTED pending a successful live runner-vantage artifact from a test-only Observation-only Capture run using the corrected collector. Phase 4 remains IN PROGRESS / shadow-only; Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance.
+
+### 14.42 Latest Rust release and branch-specific toolchain state — 2026-12-24
+
+#### Official release and current pins
+
+- The official Rust release notes now list Rust 1.101.0, dated 2026-12-24: https://doc.rust-lang.org/releases.html. This supersedes the earlier §14.40 point-in-time audit that identified 1.100.1 as latest stable before 1.101.0 was published.
+- The coordinated core/runtime update merged to main as PR #384 in commit 118d28d4c8af473616d65dd19655cb2eb554c805, updating Rust 1.100.1 to 1.101.0 and Mihomo 1.19.35 to 1.19.36. The follow-up main Update Configs run #2371 (51605111337) completed successfully and generated data-only subscription commit 8fd947529e603e733750ed6ff68da476a6f1aa9c.
+- Current main is 8fd947529e603e733750ed6ff68da476a6f1aa9c with Rust 1.101.0. Current test is a32ca846da27310a3010f41401dccc98de4d18dc with Rust 1.100.1.
+
+#### Test-branch update boundary
+
+- The successful exact-SHA code/config CI recorded in §14.41 ran on Rust 1.100.1. That result remains valid for the tested source; it does not validate Rust 1.101.0 on test.
+- The repository's contract test enforces one owner for Rust toolchain updates: the coordinated runtime-pin updater. A separate Dependabot rust-toolchain entry or a manual rust-toolchain.toml edit would bypass that ownership rule, so neither was used.
+- The existing core-pin workflow is scheduled daily and supports workflow_dispatch, but its generated PR base is fixed to main. The connected GitHub integration available in this task exposes read-only workflow inspection and run/status retrieval, not workflow dispatch. Therefore no authorized path was available here to run the coordinated updater against test. The test-branch 1.100.1 pin remains an explicit maintenance discrepancy, not an accepted latest-stable state. Resolve it through the coordinated updater with a test-targeted, policy-compliant GitHub Actions path; do not make a competing manual pin change.
+
+#### Phase gates and branch ownership
+
+- The main-branch changes above came from the repository's existing core/runtime and Update Configs automation. No change in this task was made to main.
+- All changes in this task remain on test. Phase 6 remains IN PROGRESS / NOT ACCEPTED pending a successful live runner-vantage artifact from a test-only Observation-only Capture run using the corrected collector. Phase 4 remains IN PROGRESS / shadow-only and not formally accepted. Phase 5 remains NOT STARTED; Phases 7–8 remain NOT STARTED; the all-phases deployment freeze remains ACTIVE.
