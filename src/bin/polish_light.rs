@@ -4042,6 +4042,7 @@ async fn main() -> Result<(), String> {
                             min_ms: latency_ms,
                             jitter_ms: 0.0,
                             throughput_kbps: 0.0,
+                            bytes_transferred: 0,
                             successful_targets: vec![target.to_string()],
                         },
                     );
@@ -4739,6 +4740,7 @@ mod tests {
                 min_ms: 50.0,
                 jitter_ms: 0.0,
                 throughput_kbps: 1_000.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         )]);
@@ -4792,6 +4794,7 @@ mod tests {
             min_ms: 45.0,
             jitter_ms: 1.0,
             throughput_kbps: 1_000.0,
+            bytes_transferred: 0,
             successful_targets: vec!["https://example.com/".to_string()],
         };
         let entry = light_validation_report_configuration(
@@ -4818,6 +4821,7 @@ mod tests {
                 min_ms: 3_900.0,
                 jitter_ms: 20.0,
                 throughput_kbps: 7_000.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         );
@@ -4830,6 +4834,7 @@ mod tests {
                 min_ms: 7_900.0,
                 jitter_ms: 100.0,
                 throughput_kbps: 22_000.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         );
@@ -4842,6 +4847,7 @@ mod tests {
                 min_ms: 8_900.0,
                 jitter_ms: 200.0,
                 throughput_kbps: 35_000.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         );
@@ -4972,6 +4978,7 @@ mod tests {
             min_ms: 10.0,
             jitter_ms: 0.0,
             throughput_kbps: 1000.0,
+            bytes_transferred: 0,
             successful_targets: Vec::new(),
         };
         let transfer_tested = HashSet::from([passing.clone(), failed.clone()]);
@@ -5059,6 +5066,7 @@ mod tests {
             min_ms: 10.0,
             jitter_ms: 1.0,
             throughput_kbps: 100.0,
+            bytes_transferred: 0,
             successful_targets: Vec::new(),
         };
         let configs = (0..200)
@@ -5137,6 +5145,7 @@ mod tests {
             min_ms: 10.0,
             jitter_ms: 1.0,
             throughput_kbps: 100.0,
+            bytes_transferred: 0,
             successful_targets: Vec::new(),
         };
         let stream_verified = configs
@@ -6074,6 +6083,7 @@ mod tests {
             min_ms: 80.0,
             jitter_ms: 10.0,
             throughput_kbps: 900.0,
+            bytes_transferred: 0,
             successful_targets: Vec::new(),
         };
 
@@ -6156,6 +6166,7 @@ mod tests {
                 min_ms: 4.0,
                 jitter_ms: 2.0,
                 throughput_kbps: 80.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         )]);
@@ -6168,6 +6179,7 @@ mod tests {
                 min_ms: 6.0,
                 jitter_ms: 1.5,
                 throughput_kbps: 70.0,
+                bytes_transferred: 0,
                 successful_targets: Vec::new(),
             },
         )]);

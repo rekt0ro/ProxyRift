@@ -1861,6 +1861,7 @@ async fn check_batch_targets(
                         min_ms: values[0],
                         jitter_ms: crate::validator::latency_jitter(&values),
                         throughput_kbps: crate::validator::throughput_kbps(&throughputs[index]),
+                        bytes_transferred: 0,
                         successful_targets: {
                             let mut passed = Vec::new();
                             if successes[index] > 0 {
@@ -2047,6 +2048,7 @@ async fn check_batch(
                         min_ms: values[0],
                         jitter_ms: crate::validator::latency_jitter(&values),
                         throughput_kbps: 0.0,
+                        bytes_transferred: 0,
                         successful_targets: vec![target.to_string()],
                     },
                 );
