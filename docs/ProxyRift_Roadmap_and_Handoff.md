@@ -2581,3 +2581,29 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 
 - The main-branch changes above came from the repository's existing core/runtime and Update Configs automation. No change in this task was made to main.
 - All changes in this task remain on test. Phase 6 remains IN PROGRESS / NOT ACCEPTED pending a successful live runner-vantage artifact from a test-only Observation-only Capture run using the corrected collector. Phase 4 remains IN PROGRESS / shadow-only and not formally accepted. Phase 5 remains NOT STARTED; Phases 7–8 remain NOT STARTED; the all-phases deployment freeze remains ACTIVE.
+
+### 14.43 Safe main-to-test synchronization, exact-SHA verification, and phase-capture boundary — 2026-12-24
+
+#### Branch synchronization and exact-SHA verification
+
+- The safe main-to-test integration used the merge base `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`, initial test HEAD `43c3bff36b7dc3fba835bf8e723799a155801820`, and initial main HEAD `2ebcbd061b3772c41d7aa0df1d3d9b57a206f6b2`. Merge commit `31670bc4b8b61856868874c46badb641b1a3d38c` preserves test as its first parent and main as its second parent. No reset, force-push, or direct main write was used.
+- Main subsequently advanced through its ordinary scheduled Update Configs snapshot to `03d46979548dd41db79925a3c6368aee9820fadd`, commit message `Update subscriptions and validation state`. Its complete diff from the synchronized main baseline is limited to 13 `subscriptions/*` state/output files. Current test is therefore 484 commits ahead of main and one production snapshot commit behind it. Do not merge that one snapshot into test: it would replace branch-local test measurement/training state with production-generated state. No source, workflow, toolchain, or policy commit is missing from test.
+- `rust-toolchain.toml` is now `1.101.0` on both branches, and `Cargo.lock` matches. This arrived through the main-to-test integration; it was not a manual toolchain edit or a second pin owner.
+- Exact synchronized code HEAD: `68941deee7674ef7930cdb97e88d009342ca8f4d`. GitHub reports its signature as verified. Exact-head CI run `51656115344` completed successfully (60 completed validation steps, no failed steps); exact-head signing run `51656115312` completed successfully. The CI exercised Rust formatting, `cargo test --release --all-targets`, ML Intelligence V2 no-data fallback smoke coverage, Clippy, repository workflow/runtime tests, and whitespace/worktree checks.
+- `.github/workflows/phase4-lockfile-sync.yml` is absent from test. No new workflow file, PR, production dispatch, subscription publication, or main-branch edit was made in this task. The canonical roadmap remains on test only.
+
+#### Current Update Configs and Phase 6 capture boundary
+
+- The historical observation-only path was deliberately removed by commit `cfc5659fa1c245a442a1f5e67d272f276b7064de` (`refactor(workflow): remove observation-only update mode`). The current `scripts/update/test_observation_v2_runtime.rb` explicitly requires that `.github/workflows/update.yml` contain no `observation_only` input and no `observe` or `runner-vantage` jobs; it also requires one ungated normal collection path and unconditional cleanup/status handling. Do not restore that mode or those jobs without explicit approval.
+- This intentional removal makes the older §14.39/§14.42 wording about an existing opt-in Observation-only Capture workflow stale relative to current code. `scripts/update/collect_runner_vantage.py` remains in the tree, but its expected Observation-only Capture source job is not currently wired into `update.yml`; no successful live `runner-vantage.json` artifact exists for the corrected collector.
+- Do not use the normal `Collect & Validate` job on test as a substitute. `scripts/update/publish_common.py` fetches and resets to `origin/main`, then pushes generated outputs with `git push origin HEAD:main`. Dispatching the normal Update Configs workflow from test can therefore publish test-generated subscription/state files to main, contrary to the deployment freeze. No such dispatch was performed.
+- Phase 6 remains IN PROGRESS / NOT ACCEPTED, but its live evidence path is blocked until an explicitly approved, non-publishing test-only capture design is available. Any replacement must remain within the existing workflow file (no new workflow file), keep production collection/publication skipped, use least-privilege read access for runner-log collection, bind evidence to exact run/attempt/job/SHA, and upload the resulting `runner-vantage.json` for review.
+- This capture-policy conflict must be resolved before claiming Phase 6 evidence. The collector's presence, historical runner logs, or CI unit tests do not substitute for the required live artifact.
+
+#### Phase gates and next action
+
+- Phases 0–3 remain COMPLETE / ACCEPTED as recorded in §14.4.
+- Phase 4 remains IN PROGRESS / shadow-only / NOT ACCEPTED pending representative signed positive and negative observations, repeated independent holdouts, calibrated improvements over matched baselines, adequate subgroup coverage, mature Stability follow-ups, and a reviewed activation/fallback policy.
+- Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate.
+- Phase 6 remains IN PROGRESS / NOT ACCEPTED and blocked on the safe-capture decision above. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains ACTIVE.
+- Continue with the first incomplete gate, Phase 4, while preserving the explicit Phase 5 dependency. Before modifying the current workflow to reintroduce a guarded read-only capture mode, obtain the owner's approval because the existing workflow contract intentionally forbids that mode.
