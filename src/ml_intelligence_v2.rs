@@ -2490,13 +2490,14 @@ pub fn evaluate(
 mod tests {
     use super::{
         evaluate, feature_names, feature_vector, workflow_run_group_id, MODEL_VERSION,
-        NINE_MIB_BYTES,
+        MIN_TRAIN_ROWS, NINE_MIB_BYTES,
     };
     use crate::observation_v2::{
         Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
         ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ProbeProfile,
         TargetHealth, TargetProfile,
     };
+    use std::collections::HashSet;
 
     #[allow(clippy::too_many_arguments)]
     fn make_record(
