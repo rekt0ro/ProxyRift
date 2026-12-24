@@ -1014,14 +1014,6 @@ fn repair_escaped_query_suffixes(config: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-fn json_u64(value: Option<&Value>) -> u64 {
-    match value {
-        Some(Value::Number(value)) => value.as_u64().unwrap_or(0),
-        Some(Value::String(value)) => value.parse::<u64>().unwrap_or(0),
-        _ => 0,
-    }
-}
-
 fn csv(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -1992,25 +1984,21 @@ fn parse_vless(config: &str) -> Result<Value, String> {
     if uuid.is_empty() {
         return Err("VLESS UUID missing".to_string());
     }
-    let mut user = json!({
-        "id": uuid,
-        "encryption": first_query(&url, &["encryption"], Some("none")),
-    });
     let flow_raw = first_query(&url, &["flow"], Some(""));
     let flow = normalize_vless_flow(&flow_raw)
         .ok_or_else(|| format!("unsupported VLESS flow: {flow_raw}"))?;
+    let mut settings = json!({
+        "address": host,
+        "port": port,
+        "id": uuid,
+        "encryption": first_query(&url, &["encryption"], Some("none")),
+    });
     if !flow.is_empty() {
-        user["flow"] = json!(flow);
+        settings["flow"] = json!(flow);
     }
     Ok(json!({
         "protocol": "vless",
-        "settings": {
-            "vnext": [{
-                "address": host,
-                "port": port,
-                "users": [user],
-            }]
-        },
+        "settings": settings,
         "streamSettings": stream_settings(&url, &host)?,
     }))
 }
@@ -2130,25 +2118,24 @@ fn parse_vmess(config: &str) -> Result<Value, String> {
     let synthetic = Url::parse(&format!("https://example.invalid/?{query}"))
         .map_err(|error| error.to_string())?;
 
-    let user = json!({
+    let mut settings = json!({
+        "address": host,
+        "port": port,
         "id": uuid,
-        "alterId": json_u64(value.get("aid")),
         "security": json_text(value.get("scy"))
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "auto".to_string()),
     });
+    if let Some(experiments) = json_text(value.get("experiments")).filter(|value| !value.is_empty())
+    {
+        settings["experiments"] = json!(experiments);
+    }
 
     let stream = stream_settings(&synthetic, host)?;
 
     Ok(json!({
         "protocol": "vmess",
-        "settings": {
-            "vnext": [{
-                "address": host,
-                "port": port,
-                "users": [user],
-            }]
-        },
+        "settings": settings,
         "streamSettings": stream,
     }))
 }
@@ -2193,11 +2180,9 @@ fn parse_trojan(config: &str) -> Result<Value, String> {
     Ok(json!({
         "protocol": "trojan",
         "settings": {
-            "servers": [{
-                "address": host,
-                "port": port,
-                "password": password,
-            }]
+            "address": host,
+            "port": port,
+            "password": password,
         },
         "streamSettings": stream_settings(&url, &host)?,
     }))
@@ -2420,12 +2405,10 @@ fn parse_ss(config: &str) -> Result<Value, String> {
     Ok(json!({
         "protocol": "shadowsocks",
         "settings": {
-            "servers": [{
-                "address": host,
-                "port": port,
-                "method": method,
-                "password": password,
-            }]
+            "address": host,
+            "port": port,
+            "method": method,
+            "password": password,
         }
     }))
 }
@@ -2707,21 +2690,17 @@ fn parse_basic(config: &str) -> Result<Value, String> {
     };
     let (host, port) = endpoint_from_url(&url, Some(default))?;
     let protocol = if scheme == "http" { "http" } else { "socks" };
-    let mut server = json!({
+    let mut settings = json!({
         "address": host,
         "port": port,
     });
     if !url.username().is_empty() {
-        server["users"] = json!([{
-            "user": decode_component(url.username()),
-            "pass": decode_component(url.password().unwrap_or("")),
-        }]);
+        settings["user"] = json!(decode_component(url.username()));
+        settings["pass"] = json!(decode_component(url.password().unwrap_or("")));
     }
     Ok(json!({
         "protocol": protocol,
-        "settings": {
-            "servers": [server],
-        }
+        "settings": settings
     }))
 }
 
@@ -3585,7 +3564,7 @@ pub fn is_locally_supported_config(config: &str) -> bool {
     };
 
     if scheme == "ss" {
-        return parsed["settings"]["servers"][0]["password"]
+        return parsed["settings"]["password"]
             .as_str()
             .is_some_and(|password| !password.is_empty());
     }
@@ -3772,11 +3751,7 @@ fn xray_rejects_unencrypted_vless(value: &Value) -> bool {
 
     let encryption = value
         .get("settings")
-        .and_then(|settings| settings.get("vnext"))
-        .and_then(|vnext| vnext.get(0))
-        .and_then(|server| server.get("users"))
-        .and_then(|users| users.get(0))
-        .and_then(|user| user.get("encryption"))
+        .and_then(|settings| settings.get("encryption"))
         .and_then(Value::as_str)
         .unwrap_or("none");
     encryption.is_empty() || encryption.eq_ignore_ascii_case("none")
@@ -7819,14 +7794,8 @@ mod tests {
         let pinned = pin_xray_entries(&entries, &mut cache).await;
 
         assert_eq!(pinned.len(), entries.len());
-        assert_eq!(
-            pinned[0].1["settings"]["vnext"][0]["address"],
-            ip.to_string()
-        );
-        assert_eq!(
-            pinned[1].1["settings"]["vnext"][0]["address"],
-            ip.to_string()
-        );
+        assert_eq!(pinned[0].1["settings"]["address"], ip.to_string());
+        assert_eq!(pinned[1].1["settings"]["address"], ip.to_string());
     }
 
     #[tokio::test]
@@ -8478,10 +8447,7 @@ mod tests {
     fn vless_percent_encoded_username_is_decoded() {
         let config = "vless://user%40name@example.com:443?security=tls&sni=edge.example";
         let parsed = parse_config(config).expect("VLESS should parse");
-        assert_eq!(
-            parsed["settings"]["vnext"][0]["users"][0]["id"],
-            "user@name"
-        );
+        assert_eq!(parsed["settings"]["id"], "user@name");
         assert_eq!(
             parsed["streamSettings"]["tlsSettings"]["serverName"],
             "edge.example"
@@ -8848,7 +8814,7 @@ mod tests {
     #[test]
     fn http_proxy_parser_uses_same_default_port_as_endpoint() {
         let parsed = parse_config("http://127.0.0.1").expect("HTTP proxy should parse");
-        assert_eq!(parsed["settings"]["servers"][0]["port"], 80);
+        assert_eq!(parsed["settings"]["port"], 80);
     }
 
     #[test]
@@ -8890,7 +8856,7 @@ mod tests {
 
         let parsed =
             parse_config("trojan://secret@[2001:db8::1]:443").expect("IPv6 Trojan should parse");
-        assert_eq!(parsed["settings"]["servers"][0]["address"], "2001:db8::1");
+        assert_eq!(parsed["settings"]["address"], "2001:db8::1");
     }
 
     #[test]
@@ -8967,9 +8933,9 @@ mod tests {
         assert_eq!(endpoint(&config), Some(("example.com".to_string(), 8388)));
 
         let parsed = parse_config(&config).expect("legacy Shadowsocks should parse");
-        assert_eq!(parsed["settings"]["servers"][0]["method"], "aes-256-gcm");
-        assert_eq!(parsed["settings"]["servers"][0]["password"], "secret");
-        assert_eq!(parsed["settings"]["servers"][0]["port"], 8388);
+        assert_eq!(parsed["settings"]["method"], "aes-256-gcm");
+        assert_eq!(parsed["settings"]["password"], "secret");
+        assert_eq!(parsed["settings"]["port"], 8388);
     }
 
     #[test]
@@ -8979,7 +8945,7 @@ mod tests {
         let config = format!("ss://{encoded}@example.com:8388");
 
         let parsed = parse_config(&config).expect("percent-encoded credentials should parse");
-        assert_eq!(parsed["settings"]["servers"][0]["password"], "pw");
+        assert_eq!(parsed["settings"]["password"], "pw");
     }
 
     #[test]
@@ -9376,7 +9342,7 @@ mod tests {
             );
             assert!(is_light_consumer_compatible(&config), "{flow}");
             let parsed = parse_config(&config).expect("recognized duplicated flow should parse");
-            assert_eq!(parsed["settings"]["vnext"][0]["users"][0]["flow"], expected);
+            assert_eq!(parsed["settings"]["flow"], expected);
         }
     }
 
@@ -9775,10 +9741,7 @@ mod tests {
             "vless://00000000-0000-0000-0000-000000000001@example.com:443?flow=XTLS-RPRX-VISION";
         assert_eq!(cheap_compatibility_rejection_reason(vless), None);
         let parsed = parse_config(vless).expect("case-insensitive VLESS flow should parse");
-        assert_eq!(
-            parsed["settings"]["vnext"][0]["users"][0]["flow"],
-            "xtls-rprx-vision"
-        );
+        assert_eq!(parsed["settings"]["flow"], "xtls-rprx-vision");
 
         let trojan = "trojan://secret@example.com:443?security=tls&flow=legacy-flow";
         assert_eq!(cheap_compatibility_rejection_reason(trojan), None);
@@ -9797,7 +9760,7 @@ mod tests {
 
         let parsed = parse_config(config).expect("flow=none should behave like an unset flow");
         assert_eq!(
-            parsed["settings"]["vnext"][0]["users"][0]
+            parsed["settings"]
                 .get("flow")
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
@@ -9876,8 +9839,8 @@ mod tests {
 
         assert_eq!(cheap_compatibility_rejection_reason(config), None);
         let parsed = parse_config(config).expect("percent-encoded SIP002 credentials should parse");
-        assert_eq!(parsed["settings"]["servers"][0]["method"], "aes-256-gcm");
-        assert_eq!(parsed["settings"]["servers"][0]["password"], "pass@word");
+        assert_eq!(parsed["settings"]["method"], "aes-256-gcm");
+        assert_eq!(parsed["settings"]["password"], "pass@word");
     }
 
     #[test]
@@ -10084,7 +10047,7 @@ mod tests {
         )
         .expect("standard Trojan URI should parse");
 
-        assert_eq!(config["settings"]["servers"][0]["password"], "MiTiVPN");
+        assert_eq!(config["settings"]["password"], "MiTiVPN");
     }
 
     #[test]
@@ -10094,7 +10057,7 @@ mod tests {
         )
         .expect("percent-encoded Trojan URI should parse");
 
-        assert_eq!(config["settings"]["servers"][0]["password"], "MITIVPN");
+        assert_eq!(config["settings"]["password"], "MITIVPN");
     }
 
     #[test]
@@ -10102,7 +10065,7 @@ mod tests {
         let config = parse_trojan("trojan://user:secret@127.0.0.1:443?security=tls")
             .expect("user/password Trojan URI should parse");
 
-        assert_eq!(config["settings"]["servers"][0]["password"], "secret");
+        assert_eq!(config["settings"]["password"], "secret");
     }
 
     #[test]
@@ -10257,10 +10220,73 @@ mod tests {
         )
         .expect("supported VLESS flow should be preserved");
 
+        assert_eq!(parsed["settings"]["flow"], "xtls-rprx-vision");
+    }
+
+    #[test]
+    fn outbound_parsers_emit_flat_settings_for_current_xray_core() {
+        let vless = parse_config(
+            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&flow=xtls-rprx-vision",
+        )
+        .expect("VLESS should parse");
+        assert_eq!(vless["settings"]["address"], "example.com");
         assert_eq!(
-            parsed["settings"]["vnext"][0]["users"][0]["flow"],
-            "xtls-rprx-vision"
+            vless["settings"]["id"],
+            "00000000-0000-0000-0000-000000000001"
         );
+        assert_eq!(vless["settings"]["encryption"], "none");
+        assert_eq!(vless["settings"]["flow"], "xtls-rprx-vision");
+
+        let vmess_payload = json!({
+            "add": "example.com",
+            "port": "443",
+            "id": "00000000-0000-0000-0000-000000000002",
+            "net": "tcp",
+            "scy": "auto",
+            "experiments": "enabled",
+        });
+        let vmess = parse_config(&format!(
+            "vmess://{}",
+            STANDARD.encode(vmess_payload.to_string())
+        ))
+        .expect("VMess should parse");
+        assert_eq!(vmess["settings"]["address"], "example.com");
+        assert_eq!(
+            vmess["settings"]["id"],
+            "00000000-0000-0000-0000-000000000002"
+        );
+        assert_eq!(vmess["settings"]["security"], "auto");
+        assert_eq!(vmess["settings"]["experiments"], "enabled");
+
+        let trojan = parse_config("trojan://secret@example.com:443?security=tls")
+            .expect("Trojan should parse");
+        assert_eq!(trojan["settings"]["password"], "secret");
+
+        let shadowsocks = parse_config("ss://aes-256-gcm:secret@example.com:8388")
+            .expect("Shadowsocks should parse");
+        assert_eq!(shadowsocks["settings"]["method"], "aes-256-gcm");
+        assert_eq!(shadowsocks["settings"]["password"], "secret");
+
+        let http = parse_config("http://user:secret@example.com:8080").expect("HTTP should parse");
+        assert_eq!(http["settings"]["user"], "user");
+        assert_eq!(http["settings"]["pass"], "secret");
+
+        let socks =
+            parse_config("socks5://user:secret@example.com:1080").expect("SOCKS should parse");
+        assert_eq!(socks["settings"]["user"], "user");
+        assert_eq!(socks["settings"]["pass"], "secret");
+
+        for (protocol, config) in [
+            ("vless", vless),
+            ("vmess", vmess),
+            ("trojan", trojan),
+            ("shadowsocks", shadowsocks),
+            ("http", http),
+            ("socks", socks),
+        ] {
+            assert!(config["settings"].get("vnext").is_none(), "{protocol}");
+            assert!(config["settings"].get("servers").is_none(), "{protocol}");
+        }
     }
 
     #[test]

@@ -380,35 +380,6 @@ jobs:
           trap 'echo "::endgroup::"' EXIT
           ./target/release/ml_intelligence_v2
 
-      - name: Add Phase 4 shadow status to run summary
-        if: always() && steps.ml_intelligence_v2.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "::group::ML shadow report summary"
-          trap 'echo "::endgroup::"' EXIT
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          report_path = Path("/tmp/proxyrift/ml-intelligence-v2-report.json")
-          if not report_path.is_file():
-              raise SystemExit(0)
-          report = json.loads(report_path.read_text(encoding="utf-8"))
-          ready_classifiers = sum(item.get("status") == "shadow_ready" for item in report.get("classifiers", []))
-          ready_regressors = sum(item.get("status") == "shadow_ready" for item in report.get("regressors", []))
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("\n## Phase 4 — ML Intelligence V2 (shadow)\n\n")
-              summary.write(f"- Input: {report.get('input_status', 'unknown')}\n")
-              summary.write(f"- Verified observations: {report.get('observation_records', 0)}\n")
-              summary.write(f"- Phase 4 status: {report.get('phase4_acceptance_status', 'unknown')}\n")
-              summary.write(f"- Classifiers ready: {ready_classifiers}\n")
-              summary.write(f"- Regressors ready: {ready_regressors}\n")
-              summary.write("- Production comparison baseline: SpeedRankingScores native Rust ridge speed regression with chronological unseen-candidate holdout promotion; ML Intelligence V2 models remain shadow-only; this shadow model output does not change ranking or publication.\n")
-              summary.write("- Model readiness is informational; this step never gates the production update.\n")
-          PY
-
       - name: Resolve latest main commit
         id: latest-main
         if: always()

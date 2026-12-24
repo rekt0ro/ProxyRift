@@ -54,4 +54,40 @@ abort "Update Configs status must finish only after cache cleanup" unless
 abort "Update Configs status must retain a direct link to its Actions run" unless
   workflow_text.include?("target_url: runUrl")
 
-puts "Update Configs uses a standalone commit status throughout the workflow.";
+finalize_path = ".github/actions/finalize-update/action.yml"
+finalize = YAML.load_file(finalize_path)
+finalize_steps = finalize.dig("runs", "steps")
+upload_steps = finalize_steps.select { |step| step["uses"].to_s.start_with?("actions/upload-artifact@") }
+artifact_names = upload_steps.map { |step| step.dig("with", "name").to_s }
+artifact_prefix = "ProxyRift • Run #${{ github.run_number }} • "
+
+abort "Run artifacts must use the consistent, readable ProxyRift naming scheme" unless
+  artifact_names.length == 6 &&
+    artifact_names.all? { |name| name.start_with?(artifact_prefix) } &&
+    artifact_names.any? { |name| name.include?("00 Run overview") } &&
+    artifact_names.any? { |name| name.include?("01 Light validation") } &&
+    artifact_names.any? { |name| name.include?("02 Speed ranking") } &&
+    artifact_names.any? { |name| name.include?("03 Observation V2 history") } &&
+    artifact_names.any? { |name| name.include?("04 ML Intelligence V2 shadow") } &&
+    artifact_names.any? { |name| name.include?("05 Compatibility rejections") }
+
+summary_step_index = finalize_steps.index { |step| step["name"] == "Write run summary" }
+overview_check_index = finalize_steps.index { |step| step["id"] == "run-overview" }
+overview_upload_index = finalize_steps.index { |step| step["name"] == "Upload run overview" }
+compatibility_upload = finalize_steps.find { |step| step["name"] == "Upload compatibility rejection diagnostics" }
+
+abort "The downloadable run overview must be generated before it is uploaded" unless
+  summary_step_index && overview_check_index && overview_upload_index &&
+    summary_step_index < overview_check_index &&
+    overview_check_index < overview_upload_index &&
+    finalize_steps[overview_upload_index].dig("with", "path") == "/tmp/proxyrift/run-summary.md"
+
+abort "Empty compatibility diagnostics must not create an empty artifact" unless
+  compatibility_upload &&
+    compatibility_upload["if"].include?("steps.compatibility-report.outputs.available == 'true'") &&
+    finalize_steps.any? { |step| step["id"] == "compatibility-report" }
+
+abort "ML shadow status must be folded into the single run overview" if
+  workflow_text.include?("Add Phase 4 shadow status to run summary")
+
+puts "Update Configs uses a standalone commit status and consolidated run artifacts.";
