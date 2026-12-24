@@ -70,9 +70,8 @@ compatibility_upload = finalize_steps.find { |step| step["name"] == "Upload comp
 
 abort "The downloadable run overview must be generated before it is uploaded" unless
   summary_step_index && overview_check_index && overview_upload_index &&
-    summary_step_index < overview_check_index && overview_check_index < overview_upload_index &&
-    overview_upload_index > summary_step_index &&
-    overview_upload_index.dig(0) == nil &&
+    summary_step_index < overview_check_index &&
+    overview_check_index < overview_upload_index &&
     finalize_steps[overview_upload_index].dig("with", "path") == "/tmp/proxyrift/run-summary.md"
 
 abort "Empty compatibility diagnostics must not create an empty artifact" unless
