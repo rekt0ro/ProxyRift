@@ -2,13 +2,13 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use blake2::{digest::consts::U32, Blake2b, Digest};
 use proxyrift::backend::backend_for_config;
-use proxyrift::observation_v2::{
-    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
-    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
-    ObservationStore, ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
-};
 use proxyrift::light_training::{
     persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
+};
+use proxyrift::observation_v2::{
+    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
+    ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
@@ -23,10 +23,9 @@ use proxyrift::validator::{
     validate_candidates_with_ordered_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream,
-    validate_candidates_with_targets_strict as validate_xray_targets_strict,
-    write_lines, ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET,
-    LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
-    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    validate_candidates_with_targets_strict as validate_xray_targets_strict, write_lines,
+    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
+    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -3661,7 +3660,6 @@ async fn validate_light_precheck(
     Ok(verified)
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LightObservationDecision {
     outcome: ObservationOutcome,
@@ -3685,9 +3683,8 @@ fn light_observation_decision(
         };
     }
 
-    let has_success = metrics.is_some_and(|value| {
-        value.successes > 0 && !value.successful_targets.is_empty()
-    });
+    let has_success =
+        metrics.is_some_and(|value| value.successes > 0 && !value.successful_targets.is_empty());
     let complete = metrics.is_some_and(|value| {
         required_bytes.is_none_or(|minimum| value.bytes_transferred >= minimum)
     });
@@ -3813,9 +3810,7 @@ fn append_observation_run_id_suffix(base: &str, suffix: &str) -> Result<String, 
 }
 
 fn workflow_run_group_id(run_id: &str) -> &str {
-    run_id
-        .strip_suffix("_stability_followup")
-        .unwrap_or(run_id)
+    run_id.strip_suffix("_stability_followup").unwrap_or(run_id)
 }
 
 fn select_observation_sample(candidates: &[String], limit: usize, seed: u64) -> Vec<String> {
@@ -3872,12 +3867,8 @@ fn create_light_observation_record(
     required_bytes: Option<u64>,
     evidence_kind_override: Option<EvidenceKind>,
 ) -> Result<ObservationRecord, String> {
-    let decision = light_observation_decision(
-        attempted,
-        metrics,
-        required_bytes,
-        *target_health_evidence,
-    );
+    let decision =
+        light_observation_decision(attempted, metrics, required_bytes, *target_health_evidence);
     let evidence_kind = if decision.outcome == ObservationOutcome::Pass {
         evidence_kind_override.or(decision.evidence_kind)
     } else {
@@ -3892,12 +3883,16 @@ fn create_light_observation_record(
     let measured_target_count = metrics.map_or(0, |value| value.successful_targets.len());
     let target_count = match decision.outcome {
         ObservationOutcome::NotTested => None,
-        ObservationOutcome::TargetUnavailable => {
-            Some(observation_metric_count(target_health_evidence.target_count))
+        ObservationOutcome::TargetUnavailable => Some(observation_metric_count(
+            target_health_evidence.target_count,
+        )),
+        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => {
+            Some(observation_metric_count(
+                target_health_evidence
+                    .target_count
+                    .max(measured_target_count),
+            ))
         }
-        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => Some(
-            observation_metric_count(target_health_evidence.target_count.max(measured_target_count)),
-        ),
         ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => {
             Some(observation_metric_count(target_health_evidence.target_count))
         }
@@ -3906,15 +3901,17 @@ fn create_light_observation_record(
     let target_success_count = match decision.outcome {
         ObservationOutcome::NotTested => None,
         ObservationOutcome::TargetUnavailable => Some(0),
-        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => Some(
-            observation_metric_count(
+        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => {
+            Some(observation_metric_count(
                 target_health_evidence
                     .target_success_count
                     .max(measured_target_count),
-            ),
-        ),
+            ))
+        }
         ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => {
-            Some(observation_metric_count(target_health_evidence.target_success_count))
+            Some(observation_metric_count(
+                target_health_evidence.target_success_count,
+            ))
         }
         _ => None,
     };
@@ -4268,14 +4265,15 @@ async fn persist_light_observation_v2(
     singbox: &str,
     workers: usize,
 ) -> Result<(), String> {
-    let base_path = Path::new(
-        &env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()),
-    )
-    .join("observations-v2.jsonl");
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
     let mut store = match ObservationStore::from_env(&base_path) {
         Ok(Some(store)) => store,
         Ok(None) => {
-            println!("[INFO] [Observation V2] Light stage capture skipped; HMAC key is not configured");
+            println!(
+                "[INFO] [Observation V2] Light stage capture skipped; HMAC key is not configured"
+            );
             return Ok(());
         }
         Err(_) => {
@@ -4327,7 +4325,9 @@ async fn persist_light_observation_v2(
         })
         .collect::<HashMap<_, _>>();
     if store.set_speed_prior_scores(speed_prior_scores).is_err() {
-        println!("[WARN] [Observation V2] Light stage capture skipped; speed-prior metadata was invalid");
+        println!(
+            "[WARN] [Observation V2] Light stage capture skipped; speed-prior metadata was invalid"
+        );
         return Ok(());
     }
 
@@ -5504,13 +5504,8 @@ async fn main() -> Result<(), String> {
         STRICT_OBSERVATION_BUDGET,
         recheck_exploration_seed(0),
     );
-    let (strict_verified, strict_tested) = validate_light_strict_shadow_sample(
-        &xray,
-        &singbox,
-        &strict_candidates,
-        workers,
-    )
-    .await;
+    let (strict_verified, strict_tested) =
+        validate_light_strict_shadow_sample(&xray, &singbox, &strict_candidates, workers).await;
     if persist_light_observation_v2(
         &discovery_candidates,
         &observation_run_id(run_timestamp),
@@ -7154,7 +7149,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod phase4_observation_capture_tests {
     use super::{
@@ -7198,12 +7192,8 @@ mod phase4_observation_capture_tests {
             bytes_transferred: 1024,
             successful_targets: vec!["https://target.invalid/".to_string()],
         };
-        let decision = light_observation_decision(
-            true,
-            Some(&metrics),
-            Some(1_048_576),
-            healthy_targets(),
-        );
+        let decision =
+            light_observation_decision(true, Some(&metrics), Some(1_048_576), healthy_targets());
         assert_eq!(decision.outcome, ObservationOutcome::Unknown);
         assert_eq!(
             decision.failure_category,
@@ -7263,8 +7253,8 @@ mod phase4_observation_capture_tests {
         assert_eq!(decision.outcome, ObservationOutcome::NotTested);
         assert_eq!(decision.evidence_kind, None);
 
-        let followup = append_observation_run_id_suffix("51670408798_1", "stability_followup")
-            .unwrap();
+        let followup =
+            append_observation_run_id_suffix("51670408798_1", "stability_followup").unwrap();
         assert_eq!(workflow_run_group_id(&followup), "51670408798_1");
     }
 }
