@@ -996,7 +996,8 @@ After updating the file, fetch it back from `test`, verify the full content and 
 - Phase 3 — COMPLETE / ACCEPTED on 2026-12-22. Section 14.26 is authoritative. The existing Light selection minimum is 50; 200 is a target/cap, not an acceptance floor. The source-discovery, lifecycle, attribution, and measured-yield evidence met the master Phase 3 gate.
 - Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Sections 14.35–14.36 contain the latest Phase 4 engineering, runtime, and retention evidence. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
 - Phase 5 — NOT STARTED. It remains gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate passes.
-- Phases 6–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
+- Phase 6 — IN PROGRESS / acceptance NOT passed. The first design milestone is the opt-in Regional Probe Protocol v1 and its privacy/security review, recorded in Section 14.37. No independent probe client, operator enrollment, signed remote intake, or regional evidence is operational yet. Continue Phase 4 data capture independently; this does not authorize regional claims.
+- Phases 7–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
 - The all-phases deployment freeze remains ACTIVE. All nine phase gates (0–8) must independently pass and the final Phase 8 report must be recorded before any roadmap implementation or workflow change is promoted to main. Routine main subscription/state refreshes remain production operations and do not count as promotion.
 
 ### 14.5 Final cleanup rule
@@ -2415,3 +2416,36 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - The local environment still has no Cargo/Rust toolchain, so local Rust format/tests/Clippy were unavailable. The exact-SHA functional CI above is the validation result for the final signed source tree.
 
 **Handoff decision:** The 60,000-record eviction bottleneck is corrected on test with capacity sized above the 24-hour Stability horizon and a visible eviction warning. The seven-day age and artifact policies remain intact. Exact-SHA functional CI is green on the final signed source tree. Phase 4 still requires representative negative labels, independent holdouts, calibrated improvement over baselines, and mature time-aware Stability evidence before acceptance.
+
+
+### 14.37 Phase 6 kickoff — Regional Probe Protocol v1 design baseline — 2026-12-24
+
+#### Dependency and live-state check
+
+- Phase 0–3 remain accepted as recorded in §14.4. Phase 4 remains in progress and shadow-only. Phase 5 remains not started and gated on Phase 4 acceptance.
+- Phase 6 is now IN PROGRESS because its first design milestone has started. This does not change Phase 4 or Phase 5 gates and does not authorize regional claims.
+- The current `test` branch head before this change was signed commit `356283af116dd681b767864171254c345becc084`; an exact compare confirmed that it was the live `test` ref.
+- The current `main` head at kickoff was `28b203f7f1544a98ea3edcb28207752589743ae7`. Its latest commit changed only the 13 generated files under `subscriptions/*`; no main changes were made or copied.
+- The branches are intentionally divergent. The compare against `main` reported `test` ahead by 457 and behind by 99 from merge base `d840fc9f7fe964e97c286e1f0b2c155d07bff77a`. Do not merge or reconcile those branches as part of Phase 6.
+
+#### Existing groundwork and missing capabilities
+
+- Observation V2 already supports opt-in coarse country, region, ASN, network type, and probe software-version metadata. Existing validation is syntax-level and does not attest that the operator actually uses the asserted network.
+- The ML evaluator counts vantage metadata but keeps the regional model deferred; vantage fields are not currently predictor features.
+- The existing schema has no study-scoped independent operator pseudonym, vantage-provenance field, or per-measurement IPv4/IPv6 attribution. There is no independent operator enrollment, task-manifest verification, encrypted candidate package, operator-signature intake, replay prevention, or audited target allowlist.
+- The current central runner must not be relabeled as an independent regional operator by setting environment variables. No regional probe has been launched and no independent regional evidence exists.
+
+#### First Phase 6 deliverable
+
+- Added `docs/Regional_Probe_Protocol_V1.md`, defining the opt-in operator trust model, separate signing/encryption keys, signed one-use manifests, encrypted candidate bundles, controlled target IDs, outbound restrictions, process isolation, bounded runtime/traffic, operator consent and stop control, coarse vantage provenance, signed results, replay-resistant intake, cohort thresholds, retention, deletion, and incident response.
+- Pre-registered provisional descriptive-cohort minima: five independent operators, three ASNs for ASN-scoped claims, 300 unique candidates, at least 50 healthy-target passes and 50 healthy-target failures, seven distinct UTC dates across at least 14 calendar days, and no more than 30% contribution from one operator.
+- Predictive regional use has a separate higher bar: at least 12 operators, four ASNs, 30 days, 1,000 unique candidates, at least 100 healthy-target passes and 100 healthy-target failures, and operator/ASN/candidate-disjoint holdouts. Existing Phase 4 readiness and calibration gates remain in force.
+- Identified a retention blocker before pilot: current seven-day artifacts and age policy cannot support a 14-day cohort window. A separately bounded 30-day regional evidence store is required; the general Observation V2 cap/retention must not be silently weakened.
+
+#### Scope and acceptance boundary
+
+- This tranche is documentation and protocol design only. It adds no executable probe client, operator registry, intake service, target endpoint, dependency, workflow, secret, or production setting.
+- No network probe or external operator enrollment was performed. No regional data, regional model, or regional reachability claim is being reported.
+- Phase 6 is IN PROGRESS / NOT ACCEPTED. Next implementation work is the versioned schema/intake and target/sandbox audit; operator execution remains blocked until those are reviewed and tested.
+- Phase 4 observation-only scheduling and collection are unchanged. Phase 5 remains NOT STARTED. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains ACTIVE.
+- `main`, production subscriptions, and the production scheduler were not changed.
