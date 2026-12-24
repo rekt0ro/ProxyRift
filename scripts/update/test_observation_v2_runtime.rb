@@ -120,7 +120,7 @@ summary_writer = finalize_steps.find { |step| step["name"] == "Write run summary
 summary_source = File.read("scripts/update/write_run_summary.py", encoding: "UTF-8")
 
 abort "Phase 4 summary must be consolidated into the always-run run overview" unless
-  summary.nil? &&
+  phase4_summary.nil? &&
     summary_writer &&
     summary_writer.fetch("if", "").include?("always()") &&
     summary_writer.fetch("run", "").include?("scripts/update/write_run_summary.py") &&
