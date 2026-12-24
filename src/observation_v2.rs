@@ -14,7 +14,6 @@ pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 pub const MAX_RECORDS: usize = 384_000;
 pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
-pub const VANTAGE_OPT_IN_ENV: &str = "PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -199,39 +198,6 @@ pub struct ProbeVantage {
 }
 
 impl ProbeVantage {
-    pub fn from_env() -> Result<Option<Self>, String> {
-        if !std::env::var(VANTAGE_OPT_IN_ENV).is_ok_and(|value| value.eq_ignore_ascii_case("true"))
-        {
-            return Ok(None);
-        }
-
-        let read = |name: &str| -> Result<Option<String>, String> {
-            match std::env::var(name) {
-                Ok(value) if value.trim().is_empty() => Ok(None),
-                Ok(value) => Ok(Some(value.trim().to_string())),
-                Err(std::env::VarError::NotPresent) => Ok(None),
-                Err(_) => Err(format!("invalid observation vantage variable {name}")),
-            }
-        };
-        let network_type = match read("PROXYRIFT_OBSERVATION_NETWORK_TYPE")?.as_deref() {
-            None => None,
-            Some("fixed") => Some(ProbeNetworkType::Fixed),
-            Some("mobile") => Some(ProbeNetworkType::Mobile),
-            Some("datacenter") => Some(ProbeNetworkType::Datacenter),
-            Some("other") => Some(ProbeNetworkType::Other),
-            Some(_) => return Err("unsupported observation network type".to_string()),
-        };
-        let value = Self {
-            country_code: read("PROXYRIFT_OBSERVATION_COUNTRY")?,
-            region_code: read("PROXYRIFT_OBSERVATION_REGION")?,
-            asn: read("PROXYRIFT_OBSERVATION_ASN")?,
-            network_type,
-            software_version: read("PROXYRIFT_OBSERVATION_PROBE_VERSION")?,
-        };
-        value.validate()?;
-        Ok(Some(value))
-    }
-
     pub fn validate(&self) -> Result<(), String> {
         if self.country_code.as_deref().is_some_and(|value| {
             value.len() != 2 || !value.bytes().all(|byte| byte.is_ascii_uppercase())

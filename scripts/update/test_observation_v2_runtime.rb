@@ -148,6 +148,10 @@ abort "Update Configs must not accept self-declared country, region, ASN, ISP or
     legacy_vantage_keys.any? { |key| step.fetch("env", {}).key?(key) }
   end
 
+observation_source = File.read("src/observation_v2.rs", encoding: "UTF-8")
+abort "Observation V2 must not expose self-declared runner vantage environment inputs" unless
+  legacy_vantage_keys.none? { |key| observation_source.include?(key) }
+
 runner_vantage = update.fetch("jobs").fetch("runner-vantage")
 runner_vantage_steps = runner_vantage.fetch("steps")
 runner_vantage_capture = runner_vantage_steps.find do |step|
