@@ -410,8 +410,8 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         light_quality = f"Light validation {stage_status(light).lower()}; current output may be retained from the previous run"
     elif light_evidence_consistent:
         light_quality = (
-            f"{format_count(light_count)} / {format_count(light_evidence_count)} published configs passed "
-            "sing-box 10 MiB validation"
+            f"{format_count(validated_light_count)} validation records passed sing-box 10 MiB checks; "
+            "record count matches published Light output"
         )
     elif light_evidence_available:
         light_quality = (
@@ -475,7 +475,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         "",
         "The Light capacity is a maximum, not a required fill target. The published count is intentionally best-effort under the existing quality, freshness, endpoint, and family policies.",
         "",
-        f"**Final publication evidence:** {light_quality}.",
+        f"**Light validation evidence:** {light_quality}.",
         "",
         "| Candidate funnel | Passed / tested |",
         "|---|---:|",
@@ -484,7 +484,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         f"| 1 MiB stability | {format_count(metrics['transfer_stability_passed'])} / {format_count(metrics['transfer_stability_tested'])} |",
         f"| 9 MiB sustained stream | {format_count(metrics['transfer_passed'])} / {format_count(metrics['transfer_tested'])} |",
         "",
-        "The funnel figures above describe aggregate candidate testing. The final validation report separately records each published config; all counts are shown as separate cohorts rather than added together.",
+        "The funnel figures above describe aggregate candidate testing. The per-config validation report is a separate evidence set whose record count is reconciled with the published Light output; funnel cohorts are not added together.",
         "",
         "| Selection mix | Configs |",
         "|---|---:|",
