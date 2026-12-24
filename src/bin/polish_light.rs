@@ -7109,9 +7109,9 @@ mod tests {
     use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
-        append_observation_run_id_suffix, adaptive_strict_validation_target,
-        adaptive_transfer_test_limit, adjust_discovery_batch_for_yield, adjust_transfer_workers,
-        classify_candidate_validation_stage,
+        adaptive_strict_validation_target, adaptive_transfer_test_limit,
+        adjust_discovery_batch_for_yield, adjust_transfer_workers,
+        append_observation_run_id_suffix, classify_candidate_validation_stage,
         classify_light_stage, discovery_downstream_progressed, endpoint, final_publication_limit,
         has_disabled_tls_verification, history_fingerprint, initial_transfer_target_states,
         interleave_repeat_candidates, light_backend, light_training_features,

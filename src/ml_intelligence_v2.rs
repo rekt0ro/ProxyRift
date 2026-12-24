@@ -2489,8 +2489,8 @@ pub fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::{
-        evaluate, feature_names, feature_vector, workflow_run_group_id, MODEL_VERSION,
-        MIN_TRAIN_ROWS, NINE_MIB_BYTES,
+        evaluate, feature_names, feature_vector, workflow_run_group_id, MIN_TRAIN_ROWS,
+        MODEL_VERSION, NINE_MIB_BYTES,
     };
     use crate::observation_v2::{
         Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
