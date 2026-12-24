@@ -185,7 +185,7 @@ class RunSummaryTests(unittest.TestCase):
             "# ProxyRift · Update #2376",
             "[Open workflow run](https://github.com/test/repo/actions/runs/51653249317)",
             "| 2,000 | 165 | 165 / 200 max (82.5% used) |",
-            "165 / 165 published configs passed sing-box 10 MiB validation",
+            "165 validation records passed sing-box 10 MiB checks; record count matches published Light output",
             "The Light capacity is a maximum, not a required fill target.",
             "| Candidate pool | 6,485 |",
             "| Full-path validation (10 MiB) | 202 / 348 |",
@@ -281,7 +281,7 @@ class RunSummaryTests(unittest.TestCase):
         self.env["LIGHT_OUTCOME"] = "failure"
         summary = self.generate()
         self.assertIn("Light validation failed; current output may be retained from the previous run", summary)
-        self.assertNotIn("165 / 165 published configs passed", summary)
+        self.assertNotIn("validation records passed sing-box 10 MiB checks", summary)
 
     def test_missing_previous_run_is_reported_without_noise(self) -> None:
         summary = self.generate()
