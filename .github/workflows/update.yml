@@ -503,21 +503,6 @@ jobs:
           trap 'echo "::endgroup::"' EXIT
           ./target/release/ProxyRift
 
-      - name: Build Light validation measurements
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          echo "::group::Light validation details"
-          trap 'echo "::endgroup::"' EXIT
-          python3 scripts/update/build_light_subscription.py
-
       - name: Run delayed Stability follow-ups
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
@@ -532,6 +517,21 @@ jobs:
           echo "::group::Delayed Stability follow-up details"
           trap 'echo "::endgroup::"' EXIT
           ./target/release/polish_light --stability-followup-only --candidates subscriptions/.light-candidates.txt --workers 48 --xray xray --singbox "$HOME/.local/bin/sing-box"
+
+      - name: Build Light validation measurements
+        env:
+          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
+          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
+          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
+          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
+          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
+          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
+          PROXYRIFT_TMP_DIR: /tmp/proxyrift
+        run: |
+          echo "::group::Light validation details"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/build_light_subscription.py
 
       - name: Evaluate ML Intelligence V2 in shadow mode
         env:

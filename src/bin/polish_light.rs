@@ -458,6 +458,20 @@ fn observation_run_id(observed_at: u64) -> String {
         .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()))
 }
 
+fn append_observation_run_id_suffix(base: &str, suffix: &str) -> Result<String, String> {
+    let run_id = format!("{base}_{suffix}");
+    if base.is_empty()
+        || suffix.is_empty()
+        || run_id.len() > 64
+        || !run_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err("Observation run ID suffix is invalid".to_string());
+    }
+    Ok(run_id)
+}
+
 fn select_stability_test_batch(
     ranked: &[String],
     stable_selected: &[String],
@@ -5728,7 +5742,10 @@ async fn run_stability_followup_only(
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
         .as_secs();
-    let run_id = observation_run_id(started_at);
+    let run_id = append_observation_run_id_suffix(
+        &observation_run_id(started_at),
+        "stability_followup",
+    )?;
     let source_identities =
         load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
     let candidates = if Path::new(candidates_path).is_file() {
@@ -7094,6 +7111,7 @@ mod tests {
     use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
+        append_observation_run_id_suffix,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers,
         classify_candidate_validation_stage, classify_light_stage, discovery_downstream_progressed,
@@ -7124,6 +7142,16 @@ mod tests {
     use base64::Engine;
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn stability_followup_run_id_isolated_from_pipeline_stage_group() {
+        assert_eq!(
+            append_observation_run_id_suffix("12345_1", "stability_followup").unwrap(),
+            "12345_1_stability_followup"
+        );
+        assert!(append_observation_run_id_suffix("12345_1", "stability/followup").is_err());
+        assert!(append_observation_run_id_suffix(&"x".repeat(64), "stability_followup").is_err());
+    }
 
     #[test]
     fn stability_followup_uses_reconnect_result_not_the_overall_strict_result() {

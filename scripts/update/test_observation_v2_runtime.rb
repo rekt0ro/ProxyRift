@@ -117,18 +117,21 @@ abort "Observation-only mode must not have repository write or status permission
   observe.dig("permissions", "contents") == "read" &&
     observe.dig("permissions", "actions") == "write" &&
     !observe.dig("permissions").key?("statuses")
-abort "Observation-only mode must restore history, collect bases, build Light measurements, then record delayed Stability follow-ups before ML evaluation" unless
+abort "Observation-only mode must restore history, collect bases, run delayed Stability follow-ups, then build Light" unless
   observe_restore &&
     observe_collector &&
-    observe_light &&
     observe_followup &&
-    observe_evaluator &&
+    observe_light &&
     observe_restore.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}" &&
     observe_restore["continue-on-error"] == true &&
     observe_steps.index(observe_restore) < observe_steps.index(observe_collector) &&
-    observe_steps.index(observe_collector) < observe_steps.index(observe_light) &&
-    observe_steps.index(observe_light) < observe_steps.index(observe_followup) &&
-    observe_steps.index(observe_followup) < observe_steps.index(observe_evaluator)
+    observe_steps.index(observe_collector) < observe_steps.index(observe_followup) &&
+    observe_steps.index(observe_followup) < observe_steps.index(observe_light)
+abort "Observation-only Stability follow-up must use an isolated logical run ID before Light stage persistence" unless
+  File.read("src/bin/polish_light.rs", encoding: "UTF-8").include?('''append_observation_run_id_suffix(
+        &observation_run_id(started_at),
+        "stability_followup",
+    )''')
 abort "Observation-only Stability follow-up must use the dedicated delayed CLI mode and candidate pool" unless
   observe_followup.fetch("run", "").include?("--stability-followup-only") &&
     observe_followup.fetch("run", "").include?("subscriptions/.light-candidates.txt") &&
