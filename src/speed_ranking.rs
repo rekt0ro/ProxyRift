@@ -989,8 +989,8 @@ fn solve_ridge_system(
         right_hand_side.swap(pivot, selected);
 
         let divisor = matrix[pivot][pivot];
-        for column in pivot..count {
-            matrix[pivot][column] /= divisor;
+        for value in matrix[pivot][pivot..].iter_mut() {
+            *value /= divisor;
         }
         right_hand_side[pivot] /= divisor;
 
