@@ -1012,9 +1012,13 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
                 "server_port": u16_at(&xray, &["settings", "port"])?,
                 "uuid": string_at(&xray, &["settings", "id"])?,
                 "security": vmess_security(string_at(&xray, &["settings", "security"] )?)?,
-                "alter_id": source.get("aid").and_then(|value| {
-                    value.as_u64().or_else(|| value.as_str().and_then(|value| value.parse::<u64>().ok()))
-                }).unwrap_or(0),
+                "alter_id": source
+                    .get("aid")
+                    .and_then(|value| {
+                        value.as_u64()
+                            .or_else(|| value.as_str().and_then(|value| value.parse::<u64>().ok()))
+                    })
+                    .unwrap_or(0),
                 "packet_encoding": packet_encoding,
             });
 

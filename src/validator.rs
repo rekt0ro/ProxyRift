@@ -1843,13 +1843,15 @@ fn parse_vless(config: &str) -> Result<Value, String> {
     let flow_raw = first_query(&url, &["flow"], Some(""));
     let flow = normalize_vless_flow(&flow_raw)
         .ok_or_else(|| format!("unsupported VLESS flow: {flow_raw}"))?;
-    let settings = json!({
+    let mut settings = json!({
         "address": host,
         "port": port,
         "id": uuid,
         "encryption": first_query(&url, &["encryption"], Some("none")),
-        "flow": flow,
     });
+    if !flow.is_empty() {
+        settings["flow"] = json!(flow);
+    }
     Ok(json!({
         "protocol": "vless",
         "settings": settings,
@@ -1980,7 +1982,9 @@ fn parse_vmess(config: &str) -> Result<Value, String> {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "auto".to_string()),
     });
-    if let Some(experiments) = json_text(value.get("experiments")).filter(|value| !value.is_empty()) {
+    if let Some(experiments) =
+        json_text(value.get("experiments")).filter(|value| !value.is_empty())
+    {
         settings["experiments"] = json!(experiments);
     }
 
@@ -8244,6 +8248,7 @@ mod tests {
             "xtls-rprx-vision"
         );
     }
+
     #[test]
     fn outbound_parsers_emit_flat_settings_for_current_xray_core() {
         let vless = parse_config(
@@ -8263,8 +8268,9 @@ mod tests {
             "scy": "auto",
             "experiments": "enabled",
         });
-        let vmess = parse_config(&format!("vmess://{}", STANDARD.encode(vmess_payload.to_string())))
-            .expect("VMess should parse");
+        let vmess =
+            parse_config(&format!("vmess://{}", STANDARD.encode(vmess_payload.to_string())))
+                .expect("VMess should parse");
         assert_eq!(vmess["settings"]["address"], "example.com");
         assert_eq!(vmess["settings"]["id"], "00000000-0000-0000-0000-000000000002");
         assert_eq!(vmess["settings"]["security"], "auto");
