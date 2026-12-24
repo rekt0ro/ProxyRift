@@ -343,6 +343,7 @@ pub struct ProxyMetrics {
     pub min_ms: f64,
     pub jitter_ms: f64,
     pub throughput_kbps: f64,
+    pub bytes_transferred: u64,
     pub successful_targets: Vec<String>,
 }
 
@@ -4251,6 +4252,7 @@ pub(crate) async fn validate_clients_with_target_pool(
     let mut attempts = vec![0usize; count];
     let mut latencies = vec![Vec::<f64>::new(); count];
     let mut throughputs = vec![Vec::<f64>::new(); count];
+    let mut bytes_transferred = vec![0_u64; count];
     let mut successful_target_urls = vec![Vec::<String>::new(); count];
 
     for target in targets {
@@ -4314,6 +4316,8 @@ pub(crate) async fn validate_clients_with_target_pool(
                 attempts[index] = attempts[index].saturating_add(1);
                 match result {
                     Ok(sample) if sample.latency_ms <= policy.max_latency_ms => {
+                        bytes_transferred[index] =
+                            bytes_transferred[index].saturating_add(sample.bytes as u64);
                         successful_target_urls[index].push(target.as_str().to_string());
                         chunk_successes = chunk_successes.saturating_add(1);
                         chunk_successful_latency_ms_per_mib += sample.latency_ms
@@ -4389,6 +4393,7 @@ pub(crate) async fn validate_clients_with_target_pool(
                 min_ms: values[0],
                 jitter_ms: latency_jitter(&values),
                 throughput_kbps: throughput_kbps(&throughputs[index]),
+                bytes_transferred: bytes_transferred[index],
                 successful_targets: std::mem::take(&mut successful_target_urls[index]),
             })
         })
@@ -4649,6 +4654,7 @@ async fn check_batch(
                         throughput_kbps: throughput_kbps(
                             throughputs.get(config).map(Vec::as_slice).unwrap_or(&[]),
                         ),
+                        bytes_transferred: 0,
                         successful_targets: vec![target.as_str().to_string()],
                     },
                 );
@@ -5793,6 +5799,7 @@ async fn check_batch_targets(
                         min_ms: values[0],
                         jitter_ms: latency_jitter(&values),
                         throughput_kbps: throughput_kbps(&throughputs[index]),
+                        bytes_transferred: 0,
                         successful_targets: {
                             let mut passed = Vec::new();
                             if successes[index] > 0 {
