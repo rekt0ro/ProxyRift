@@ -3159,11 +3159,10 @@ mod tests {
         cleanup_store(&path);
     }
 
-    #[test]
-    fn observation_store_capacity_covers_the_24_hour_stability_window() {
+    const _: () = {
         assert!(MAX_RECORDS >= 288_000);
         assert!(MAX_STORE_BYTES >= 512 * 1024 * 1024);
-    }
+    };
 
     #[test]
     fn retention_keeps_newest_observations_and_reports_evictions() {
