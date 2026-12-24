@@ -62,13 +62,6 @@ def format_percentage(value_text: str) -> str:
     return f"{float(value_text) * 100:.1f}%"
 
 
-def format_compact_number(value_text: str) -> str:
-    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value_text):
-        return value_text
-    number = float(value_text)
-    return str(int(number)) if number.is_integer() else f"{number:g}"
-
-
 def format_model_decision(accepted: str, reason: str, minimum_lift: str) -> str:
     if accepted.lower() == "true":
         return "Active"
@@ -231,12 +224,6 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     publish = env.get("PUBLISH_OUTCOME", "")
     overall_status = stage_status(env.get("JOB_STATUS", ""))
 
-    collection_status = stage_status(discovery)
-    if collection_status == "Complete" and collect != "success":
-        collection_status = stage_status(collect)
-    if collection_status == "Complete" and light != "success":
-        collection_status = stage_status(light)
-
     generation_status = stage_status(generation)
     if generation_status == "Complete" and prepare != "success":
         generation_status = stage_status(prepare)
@@ -261,7 +248,6 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     raw_strategy = str(model_report.get("ranking_strategy", "neutral_default"))
     ranking_strategy = "stream_speed_regression" if trained == "true" else raw_strategy
 
-    ml_rows = value(training_stats, "dataset.speed_samples") if training_stats else "n/a"
     ml_new_rows = value(training_stats, "dataset.new_speed_samples") if training_stats else "n/a"
     speed_samples = value(score_doc, "model_report.speed_samples", "n/a")
     unique_candidates = value(score_doc, "model_report.unique_candidates", "n/a")
@@ -343,9 +329,9 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     run_id = env.get("GITHUB_RUN_ID", "")
     run_number_text = env.get("GITHUB_RUN_NUMBER", "")
     try:
-        run_number = int(run_number_text)
+        run_number_index = int(run_number_text)
     except ValueError:
-        run_number = 0
+        run_number_index = 0
     current_jobs = gh_json(repository, f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100") if repository and run_id else None
     collect_elapsed = step_elapsed(current_jobs, "Collect & transport-test configs")
     light_elapsed = step_elapsed(current_jobs, "Build Light subscription")
@@ -363,14 +349,14 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     previous_total_elapsed = UNKNOWN
     previous_collect_elapsed = UNKNOWN
     previous_light_elapsed = UNKNOWN
-    runs = gh_json(repository, f"/repos/{repository}/actions/workflows/update.yml/runs?per_page=30") if repository and run_number else None
+    runs = gh_json(repository, f"/repos/{repository}/actions/workflows/update.yml/runs?per_page=30") if repository and run_number_index else None
     if isinstance(runs, dict) and isinstance(runs.get("workflow_runs"), list):
         previous = [
             item for item in runs["workflow_runs"]
             if isinstance(item, dict)
             and item.get("status") == "completed"
             and isinstance(item.get("run_number"), int)
-            and item["run_number"] < run_number
+            and item["run_number"] < run_number_index
         ]
         previous.sort(key=lambda item: item["run_number"])
         if previous:
@@ -401,7 +387,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     else:
         validation_split = "Not available — validation data requirements were not met"
 
-    run_number = env.get("GITHUB_RUN_NUMBER", "")
+    run_number_label = run_number_text
     run_id = env.get("GITHUB_RUN_ID", "")
     server_url = env.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     run_url = f"{server_url}/{repository}/actions/runs/{run_id}" if repository and run_id else ""
@@ -458,13 +444,17 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         ("Publishing", publish_status),
     ]
     stage_summary = " · ".join(f"{name}: {result.lower()}" for name, result in stage_items)
-    status_icon = {"Complete": "✓", "Failed": "✕", "Cancelled": "Ⅱ"}.get(overall_status, "•")
-    run_heading = f"# ProxyRift · Update #{run_number}" if run_number else "# ProxyRift · Update"
+    status_label = {
+        "Complete": "✓ Publication pipeline complete",
+        "Failed": "✕ Publication pipeline failed",
+        "Cancelled": "Ⅱ Publication pipeline cancelled",
+    }.get(overall_status, "• Publication pipeline status unknown")
+    run_heading = f"# ProxyRift · Update #{run_number_label}" if run_number_label else "# ProxyRift · Update"
 
     rows = [
         run_heading,
         "",
-        f"**{status_icon} {overall_status}**" + (f" · [Open workflow run]({run_url})" if run_url else ""),
+        f"**{status_label}**" + (f" · [Open workflow run]({run_url})" if run_url else ""),
         "",
         "| All subscription | Light subscription | Light capacity | Time to publish |",
         "|---:|---:|---:|---:|",
@@ -575,6 +565,8 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         f"| {tool_versions[0]} | {tool_versions[1]} | {tool_versions[2]} |",
         "",
         "</details>",
+        "",
+        "_This report covers discovery through publication; the run page shows the final workflow status after cleanup._",
         "",
         "_Generated by the ProxyRift Update Configs workflow._",
     ])
