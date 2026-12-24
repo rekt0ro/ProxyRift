@@ -135,7 +135,7 @@ runs:
       if: ${{ always() && steps.compatibility-report.outputs.available == 'true' }}
       uses: actions/upload-artifact@v7.0.2
       with:
-        name: ProxyRift • Run #${{ github.run_number }} • 05 Compatibility rejections • Attempt ${{ github.run_attempt }}
+        name: "ProxyRift • Run #${{ github.run_number }} • 05 Compatibility rejections • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/compatibility-rejections.jsonl
         if-no-files-found: error
         retention-days: 14
