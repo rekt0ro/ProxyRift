@@ -2908,7 +2908,10 @@ mod tests {
         assert_eq!(jitter.status, "not_ready");
         assert_eq!(jitter.dataset.accepted_samples, 0);
         assert_eq!(
-            jitter.dataset.excluded.get("insufficient_latency_samples_for_jitter"),
+            jitter
+                .dataset
+                .excluded
+                .get("insufficient_latency_samples_for_jitter"),
             Some(&300)
         );
     }
