@@ -990,9 +990,14 @@ After updating the file, fetch it back from `test`, verify the full content and 
 
 ### 14.4 Current phase gate state
 
-- Phase 0 — COMPLETE / acceptance passed on 2026-12-20. Section 13.16 records the verified test implementation SHA, full CI run, all eight synthetic golden-output checks, existing publication/validator test results, clean CI-worktree evidence, current production-refresh evidence, and unresolved limitations. The local container still has no repository checkout and cannot resolve GitHub, so no local-shell git status is claimed; the equivalent GitHub Actions checkout at the exact test SHA reported empty git status --short, git diff --stat, and git diff --cached --stat, and passed the explicit clean-worktree assertion. The existing publication gate and the current cross-subscription coupling remain unchanged; they are baseline findings, not implementation authorization.
-- Phase 1 — IN PROGRESS / acceptance NOT passed. Sections 14.7–14.10 supersede earlier implementation summaries. On `test`, schema V2, HMAC-keyed identifiers/storage, Light-stage runtime recording, the success-only backward-compatible historical-speed adapter, native transport writer, and workflow HMAC environment wiring are present. However, the transport boundary still reduces attempted probe results to success latency or absence: absent latency is currently recorded as `unknown` / `measurement_error`, not a well-supported transport failure category. Native DNS/connect/QUIC/WireGuard causes are not yet structured end-to-end; several pipeline stages remain unwired; no controlled real transport observation artifact has been produced; and the repository API cannot establish whether the production HMAC secret is provisioned. The existing CI artifact is synthetic and Light-stage-only. Keep Phase 1 open until all acceptance criteria, including a safe real controlled run and privacy inspection, are evidenced; do not start Phase 2.
-- Phases 2–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5. Do not skip ahead or activate dependent capabilities before their prerequisites are verified.
+- Phase 0 — COMPLETE / acceptance passed on 2026-12-20, subject to final release-time re-verification. Section 13.16 contains the baseline, golden consumer-contract, and exact-SHA CI evidence.
+- Phase 1 — COMPLETE / ACCEPTED on 2026-12-21. Section 14.12 is authoritative. Observation V2 schema/storage, HMAC identities, five distinct outcomes, privacy/data-quality checks, runtime stage recording, and the success-only backward-compatible historical-speed adapter were accepted. This acceptance does not prove that the production HMAC secret is provisioned or authorize production activation.
+- Phase 2 — COMPLETE / ACCEPTED on 2026-12-21 for its controlled implementation and regression-acceptance scope. Section 14.15 is authoritative. The acceptance covers target-health quorum, typed per-attempt evidence, bounded concurrency/retry/resource behavior, supported transport-specific probes, and controlled repeatability/failure-classification fixtures. It is not a production-population benchmark and does not authorize deployment.
+- Phase 3 — COMPLETE / ACCEPTED on 2026-12-22. Section 14.26 is authoritative. The existing Light selection minimum is 50; 200 is a target/cap, not an acceptance floor. The source-discovery, lifecycle, attribution, and measured-yield evidence met the master Phase 3 gate.
+- Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus now contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Section 14.34 is the latest Phase 4 evidence and readiness-reporting update. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
+- Phase 5 — NOT STARTED. It remains gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate passes.
+- Phases 6–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
+- The all-phases deployment freeze remains ACTIVE. All nine phase gates (0–8) must independently pass and the final Phase 8 report must be recorded before any roadmap implementation or workflow change is promoted to main. Routine main subscription/state refreshes remain production operations and do not count as promotion.
 
 ### 14.5 Final cleanup rule
 
@@ -2278,3 +2283,66 @@ The report artifacts show the following cumulative eligible direct reconnect-pai
 - Phase status remains governed by Section 14.4; this overnight cohort does not satisfy the Phase 1 acceptance gate by itself and does not authorize skipping Phase 1 or beginning a dependent phase.
 
 **Handoff decision:** Eight of eight scheduled test-only observation runs completed successfully, each with signed Observation V2 history and an ML report artifact. The latest report contains 174 eligible Stability pairs (173 positive, 1 negative), but no usable train/calibration/test split and no fitted Stability model. Keep shadow-only collection running; Phase 4 remains unaccepted and production remains untouched.
+
+
+### 14.34 Phase 4 live corpus audit and ML readiness diagnostics — 2026-12-24
+
+#### Reconciled phase status
+
+- This section supersedes stale Phase 1/2/3 status wording in older historical addenda, including the initial snapshot in §14.33. The accepted gates are §14.12 (Phase 1), §14.15 (Phase 2), and §14.26 (Phase 3). Section 14.4 above is the current authoritative status.
+- Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only. Phase 5 remains NOT STARTED.
+- No code, workflow, model, or documentation change in this section was applied to main. Live main HEAD at this audit is fc73fc39e193c149bfe59756327198f800a26475; test work remains isolated on test. The handoff and entire docs directory remain test-only and must be excluded from every promotion.
+
+#### Real Observation V2 corpus — run 51532464599
+
+- Observation-only run [51532464599](https://github.com/rekt0ro/ProxyRift/actions/runs/51532464599) completed successfully on test. It uploaded Observation V2 artifact 17747472121 and ML report artifact 17747986662. The run/report code SHA was 2077d9421a21fac186c125ca4572262c347ed3ab; its source tree is identical to the already CI-verified feature source SHA 74c48affd57df6690eefb174f3b0ec3b56fd4cfd, with only later documentation changes between those SHAs.
+- The Observation V2 archive contained 60,000 signed schema-v2 records. Every record passed the store's HMAC verification and record-integrity validation. There were no duplicate observation IDs. All candidate, source, endpoint, and target identity fields used the expected keyed hexadecimal fingerprint shape.
+- Outcome distribution: 25,187 Pass; 490 Fail; 6,148 Unknown; and 28,175 NotTested. Unknown and NotTested were retained as separate states, not converted to failure labels.
+- Runtime stage counts prove that the live writer emitted all 13 stage types: source discovery 7,075; parse 7,075; transport reachability 2,200; protocol compatibility 2,200; candidate eligibility 2,200; HTTP handshake 3,285; strict validation 4,889; Light consumer compatibility 4,610; Light precheck 4,555; 1 MiB stability 5,768; 9 MiB sustained stream 5,124; reconnect 6,473; and publication eligibility 4,546. A recorded NotTested stage remains evidence that the stage was not executed, not a successful measurement.
+- Transport reachability included 1,888 direct Pass labels, 32 direct Fail labels, and 280 Unknown outcomes. Its observed deterministic failures included connection timeouts, refused connections, DNS failures, and proxy-connection failures. Unknown causes remained conservative rather than being guessed as proxy failures.
+- A content scan of the full 60,000-record archive found no raw proxy URI/protocol-URI markers, UUIDs, credential/token/authorization fields, GitHub tokens, or private IPv4 literals. This is the documented scan result for this artifact, not a universal privacy guarantee for every future artifact.
+- The existing historical-speed adapter remains intentionally success-only: it emits legacy Light training rows only from a complete, verified LightPrecheck + Stability1MiB + SustainedStream9MiB Pass sequence with healthy targets and valid measurements. Failed, Unknown, NotTested, and TargetUnavailable evidence cannot be promoted into positive legacy speed labels.
+
+#### Current ML V2 dataset and blocking evidence
+
+The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and shadow_only. It loaded 60,000 verified Observation V2 records (23,701 direct-probe and 36,299 non-direct/unspecified records). Its report explicitly keeps phase4_acceptance_status at not_accepted_requires_representative_live_evidence.
+
+| Task | Accepted labels | Positive / negative | Candidates | Sources | Runs | Current split |
+|---|---:|---:|---:|---:|---:|---:|
+| Connectivity | 1,920 | 1,888 / 32 | 1,521 | 1,387 | 11 | 1,020 train / 251 calibration / 250 test |
+| Strict usability | 43 | 42 / 1 | 43 | 24 | 3 | 0 / 0 / 0 |
+| Sustained transfer | 533 | 387 / 146 | 420 | 131 | 3 | 0 / 0 / 0 |
+| Stability at observed elapsed time | 174 | 173 / 1 | 163 | 36 | 12 | 0 / 0 / 0 |
+| Throughput / latency / jitter regressors | 387 measured positive rows per task | positive-only regression targets | 313 | 107 | 3 | 0 / 0 / 0 |
+
+- Connectivity is not ready: the classifier requires at least 20 negatives in training, 8 in calibration, and 10 in test (38 total across the three disjoint partitions), but the current complete cohort has only 32 negatives. The ordinary row-count split alone is not sufficient.
+- Strict usability has only one accepted negative and too few independent runs/candidates for the required chronological, candidate-disjoint training/calibration/test cohorts.
+- Sustained-transfer evidence has useful negative labels (146), but the accepted direct stage labels currently span only three runs and the leakage-resistant split is empty. Do not weaken candidate/run separation to manufacture a split.
+- Stability has 174 accepted delayed reconnect pairs, but 173 are positive and only one is negative. Its chronological candidate-group split is empty. The 25-minute-to-24-hour time-aware follow-up mechanism is working, but this sample cannot establish discrimination, calibration, or holdout improvement.
+- Regression targets are correctly sourced only from measured usable direct 9 MiB streams. They are positive-only measured outcomes, not negative classifier labels; the current three-run candidate/run grouping does not provide a valid regression holdout.
+- Regional prediction remains deferred: the corpus has zero opt-in vantage records, zero distinct countries/regions, and zero network-type coverage.
+- The separate controlled validator benchmark artifact 17716080383 (from CI run [51457944751](https://github.com/rekt0ro/ProxyRift/actions/runs/51457944751)) measured 10/10 controlled positive samples and 3/3 expected negative fixtures, with zero false positives, zero false negatives, zero category mismatches, and repeatability within the configured 100 ms (1 MiB) and 250 ms (9 MiB) tolerances. This is a deterministic loopback fixture baseline, not a claim about population-wide public-proxy false-positive rates.
+
+#### ML readiness-reporting improvement on test
+
+- Added a transparent per-task ReadinessDiagnostics section to classifier and regressor reports. Report schema is now version 4.
+- The new report exposes named blocking reasons, observed values, required minimums, and source/target/endpoint-disjoint holdout coverage. For classifiers it includes per-split positive/negative class support and candidate counts; for regressors it includes training rows/candidates, test rows/candidates, candidate/run disjointness, and independent holdout coverage.
+- Existing thresholds and readiness decisions are unchanged. This is diagnostic/reporting-only: it does not lower sample requirements, relabel evidence, alter feature vectors, fit models that were previously blocked, or affect ranking, eligibility, quotas, validation, or publication.
+- Source changes are limited to src/ml_intelligence_v2.rs and the no-data ML report assertions in .github/workflows/validate.yml. The initial implementation commit was eaae557ec5973c6ff9269a90ddeffa243683ba3c; the final signed source commit is 7a0bfa803b35e9cee930e7c9562a04ba08df6c55. This final commit includes both classifier and regressor diagnostics.
+- Exact-SHA functional CI run [51546532207](https://github.com/rekt0ro/ProxyRift/actions/runs/51546532207) was pending at the time of this handoff update. The corresponding signing workflow run [51546531974](https://github.com/rekt0ro/ProxyRift/actions/runs/51546531974) was in progress. Do not claim this reporting change passed CI until run 51546532207 completes successfully.
+- The in-progress observation-only run [51545140068](https://github.com/rekt0ro/ProxyRift/actions/runs/51545140068) started from the earlier documentation-only SHA 3581d4c08c6c1f20965c22f3748b21fda904a30c before the readiness-reporting code was pushed. It is not evidence that report schema 4 has run. The next scheduled observation-only run after this code update is the first live schema-4 report candidate. The existing cron schedule remains unchanged; do not modify main's production scheduler.
+
+#### Next actions and acceptance boundary
+
+1. Verify functional CI on the exact current test source SHA 7a0bfa803b35e9cee930e7c9562a04ba08df6c55. Diagnose and fix any task-related CI failure; a queued/in-progress run is not a pass.
+2. Inspect the first observation-only artifact generated on the schema-4 code SHA. Confirm that each classifier and regressor report includes readiness blockers and coverage counts and that the existing ML readiness statuses remain unchanged for the same dataset.
+3. Continue hourly test-only observations. Prioritize independent negative direct-probe labels, sufficient strict-stage coverage, additional distinct runs, and candidate/source/target/endpoint-disjoint holdouts. Never coerce Unknown, NotTested, target outages, skipped jobs, or ambiguous attempts into negative labels.
+4. Keep Phase 4 shadow-only until representative repeated chronological and grouped holdouts, mature time-aware Stability labels, calibration, improvement against matched SpeedRankingScores/global/protocol/source baselines, subgroup coverage, and a reviewed activation/fallback policy are all demonstrated.
+5. Phase 5 remains NOT STARTED until Phase 4 is formally accepted. The all-phases deployment freeze remains active.
+
+#### Toolchain/dependency maintenance note
+
+- The pinned Rust toolchain remains 1.100.1, the latest official stable release listed by the Rust release announcements during this audit; Rust 1.101.0 was still in the pre-release window scheduled for December 24. Recheck the official release channel before the next toolchain-maintenance change.
+- Cargo.lock still contains Tokio 1.54.2 and Serde 1.0.229; current crates.io releases are Tokio 1.55.0 and Serde 1.0.230. The local runtime has no Cargo/Rust toolchain and cannot reach the package network. Do not hand-edit Cargo.lock; regenerate it with Cargo in a supported environment and validate the resulting full lockfile before merging this separate maintenance update.
+
+**Handoff decision:** Phases 0–3 are accepted as recorded in their authoritative evidence sections. Phase 4 remains in progress and shadow-only. The live corpus proves that Observation V2 and the time-aware follow-up path are operating, but no ML model is ready for acceptance. The readiness-reporting update is on test and awaits exact-SHA functional CI plus a schema-4 observation-only report. Main and production subscription outputs remain untouched.
