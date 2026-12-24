@@ -994,7 +994,7 @@ After updating the file, fetch it back from `test`, verify the full content and 
 - Phase 1 — COMPLETE / ACCEPTED on 2026-12-21. Section 14.12 is authoritative. Observation V2 schema/storage, HMAC identities, five distinct outcomes, privacy/data-quality checks, runtime stage recording, and the success-only backward-compatible historical-speed adapter were accepted. This acceptance does not prove that the production HMAC secret is provisioned or authorize production activation.
 - Phase 2 — COMPLETE / ACCEPTED on 2026-12-21 for its controlled implementation and regression-acceptance scope. Section 14.15 is authoritative. The acceptance covers target-health quorum, typed per-attempt evidence, bounded concurrency/retry/resource behavior, supported transport-specific probes, and controlled repeatability/failure-classification fixtures. It is not a production-population benchmark and does not authorize deployment.
 - Phase 3 — COMPLETE / ACCEPTED on 2026-12-22. Section 14.26 is authoritative. The existing Light selection minimum is 50; 200 is a target/cap, not an acceptance floor. The source-discovery, lifecycle, attribution, and measured-yield evidence met the master Phase 3 gate.
-- Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Section 14.35 is the latest Phase 4 engineering and verification evidence. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
+- Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Sections 14.35–14.36 contain the latest Phase 4 engineering, runtime, and retention evidence. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
 - Phase 5 — NOT STARTED. It remains gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate passes.
 - Phases 6–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
 - The all-phases deployment freeze remains ACTIVE. All nine phase gates (0–8) must independently pass and the final Phase 8 report must be recorded before any roadmap implementation or workflow change is promoted to main. Routine main subscription/state refreshes remain production operations and do not count as promotion.
@@ -2384,3 +2384,29 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 5. Phase 5 remains NOT STARTED until formal Phase 4 acceptance. The all-phases deployment freeze remains active.
 
 **Handoff decision:** The stage-order persistence defect and the potential ML workflow-run leakage introduced by isolated Stability sub-batches are fixed on test and exact-SHA CI is green. Live execution of the fix still awaits the next scheduled observation-only run. Phases 0–3 remain accepted; Phase 4 remains in progress and shadow-only; Phase 5 has not started. Main and production subscription outputs remain untouched.
+
+
+### 14.36 Observation V2 record-cap retention expansion — 2026-12-24
+
+#### Observed retention failure
+
+- The first two completed post-stage-order-fix observation-only runs on test were `51555127915` (#2360) and `51565169531` (#2362), both on code SHA `7a8d08aed6ca9f7602b077d972df3eba67abb6da`. Both completed their Observation V2 and ML artifact uploads successfully.
+- Each signed corpus contained exactly 60,000 records. The first covered 12.55 hours (2026-12-23 21:12:34 UTC through 2026-12-24 09:45:50 UTC); the second covered 12.94 hours (2026-12-23 21:53:46 UTC through 2026-12-24 10:50:02 UTC). Direct-probe counts were 24,147 and 24,372.
+- The second corpus had already evicted the complete `51437783804_1` run and reduced `51437805356_1` from 11,680 records to 840. The oldest timestamp advanced by about 41 minutes even though the configured age retention remained seven days.
+- The confirmed cause was the independent `MAX_RECORDS = 60,000` cap in `src/observation_v2.rs`, not the seven-day age filter. The append path sorted by timestamp and silently discarded the oldest rows once the count cap was reached. The Rust store-size cap and Python restore cap were both 96 MiB.
+
+#### Capacity correction on test
+
+- Increased the Rust record cap to 384,000 and the signed-store byte cap to 512 MiB. At the two post-fix capture rates of approximately 11.7k new records per run, this provides roughly 32 hours of store capacity, covering the 24-hour Stability label horizon with about eight hours of operating margin.
+- Kept the seven-day record-age filter, seven-day Actions artifact retention, same-branch restore rules, HMAC verification, and schema version unchanged. The Python restore helper now accepts the matching 512 MiB uncompressed store size and bounds the compressed archive at 513 MiB.
+- Centralized timestamp sorting and oldest-record eviction so append and read use the same deterministic retention helper. When an append actually evicts rows at the configured cap, it now emits a warning with the retained count and number of oldest rows evicted.
+- Added Rust coverage for newest-record retention, eviction counts, the minimum 24-hour capacity, and normal append/read run-history preservation. Expanded Python coverage to accept stores above the former 96 MiB limit, reject stores above the configured limit, and verify archive-size bounds.
+- The 384,000-row cap is a volume-based safety bound, not a claim that the full seven-day age window can always fit. At the measured post-fix rate it gives approximately 32 hours; if record volume grows materially, the new eviction warning provides an explicit signal to revisit capacity. No observations are converted between Pass, Fail, Unknown, NotTested, or TargetUnavailable.
+
+#### Scope and phase gate
+
+- Changes are limited to `src/observation_v2.rs`, `scripts/update/sync_observation_v2.py`, their focused tests, and this test-only handoff. No workflow ordering, ML feature/threshold/label logic, candidate selection, ranking, quota, publication, or production scheduler behavior is changed.
+- Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only. Phase 5 remains NOT STARTED. The all-phases deployment freeze remains active. `main` and production subscription outputs are untouched.
+- The local environment does not have the pinned Rust toolchain or Cargo, so Rust formatting/tests/Clippy cannot be run locally. Exact-SHA functional CI remains the authoritative Rust validation gate for this commit.
+
+**Handoff decision:** The 60,000-record eviction bottleneck is corrected on test with capacity sized above the 24-hour Stability horizon and a visible eviction warning. The seven-day age and artifact policies remain intact. Phase 4 still requires representative negative labels, independent holdouts, calibrated improvement over baselines, and mature time-aware Stability evidence before acceptance.

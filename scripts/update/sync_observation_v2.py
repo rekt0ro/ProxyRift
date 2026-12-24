@@ -23,7 +23,7 @@ KEY_ID_MESSAGE = b"ProxyRift observation V2 key identifier"
 ARTIFACT_NAME = re.compile(r"observation-v2-(\d+)-(\d+)\Z")
 REPORT_ARTIFACT_NAME = re.compile(r"ml-intelligence-v2-(\d+)-(\d+)\Z")
 RETENTION_SECONDS = 7 * 24 * 60 * 60
-MAX_STORE_BYTES = 96 * 1024 * 1024
+MAX_STORE_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
 ARTIFACT_PAGES = 10
 

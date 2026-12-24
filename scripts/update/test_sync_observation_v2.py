@@ -258,10 +258,21 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         api.assert_not_called()
 
 
-    def test_extract_store_accepts_a_store_above_the_legacy_32_mib_limit(self) -> None:
-        store = b"x" * (40 * 1024 * 1024)
+    def test_extract_store_accepts_a_store_above_the_previous_96_mib_limit(self) -> None:
+        store = b"x" * (100 * 1024 * 1024)
         payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
         self.assertEqual(sync._extract_store(payload, self.key_id), store)
+
+    def test_extract_store_rejects_a_store_above_the_configured_limit(self) -> None:
+        store = b"x" * 65
+        payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
+        with patch.object(sync, "MAX_STORE_BYTES", 64):
+            with self.assertRaisesRegex(ValueError, "invalid size"):
+                sync._extract_store(payload, self.key_id)
+
+    def test_observation_store_and_archive_limits_cover_live_history(self) -> None:
+        self.assertEqual(sync.MAX_STORE_BYTES, 512 * 1024 * 1024)
+        self.assertEqual(sync.MAX_ARCHIVE_BYTES, sync.MAX_STORE_BYTES + 1024 * 1024)
 
     def test_restore_falls_back_when_the_newest_artifact_is_invalid(self) -> None:
         artifacts = [

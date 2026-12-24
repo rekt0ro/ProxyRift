@@ -12,8 +12,8 @@ pub const SCHEMA_VERSION: u8 = 2;
 pub const VALIDATOR_VERSION: &str = "2.5.0";
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
-pub const MAX_RECORDS: usize = 60_000;
-pub const MAX_STORE_BYTES: u64 = 96 * 1024 * 1024;
+pub const MAX_RECORDS: usize = 384_000;
+pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
 pub const VANTAGE_OPT_IN_ENV: &str = "PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1328,6 +1328,22 @@ pub fn protocol_from_config(config: &str) -> Protocol {
     }
 }
 
+fn retain_latest_records(
+    mut records: Vec<ObservationRecord>,
+    maximum: usize,
+) -> (Vec<ObservationRecord>, usize) {
+    records.sort_by(|left, right| {
+        left.observed_at
+            .cmp(&right.observed_at)
+            .then_with(|| left.observation_id.cmp(&right.observation_id))
+    });
+    let evicted = records.len().saturating_sub(maximum);
+    if evicted > 0 {
+        records.drain(..evicted);
+    }
+    (records, evicted)
+}
+
 pub fn append_jsonl(
     path: &Path,
     key: &ObservationKey,
@@ -1427,14 +1443,14 @@ pub fn append_jsonl(
         }
     }
 
-    let mut retained = by_id.into_values().collect::<Vec<_>>();
-    retained.sort_by(|left, right| {
-        left.observed_at
-            .cmp(&right.observed_at)
-            .then_with(|| left.observation_id.cmp(&right.observation_id))
-    });
-    if retained.len() > MAX_RECORDS {
-        retained.drain(..retained.len() - MAX_RECORDS);
+    let (retained, evicted) =
+        retain_latest_records(by_id.into_values().collect(), MAX_RECORDS);
+    if evicted > 0 {
+        eprintln!(
+            "[WARN] [Observation V2] Record cap reached | retained: {} | oldest evicted: {}",
+            retained.len(),
+            evicted
+        );
     }
     let retained_ids = retained
         .iter()
@@ -1635,15 +1651,7 @@ impl ObservationStore {
             }
         }
 
-        let mut retained = records.into_values().collect::<Vec<_>>();
-        retained.sort_by(|left, right| {
-            left.observed_at
-                .cmp(&right.observed_at)
-                .then_with(|| left.observation_id.cmp(&right.observation_id))
-        });
-        if retained.len() > MAX_RECORDS {
-            retained.drain(..retained.len() - MAX_RECORDS);
-        }
+        let (retained, _) = retain_latest_records(records.into_values().collect(), MAX_RECORDS);
         validate_stage_transitions(&retained)?;
         Ok(retained)
     }
@@ -1795,7 +1803,7 @@ mod tests {
         append_component, append_jsonl, append_optional_f64, append_optional_u64, backend_as_str,
         failure_category_as_str, FailureCategory, ObservationInput, ObservationKey,
         ObservationMetadata, ObservationOutcome, ObservationStage, ProbeProfile, TargetHealth,
-        TargetProfile, MAX_RECORDS, RETENTION_SECONDS, SCHEMA_VERSION,
+        TargetProfile, MAX_RECORDS, MAX_STORE_BYTES, RETENTION_SECONDS, SCHEMA_VERSION,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -3153,15 +3161,47 @@ mod tests {
     }
 
     #[test]
-    fn append_caps_store_at_new_record_limit_and_read_preserves_run_history() {
+    fn observation_store_capacity_covers_the_24_hour_stability_window() {
+        assert!(MAX_RECORDS >= 288_000);
+        assert!(MAX_STORE_BYTES >= 512 * 1024 * 1024);
+    }
+
+    #[test]
+    fn retention_keeps_newest_observations_and_reports_evictions() {
+        let key = test_key(&"n".repeat(48));
+        let now = 1_800_000_000;
+        let oldest = key
+            .create_record(test_input("socks5://old.example:1080", now - 3))
+            .unwrap();
+        let middle = key
+            .create_record(test_input("socks5://middle.example:1080", now - 2))
+            .unwrap();
+        let latest = key
+            .create_record(test_input("socks5://latest.example:1080", now - 1))
+            .unwrap();
+        let (retained, evicted) =
+            super::retain_latest_records(vec![latest.clone(), oldest, middle.clone()], 2);
+
+        assert_eq!(evicted, 1);
+        assert_eq!(
+            retained
+                .iter()
+                .map(|record| record.observation_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![middle.observation_id.as_str(), latest.observation_id.as_str()]
+        );
+    }
+
+    #[test]
+    fn append_preserves_run_history_within_configured_capacity() {
         let base_path = temp_path("cap");
         let key = test_key(&"m".repeat(48));
         let store = super::ObservationStore::with_key(&base_path, key).unwrap();
         let now = 1_800_000_000;
-        let records = (0..=MAX_RECORDS)
+        let records = (0..18)
             .map(|index| {
                 let config = format!("socks5://node-{index}.example:1080");
-                let run_id = format!("run-{}", index / 12_000);
+                let run_id = format!("run-{}", index / 3);
                 let mut input = test_input(&config, now - 1);
                 input.run_id = Some(&run_id);
                 input.attempt_index = index as u32;
@@ -3169,14 +3209,11 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let accepted = store.append(records, now).unwrap();
-        assert_eq!(accepted, MAX_RECORDS);
-        assert_eq!(
-            fs::read_to_string(store.path()).unwrap().lines().count(),
-            MAX_RECORDS
-        );
+        assert_eq!(accepted, 18);
+        assert_eq!(fs::read_to_string(store.path()).unwrap().lines().count(), 18);
 
         let retained = store.read(now).unwrap();
-        assert_eq!(retained.len(), MAX_RECORDS);
+        assert_eq!(retained.len(), 18);
         assert_eq!(
             retained
                 .iter()
