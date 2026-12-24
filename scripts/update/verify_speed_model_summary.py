@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from lightgbm_report import (
+from speed_model_report import (
     format_count,
     format_decision,
     format_evaluation,
@@ -18,10 +18,10 @@ from lightgbm_report import (
 
 def verify(summary_path: Path, score_path: Path, stats_path: Path) -> None:
     if not summary_path.is_file() or summary_path.stat().st_size == 0 or not score_path.is_file() or score_path.stat().st_size == 0:
-        raise ValueError("Summary or LightGBM score report is missing.")
+        raise ValueError("Summary or speed model score report is missing.")
     score = load_json(score_path)
     if not validate_score_document(score):
-        raise ValueError("LightGBM score report does not use the validated stream-speed schema.")
+        raise ValueError("speed model score report does not use the validated stream-speed schema.")
 
     report = score["model_report"]
     trained = str(score.get("trained", False)).lower()
@@ -69,7 +69,7 @@ def verify(summary_path: Path, score_path: Path, stats_path: Path) -> None:
     lines = summary_path.read_text(encoding="utf-8").splitlines()
     for row in expected:
         if row not in lines:
-            raise ValueError(f"LightGBM summary row does not match the score report. Expected: {row}")
+            raise ValueError(f"speed model summary row does not match the score report. Expected: {row}")
 
 
 def main() -> int:
@@ -81,7 +81,7 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
-    print("[OK] LightGBM summary matches the score report and artifact evaluation reason.")
+    print("[OK] speed model summary matches the score report and artifact evaluation reason.")
     return 0
 
 

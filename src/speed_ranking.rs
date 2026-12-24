@@ -1,19 +1,13 @@
 pub use crate::backend::backend_for_config;
 use crate::backend::decode_vmess;
 use crate::light_training::FEATURE_EXTRACTION_VERSION;
-use lgbm::{
-    parameters::{Boosting, Objective, Verbosity},
-    Booster, Dataset, Field, MatBuf, Parameters, PredictType,
-};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::sync::Arc;
 
 const DEFAULT_SCORE: f64 = 0.5;
 const DEFAULT_TRAINING_PATH: &str = "subscriptions/light-training.jsonl";
-const DEFAULT_SCORE_PATH: &str = "/tmp/proxyrift/lightgbm-scores.json";
-const TRAINING_ITERATIONS: usize = 140;
+const DEFAULT_SCORE_PATH: &str = "/tmp/proxyrift/speed-ranking-scores.json";
 const MAX_SCORE: f64 = 1.0;
 const MIN_SCORE: f64 = 0.0;
 
@@ -58,7 +52,7 @@ const SECURITIES: &[&str] = &["none", "tls", "reality", "xtls", "default", "othe
 const PORT_BUCKETS: &[&str] = &["web", "alt-web", "other", "unknown"];
 
 #[derive(Clone, Debug, Default)]
-pub struct LightGbmScores {
+pub struct SpeedRankingScores {
     scores: HashMap<String, f64>,
     training_rows: usize,
     trained: bool,
@@ -74,10 +68,9 @@ const MIN_SPEED_CANDIDATES: usize = 40;
 const MIN_SPEED_TIMESTAMPS: usize = 6;
 const MIN_SPEED_HOLDOUT_CANDIDATES: usize = 10;
 const MIN_TOP_QUINTILE_SPEED_LIFT: f64 = 1.05;
-const SPEED_MODEL_SEED: i32 = 1709;
 const SPEED_HISTORY_HALF_LIFE_SECS: f64 = 24.0 * 60.0 * 60.0;
 
-impl LightGbmScores {
+impl SpeedRankingScores {
     pub fn train_and_score(candidates: &[String]) -> Result<Self, String> {
         if candidates.is_empty() {
             return Ok(Self::default());
@@ -99,16 +92,16 @@ impl LightGbmScores {
         let feature_rows = build_speed_training_features(&observations, 10_000.0_f64.ln());
         let (accepted, mut report) = evaluate_speed_regressor(&observations, &feature_rows, now);
 
-        let mut booster = None;
+        let mut regressor = None;
         if accepted {
             let targets = observations
                 .iter()
                 .map(|row| row.speed_kbps.ln() as f32)
                 .collect::<Vec<_>>();
             let weights = speed_sample_weights(&observations, now);
-            match fit_speed_regression_booster(&feature_rows, &targets, &weights, SPEED_MODEL_SEED)
+            match fit_speed_regression_model(&feature_rows, &targets, &weights)
             {
-                Ok(model) => booster = Some(model),
+                Ok(model) => regressor = Some(model),
                 Err(error) => {
                     eprintln!(
                         "Speed model training failed; using recent speed measurements: {error}"
@@ -149,14 +142,14 @@ impl LightGbmScores {
             })
             .collect::<Vec<_>>();
 
-        let ranking_strategy = if booster.is_some() {
+        let ranking_strategy = if regressor.is_some() {
             "stream_speed_regression"
         } else if observations.is_empty() {
             "neutral_default"
         } else {
             "historical_stream_speed_prior_fallback"
         };
-        let predicted_log_speeds = if let Some(model) = booster.as_ref() {
+        let predicted_log_speeds = if let Some(model) = regressor.as_ref() {
             predict_speed_regression(model, &candidate_features)?
         } else {
             candidates
@@ -192,7 +185,7 @@ impl LightGbmScores {
             .len();
         if scores.len() != candidate_count {
             return Err(format!(
-                "incomplete LightGBM candidate score coverage: expected {candidate_count}, scored {}",
+                "incomplete native Rust speed model candidate score coverage: expected {candidate_count}, scored {}",
                 scores.len()
             ));
         }
@@ -222,7 +215,7 @@ impl LightGbmScores {
         let result = Self {
             scores,
             training_rows: observations.len(),
-            trained: booster.is_some(),
+            trained: regressor.is_some(),
             model_report: report,
         };
         result.save(DEFAULT_SCORE_PATH)?;
@@ -268,7 +261,7 @@ impl LightGbmScores {
             ));
         }
         let model_report = serde_json::json!({
-            "model": "LightGBM GBDT regression",
+            "model": "ProxyRift native Rust ridge regression",
             "validation": "chronological_80_20_first_observation_of_unseen_candidates",
             "baseline": "training_median_log_stream_throughput",
             "ranking_strategy": "neutral_default",
@@ -311,7 +304,7 @@ impl LightGbmScores {
                 .map_err(|error| format!("failed to create score directory: {error}"))?;
         }
         let payload = serde_json::json!({
-            "version": 5,
+            "version": 6,
             "trained": self.trained,
             "training_rows": self.training_rows,
             "feature_count": SPEED_MODEL_FEATURE_COUNT,
@@ -319,28 +312,28 @@ impl LightGbmScores {
             "scores": self.scores,
         });
         let body = serde_json::to_vec(&payload)
-            .map_err(|error| format!("failed to serialize LightGBM scores: {error}"))?;
+            .map_err(|error| format!("failed to serialize native Rust speed model scores: {error}"))?;
         let temporary = format!("{path}.tmp");
         fs::write(&temporary, body)
-            .map_err(|error| format!("failed to write LightGBM scores: {error}"))?;
+            .map_err(|error| format!("failed to write native Rust speed model scores: {error}"))?;
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
-            return Err(format!("failed to publish LightGBM scores: {error}"));
+            return Err(format!("failed to publish native Rust speed model scores: {error}"));
         }
         Ok(())
     }
 
     pub fn from_file(path: &str) -> Result<Self, String> {
         let content = fs::read_to_string(path)
-            .map_err(|error| format!("failed to read LightGBM score file {path}: {error}"))?;
+            .map_err(|error| format!("failed to read native Rust speed model score file {path}: {error}"))?;
         let value: Value = serde_json::from_str(&content)
-            .map_err(|error| format!("invalid LightGBM score file: {error}"))?;
-        if value.get("version").and_then(Value::as_u64) != Some(5)
+            .map_err(|error| format!("invalid native Rust speed model score file: {error}"))?;
+        if value.get("version").and_then(Value::as_u64) != Some(6)
             || value.get("feature_count").and_then(Value::as_u64)
                 != Some(SPEED_MODEL_FEATURE_COUNT as u64)
         {
             return Err(
-                "incompatible LightGBM score schema; expected stream-speed model v5".to_string(),
+                "incompatible native Rust speed model score schema; expected native stream-speed model v6".to_string(),
             );
         }
 
@@ -357,7 +350,7 @@ impl LightGbmScores {
             && model_report.get("ranking_strategy").and_then(Value::as_str)
                 != Some("stream_speed_regression")
         {
-            return Err("trained LightGBM score file is not a speed-regression model".to_string());
+            return Err("trained native Rust speed model score file is not a speed-regression model".to_string());
         }
 
         let mut scores = HashMap::new();
@@ -372,11 +365,11 @@ impl LightGbmScores {
             .get("candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "LightGBM score file is missing candidate score coverage metadata".to_string()
+                "native Rust speed model score file is missing candidate score coverage metadata".to_string()
             })?;
         if expected as usize != scores.len() {
             return Err(format!(
-                "incomplete LightGBM candidate score coverage: expected {expected}, found {}",
+                "incomplete native Rust speed model candidate score coverage: expected {expected}, found {}",
                 scores.len()
             ));
         }
@@ -384,11 +377,11 @@ impl LightGbmScores {
             .get("scored_candidate_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                "LightGBM score file is missing scored-candidate count metadata".to_string()
+                "native Rust speed model score file is missing scored-candidate count metadata".to_string()
             })?;
         if reported_scored as usize != scores.len() {
             return Err(format!(
-                "inconsistent LightGBM scored-candidate count: report says {reported_scored}, score map has {}",
+                "inconsistent native Rust speed model scored-candidate count: report says {reported_scored}, score map has {}",
                 scores.len()
             ));
         }
@@ -675,7 +668,7 @@ fn evaluate_speed_regressor(
         .collect::<HashSet<_>>()
         .len();
     let base = serde_json::json!({
-        "model": "LightGBM GBDT regression",
+        "model": "ProxyRift native Rust ridge regression",
         "validation": "chronological_80_20_first_observation_of_unseen_candidates",
         "baseline": "training_median_log_stream_throughput",
         "accepted": false, "speed_samples": observations.len(),
@@ -754,7 +747,7 @@ fn evaluate_speed_regressor(
         .collect::<Vec<_>>();
     let weights = speed_sample_weights(&train_rows, now);
     let model =
-        match fit_speed_regression_booster(&train_features, &train_y, &weights, SPEED_MODEL_SEED) {
+        match fit_speed_regression_model(&train_features, &train_y, &weights) {
             Ok(model) => model,
             Err(error) => {
                 let mut report = base;
@@ -817,7 +810,7 @@ fn evaluate_speed_regressor(
         && top_lift.is_finite()
         && top_lift >= MIN_TOP_QUINTILE_SPEED_LIFT;
     let report = serde_json::json!({
-        "model": "LightGBM GBDT regression",
+        "model": "ProxyRift native Rust ridge regression",
         "validation": "chronological_80_20_first_observation_of_unseen_candidates",
         "baseline": "training_median_log_stream_throughput",
         "accepted": accepted, "cutoff_timestamp": cutoff,
@@ -871,93 +864,166 @@ fn top_quintile_speed_lift(predictions: &[f64], speeds: &[f64]) -> f64 {
         / overall
 }
 
-fn fit_speed_regression_booster(
+#[derive(Clone, Debug)]
+struct SpeedRegressor {
+    weights: Vec<f64>,
+    intercept: f64,
+}
+
+impl SpeedRegressor {
+    fn predict_log(&self, features: &[f64]) -> f64 {
+        self.intercept
+            + self.weights
+                .iter()
+                .zip(features)
+                .map(|(weight, feature)| weight * feature)
+                .sum::<f64>()
+    }
+}
+
+fn fit_speed_regression_model(
     features: &[Vec<f64>],
     targets: &[f32],
     weights: &[f32],
-    seed: i32,
-) -> Result<Booster, String> {
+) -> Result<SpeedRegressor, String> {
     if features.is_empty()
         || features.len() != targets.len()
         || features.len() != weights.len()
         || features
             .iter()
-            .any(|row| row.len() != SPEED_MODEL_FEATURE_COUNT)
+            .any(|row| row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite()))
         || targets.iter().any(|target| !target.is_finite())
+        || weights.iter().any(|weight| !weight.is_finite() || *weight <= 0.0)
     {
         return Err("speed-regression rows are empty, invalid, or mismatched".to_string());
     }
-    let matrix = MatBuf::from_rows_non_empty(features)
-        .map_err(|error| format!("failed to build speed-regression matrix: {error}"))?
-        .ok_or_else(|| "speed-regression matrix is empty".to_string())?;
-    let mut parameters = Parameters::new();
-    parameters.push("objective", Objective::Regression);
-    parameters.push("boosting", Boosting::Gbdt);
-    parameters.push("verbosity", Verbosity::Fatal);
-    parameters.push("learning_rate", 0.05);
-    parameters.push("num_leaves", 15i32);
-    parameters.push("min_data_in_leaf", 10i32);
-    parameters.push("feature_fraction", 0.90);
-    parameters.push("bagging_fraction", 0.90);
-    parameters.push("bagging_freq", 1i32);
-    parameters.push("lambda_l1", 0.10);
-    parameters.push("lambda_l2", 0.10);
-    parameters.push("seed", seed);
-    parameters.push("feature_fraction_seed", seed);
-    parameters.push("bagging_seed", seed);
-    parameters.push("num_threads", 4i32);
-    parameters.push("force_col_wise", true);
-    parameters.push("deterministic", true);
-    let mut dataset = Dataset::from_mat(&matrix, None, &parameters)
-        .map_err(|error| format!("failed to create regression dataset: {error}"))?;
-    dataset
-        .set_field(Field::LABEL, targets)
-        .map_err(|error| format!("failed to attach regression targets: {error}"))?;
-    dataset
-        .set_field(Field::WEIGHT, weights)
-        .map_err(|error| format!("failed to attach regression weights: {error}"))?;
-    let mut booster = Booster::new(Arc::new(dataset), &parameters)
-        .map_err(|error| format!("failed to create regression booster: {error}"))?;
-    for _ in 0..TRAINING_ITERATIONS {
-        if booster
-            .update_one_iter()
-            .map_err(|error| format!("regression training failed: {error}"))?
-        {
-            break;
+
+    let feature_count = SPEED_MODEL_FEATURE_COUNT;
+    let total_weight = weights.iter().map(|weight| f64::from(*weight)).sum::<f64>();
+    if !total_weight.is_finite() || total_weight <= f64::EPSILON {
+        return Err("speed-regression sample weights have no positive mass".to_string());
+    }
+
+    let mut feature_means = vec![0.0; feature_count];
+    let mut target_mean = 0.0;
+    for ((row, target), weight) in features.iter().zip(targets).zip(weights) {
+        let weight = f64::from(*weight);
+        target_mean += weight * f64::from(*target);
+        for (index, value) in row.iter().enumerate() {
+            feature_means[index] += weight * value;
         }
     }
-    Ok(booster)
+    target_mean /= total_weight;
+    for mean in &mut feature_means {
+        *mean /= total_weight;
+    }
+
+    let mut matrix = vec![vec![0.0; feature_count]; feature_count];
+    let mut right_hand_side = vec![0.0; feature_count];
+    for ((row, target), weight) in features.iter().zip(targets).zip(weights) {
+        let weight = f64::from(*weight) / total_weight;
+        let centered_target = f64::from(*target) - target_mean;
+        for left in 0..feature_count {
+            let centered_left = row[left] - feature_means[left];
+            right_hand_side[left] += weight * centered_left * centered_target;
+            for right in left..feature_count {
+                matrix[left][right] +=
+                    weight * centered_left * (row[right] - feature_means[right]);
+            }
+        }
+    }
+    for left in 0..feature_count {
+        for right in 0..left {
+            matrix[left][right] = matrix[right][left];
+        }
+        matrix[left][left] += 0.01;
+    }
+
+    let coefficients = solve_ridge_system(matrix, right_hand_side)?;
+    let intercept = target_mean
+        - coefficients
+            .iter()
+            .zip(&feature_means)
+            .map(|(weight, mean)| weight * mean)
+            .sum::<f64>();
+    if !intercept.is_finite() || coefficients.iter().any(|weight| !weight.is_finite()) {
+        return Err("speed-regression fit produced non-finite parameters".to_string());
+    }
+
+    Ok(SpeedRegressor {
+        weights: coefficients,
+        intercept,
+    })
 }
 
-fn predict_speed_regression(booster: &Booster, features: &[Vec<f64>]) -> Result<Vec<f64>, String> {
+fn solve_ridge_system(
+    mut matrix: Vec<Vec<f64>>,
+    mut right_hand_side: Vec<f64>,
+) -> Result<Vec<f64>, String> {
+    let count = right_hand_side.len();
+    if matrix.len() != count || matrix.iter().any(|row| row.len() != count) {
+        return Err("speed-regression system dimensions are inconsistent".to_string());
+    }
+
+    for pivot in 0..count {
+        let selected = (pivot..count)
+            .max_by(|left, right| {
+                matrix[*left][pivot]
+                    .abs()
+                    .total_cmp(&matrix[*right][pivot].abs())
+            })
+            .ok_or_else(|| "speed-regression system is empty".to_string())?;
+        if matrix[selected][pivot].abs() <= 1e-12 {
+            return Err("speed-regression system is singular".to_string());
+        }
+        matrix.swap(pivot, selected);
+        right_hand_side.swap(pivot, selected);
+
+        let divisor = matrix[pivot][pivot];
+        for column in pivot..count {
+            matrix[pivot][column] /= divisor;
+        }
+        right_hand_side[pivot] /= divisor;
+
+        for row in 0..count {
+            if row == pivot {
+                continue;
+            }
+            let factor = matrix[row][pivot];
+            if factor == 0.0 {
+                continue;
+            }
+            for column in pivot..count {
+                matrix[row][column] -= factor * matrix[pivot][column];
+            }
+            right_hand_side[row] -= factor * right_hand_side[pivot];
+        }
+    }
+
+    if right_hand_side.iter().any(|value| !value.is_finite()) {
+        return Err("speed-regression solver produced non-finite parameters".to_string());
+    }
+    Ok(right_hand_side)
+}
+
+fn predict_speed_regression(
+    model: &SpeedRegressor,
+    features: &[Vec<f64>],
+) -> Result<Vec<f64>, String> {
     if features.is_empty() {
         return Ok(Vec::new());
     }
-    if features
-        .iter()
-        .any(|row| row.len() != SPEED_MODEL_FEATURE_COUNT)
-    {
+    if features.iter().any(|row| {
+        row.len() != SPEED_MODEL_FEATURE_COUNT || row.iter().any(|value| !value.is_finite())
+    }) {
         return Err("speed-regression prediction feature count mismatch".to_string());
     }
-    let matrix = MatBuf::from_rows_non_empty(features)
-        .map_err(|error| format!("failed to build prediction matrix: {error}"))?
-        .ok_or_else(|| "prediction matrix is empty".to_string())?;
-    let result = booster
-        .predict_for_mat(&matrix, PredictType::Normal, 0, None, &Parameters::new())
-        .map_err(|error| format!("speed prediction failed: {error}"))?;
-    if result.values().len() != features.len() {
-        return Err(format!(
-            "LightGBM returned {} speed predictions for {} rows",
-            result.values().len(),
-            features.len()
-        ));
-    }
-    Ok(result
-        .values()
+    Ok(features
         .iter()
-        .map(|value| {
-            if value.is_finite() {
-                value.clamp(0.0, 20.0)
+        .map(|row| {
+            let predicted = model.predict_log(row);
+            if predicted.is_finite() {
+                predicted.clamp(0.0, 20.0)
             } else {
                 0.0
             }
@@ -1396,7 +1462,7 @@ fn structural_vector(
 mod tests {
     use super::{
         candidate_fingerprint, feature_signature, speed_features_for_observation,
-        speed_history_by_key, speed_ranking_score, top_quintile_speed_lift, LightGbmScores,
+        fit_speed_regression_model, predict_speed_regression, speed_history_by_key, speed_ranking_score, top_quintile_speed_lift, SpeedRankingScores,
         SpeedObservation, DEFAULT_SCORE, SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
     };
     use serde_json::Value;
@@ -1408,10 +1474,45 @@ mod tests {
             .expect("system time")
             .as_nanos();
         format!(
-            "{}/proxyrift-lightgbm-score-{}-{nonce}.json",
+            "{}/proxyrift-speed-ranking-score-{}-{nonce}.json",
             std::env::temp_dir().display(),
             std::process::id()
         )
+    }
+
+    #[test]
+    fn native_ridge_regression_learns_a_monotonic_speed_relationship() {
+        let features = (0..100)
+            .map(|index| {
+                let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                row[0] = index as f64 / 20.0;
+                row
+            })
+            .collect::<Vec<_>>();
+        let targets = (0..100)
+            .map(|index| 7.0_f32 + index as f32 / 10.0)
+            .collect::<Vec<_>>();
+        let weights = vec![1.0_f32; features.len()];
+        let model = fit_speed_regression_model(&features, &targets, &weights)
+            .expect("valid speed samples should fit");
+        let predictions = predict_speed_regression(
+            &model,
+            &[
+                {
+                    let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                    row[0] = 0.0;
+                    row
+                },
+                {
+                    let mut row = vec![0.0; SPEED_MODEL_FEATURE_COUNT];
+                    row[0] = 4.95;
+                    row
+                },
+            ],
+        )
+        .expect("valid candidates should be scored");
+        assert!(predictions[0].is_finite());
+        assert!(predictions[1] > predictions[0]);
     }
 
     #[test]
@@ -1469,14 +1570,14 @@ mod tests {
         let path = temp_path();
         fs::write(&path, r#"{"version":4,"trained":true,"training_rows":200,"feature_count":66,"scores":{"candidate":0.99}}"#)
             .expect("write legacy score file");
-        assert!(LightGbmScores::from_file(&path).is_err());
+        assert!(SpeedRankingScores::from_file(&path).is_err());
         let _ = fs::remove_file(path);
     }
 
     #[test]
     fn scores_file_round_trips_only_versioned_speed_scores() {
         let path = temp_path();
-        let scores = LightGbmScores {
+        let scores = SpeedRankingScores {
             scores: std::collections::HashMap::from([("candidate".to_string(), 0.8)]),
             training_rows: 100,
             trained: true,
@@ -1487,12 +1588,12 @@ mod tests {
             }),
         };
         scores.save(&path).expect("save score file");
-        let loaded = LightGbmScores::from_file(&path).expect("load score file");
+        let loaded = SpeedRankingScores::from_file(&path).expect("load score file");
         assert!(loaded.trained());
         assert_eq!(loaded.training_rows(), 100);
         assert_eq!(loaded.score("candidate"), 0.8);
         let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(value["version"].as_u64(), Some(5));
+        assert_eq!(value["version"].as_u64(), Some(6));
         assert_eq!(
             value["feature_count"].as_u64(),
             Some(SPEED_MODEL_FEATURE_COUNT as u64)
@@ -1505,12 +1606,12 @@ mod tests {
         let path = temp_path();
         fs::write(
             &path,
-            r#"{"version":5,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback","candidate_count":2,"scored_candidate_count":1}}"#,
+            r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback","candidate_count":2,"scored_candidate_count":1}}"#,
         )
         .expect("write incomplete score file");
-        assert!(LightGbmScores::from_file(&path)
+        assert!(SpeedRankingScores::from_file(&path)
             .expect_err("incomplete scores must be rejected")
-            .contains("incomplete LightGBM candidate score coverage"));
+            .contains("incomplete native Rust speed model candidate score coverage"));
         let _ = fs::remove_file(path);
     }
 
@@ -1519,10 +1620,10 @@ mod tests {
         let path = temp_path();
         fs::write(
             &path,
-            r#"{"version":5,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback"}}"#,
+            r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback"}}"#,
         )
         .expect("write score file without coverage metadata");
-        assert!(LightGbmScores::from_file(&path)
+        assert!(SpeedRankingScores::from_file(&path)
             .expect_err("score coverage metadata is mandatory")
             .contains("missing candidate score coverage metadata"));
         let _ = fs::remove_file(path);
@@ -1536,7 +1637,7 @@ mod tests {
             "candidate-b".to_string(),
             "candidate-a".to_string(),
         ];
-        let neutral = LightGbmScores::neutral_for_candidates_at_path(
+        let neutral = SpeedRankingScores::neutral_for_candidates_at_path(
             &candidates,
             "candidate_scoring_failed",
             &path,
@@ -1554,7 +1655,7 @@ mod tests {
             neutral.model_report()["ranking_strategy"].as_str(),
             Some("neutral_default")
         );
-        let loaded = LightGbmScores::from_file(&path).expect("neutral score file should load");
+        let loaded = SpeedRankingScores::from_file(&path).expect("neutral score file should load");
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded.score("candidate-a"), DEFAULT_SCORE);
         let _ = fs::remove_file(path);

@@ -66,25 +66,25 @@ runs:
         MIHOMO_VERSION: ${{ inputs.mihomo_version }}
       shell: bash
       run: python3 scripts/update/write_run_summary.py
-    - name: Verify LightGBM summary against run report
+    - name: Verify speed model summary against run report
       if: ${{ always() && inputs.light_outcome == 'success' }}
       env:
         PROXYRIFT_TMP_DIR: /tmp/proxyrift
       shell: bash
-      run: python3 scripts/update/verify_lightgbm_summary.py "$PROXYRIFT_TMP_DIR/run-summary.md" "$PROXYRIFT_TMP_DIR/lightgbm-scores.json" "subscriptions/light-training-stats.json"
-    - name: Prepare sanitized LightGBM evaluation artifact
+      run: python3 scripts/update/verify_speed_model_summary.py "$PROXYRIFT_TMP_DIR/run-summary.md" "$PROXYRIFT_TMP_DIR/speed-ranking-scores.json" "subscriptions/light-training-stats.json"
+    - name: Prepare sanitized speed model evaluation artifact
       if: ${{ always() && inputs.light_outcome == 'success' }}
       env:
         PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        LIGHTGBM_ARTIFACT_PATH: ${{ runner.temp }}/lightgbm-evaluation.json
+        SPEED_MODEL_ARTIFACT_PATH: ${{ runner.temp }}/speed-model-evaluation.json
       shell: bash
-      run: python3 scripts/update/write_lightgbm_artifact.py "$PROXYRIFT_TMP_DIR/lightgbm-scores.json" "$LIGHTGBM_ARTIFACT_PATH"
-    - name: Upload LightGBM evaluation artifact
+      run: python3 scripts/update/write_speed_model_artifact.py "$PROXYRIFT_TMP_DIR/speed-ranking-scores.json" "$SPEED_MODEL_ARTIFACT_PATH"
+    - name: Upload speed model evaluation artifact
       if: ${{ always() && inputs.light_outcome == 'success' }}
       uses: actions/upload-artifact@v7.0.2
       with:
-        name: lightgbm-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/lightgbm-evaluation.json
+        name: speed-model-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/speed-model-evaluation.json
         if-no-files-found: error
         retention-days: 14
     - name: Upload signed Observation V2 history

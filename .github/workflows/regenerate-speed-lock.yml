@@ -1,0 +1,65 @@
+name: Regenerate Cargo.lock for native speed model
+
+on:
+  push:
+    branches:
+      - ml-speed-regression
+    paths:
+      - Cargo.toml
+      - .github/workflows/regenerate-speed-lock.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lock-regeneration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.2
+
+      - name: Wait for signed branch head
+        env:
+          GH_TOKEN: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
+          BRANCH: ml-speed-regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          verified=false
+          for _ in {1..120}; do
+            git fetch origin "$BRANCH"
+            branch_sha="$(git rev-parse FETCH_HEAD)"
+            verified="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch_sha}" --jq '.commit.verification.verified')"
+            if [[ "$verified" == "true" ]]; then
+              git checkout --detach "$branch_sha"
+              break
+            fi
+            sleep 5
+          done
+          test "$verified" = "true"
+          test "$(git rev-parse HEAD)" = "$branch_sha"
+
+      - name: Resolve lockfile without upgrading unrelated dependencies
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Commit updated lockfile
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Cargo.lock; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "build: remove LightGBM from Cargo.lock"
+          git push origin HEAD:refs/heads/ml-speed-regression

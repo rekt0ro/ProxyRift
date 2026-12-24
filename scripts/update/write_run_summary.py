@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from lightgbm_report import (
+from speed_model_report import (
     format_count,
     format_decimal,
     format_mae_change,
@@ -243,7 +243,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     all_count = count_configs(subscriptions / "all.txt")
     light_count = count_configs(subscriptions / "light.txt")
 
-    score_path = tmp_dir / "lightgbm-scores.json"
+    score_path = tmp_dir / "speed-ranking-scores.json"
     score_doc = read_json(score_path)
     training_stats = read_json(subscriptions / "light-training-stats.json")
     model_report = score_doc.get("model_report", {}) if isinstance(score_doc, dict) else {}
@@ -412,7 +412,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         "",
         "_New means the candidate was not found in retained validation history or prior Light subscription revisions. Revalidation-expired means it was previously known but had not been fully validated within the last 24 hours. Unseen-family coverage measures diversity of published configs, not candidate age; it is a separate dimension._",
         "",
-        "## Speed ranking (LightGBM)",
+        "## Speed ranking (native Rust ridge regression)",
         "",
         "| Measure | Result |",
         "|---|---|",

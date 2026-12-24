@@ -4,7 +4,7 @@ use blake2::{digest::consts::U32, Blake2b, Digest};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
-use proxyrift::light_gbm::LightGbmScores;
+use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::observation_v2::{
     Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
     ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
@@ -346,12 +346,12 @@ fn observation_backend_for_config(config: &str) -> Backend {
 }
 
 fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
-    write_runtime_observations_with_lightgbm(events, None);
+    write_runtime_observations_with_speed_ranking(events, None);
 }
 
-fn write_runtime_observations_with_lightgbm(
+fn write_runtime_observations_with_speed_ranking(
     events: Vec<RuntimeObservationEvent>,
-    light_gbm: Option<&LightGbmScores>,
+    speed_ranking: Option<&SpeedRankingScores>,
 ) {
     if events.is_empty() {
         return;
@@ -412,9 +412,9 @@ fn write_runtime_observations_with_lightgbm(
                     validator_version: Some(VALIDATOR_VERSION),
                     model_version: if event.stage == ObservationStage::HttpHandshake
                         && event.outcome == ObservationOutcome::Pass
-                        && light_gbm.is_some()
+                        && speed_ranking.is_some_and(|scores| scores.trained())
                     {
-                        Some("lightgbm-production")
+                        Some("proxyrift-ridge-speed-regression")
                     } else {
                         None
                     },
@@ -449,14 +449,14 @@ fn write_runtime_observations_with_lightgbm(
                     speed_prior_score: if event.stage == ObservationStage::HttpHandshake
                         && event.outcome == ObservationOutcome::Pass
                     {
-                        light_gbm.map(|scores| scores.score(&event.config))
+                        speed_ranking.map(|scores| scores.score(&event.config))
                     } else {
                         None
                     },
                     speed_prior_available: if event.stage == ObservationStage::HttpHandshake
                         && event.outcome == ObservationOutcome::Pass
                     {
-                        light_gbm.map(|scores| scores.trained())
+                        speed_ranking.map(|scores| scores.trained())
                     } else {
                         None
                     },
@@ -2151,31 +2151,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         HTTP_HANDSHAKE_TIMEOUT_SECS
     );
 
-    let light_gbm_candidates = ranked_working_configs
+    let speed_ranking_candidates = ranked_working_configs
         .iter()
         .map(|(config, _)| config.clone())
         .collect::<Vec<_>>();
-    let light_gbm = match LightGbmScores::train_and_score(&light_gbm_candidates) {
+    let speed_ranking = match SpeedRankingScores::train_and_score(&speed_ranking_candidates) {
         Ok(scores) => {
             println!(
-                "[INFO] [LightGBM] Post-handshake candidate model | Trained: {} | Candidates: {}",
+                "[INFO] [Speed ranking] Post-handshake candidate model | Trained: {} | Candidates: {}",
                 scores.trained(),
-                light_gbm_candidates.len()
+                speed_ranking_candidates.len()
             );
             scores
         }
         Err(error) => {
-            println!("[WARN] [LightGBM] Candidate ranking unavailable: {error}");
-            LightGbmScores::default()
+            println!("[WARN] [Speed ranking] Candidate ranking unavailable: {error}");
+            SpeedRankingScores::default()
         }
     };
 
-    write_runtime_observations_with_lightgbm(http_observation_events, Some(&light_gbm));
+    write_runtime_observations_with_speed_ranking(http_observation_events, Some(&speed_ranking));
 
     ranked_working_configs.sort_unstable_by(|(config_a, latency_a), (config_b, latency_b)| {
-        light_gbm
+        speed_ranking
             .score(config_b)
-            .total_cmp(&light_gbm.score(config_a))
+            .total_cmp(&speed_ranking.score(config_a))
             .then_with(|| latency_a.cmp(latency_b))
             .then_with(|| config_a.cmp(config_b))
     });

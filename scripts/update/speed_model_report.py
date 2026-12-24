@@ -141,7 +141,7 @@ def format_evaluation(
 def validate_score_document(score: Any) -> bool:
     return (
         isinstance(score, dict)
-        and score.get("version") == 5
+        and score.get("version") == 6
         and isinstance(score.get("model_report"), dict)
         and score.get("model_report", {}).get("target") == "log(stream_throughput_kbps)"
         and score.get("feature_count") == 61

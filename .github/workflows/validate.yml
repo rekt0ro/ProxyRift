@@ -264,11 +264,6 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
-      - name: Install native LightGBM runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/install_lightgbm.py
-
       - name: Format check
         run: cargo fmt --all -- --check
 
