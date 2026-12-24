@@ -2116,7 +2116,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             return Err("HTTP-handshake validation could not complete".into());
         }
     };
-    let (http_probe_results, singbox_http_passed_keys, http_observation_events) = http_probe_results;
+    let (http_probe_results, singbox_http_passed_keys, http_observation_events) =
+        http_probe_results;
     let mut http_latency_by_key = HashMap::<String, u64>::with_capacity(http_probe_results.len());
     for (config, metrics) in &http_probe_results {
         if metrics.median_ms.is_finite() && metrics.median_ms <= HTTP_HANDSHAKE_MAX_LATENCY_MS {
@@ -2936,7 +2937,6 @@ fn compatibility_rejection_artifact_record(
         "fields": compatibility_diagnostic_fields(config),
     })
 }
-
 
 fn write_compatibility_rejection_artifact(records: &[Value]) {
     let directory = env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
