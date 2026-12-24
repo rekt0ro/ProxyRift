@@ -152,6 +152,12 @@ observation_source = File.read("src/observation_v2.rs", encoding: "UTF-8")
 abort "Observation V2 must not expose self-declared runner vantage environment inputs" unless
   legacy_vantage_keys.none? { |key| observation_source.include?(key) }
 
+probe_vantage_callers = %w[src/main.rs src/bin/polish_light.rs].map do |path|
+  File.read(path, encoding: "UTF-8")
+end
+abort "Observation entry points must not read self-declared probe-vantage environment metadata" if
+  probe_vantage_callers.any? { |source| source.include?("ProbeVantage::from_env") }
+
 runner_vantage = update.fetch("jobs").fetch("runner-vantage")
 runner_vantage_steps = runner_vantage.fetch("steps")
 runner_vantage_capture = runner_vantage_steps.find do |step|

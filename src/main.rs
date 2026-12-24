@@ -375,15 +375,7 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
             format!("{value}_{attempt}")
         })
         .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
-    let probe_vantage = match ProbeVantage::from_env() {
-        Ok(value) => value,
-        Err(error) => {
-            println!(
-                "[WARN] [Observation V2] Optional probe-vantage metadata omitted | reason: {error}"
-            );
-            None
-        }
-    };
+    let probe_vantage: Option<ProbeVantage> = None;
 
     let original_count = events.len();
     let bounded_events = events
@@ -1195,13 +1187,7 @@ async fn write_transport_observations(
             format!("{value}_{attempt}")
         })
         .unwrap_or_else(|| format!("local_{observed_at}_{}", std::process::id()));
-    let probe_vantage = match ProbeVantage::from_env() {
-        Ok(value) => value,
-        Err(error) => {
-            println!("[WARN] [Observation V2] Optional transport probe-vantage metadata omitted | reason: {error}");
-            None
-        }
-    };
+    let probe_vantage: Option<ProbeVantage> = None;
     let target_health_capture_enabled =
         env::var("PROXYRIFT_OBSERVATION_TARGET_HEALTH").as_deref() == Ok("enabled");
     let target_health = if target_health_capture_enabled {

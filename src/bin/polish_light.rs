@@ -1565,13 +1565,7 @@ async fn write_observation_v2_and_adapt_rows(
         }
     };
 
-    let probe_vantage = match ProbeVantage::from_env() {
-        Ok(vantage) => vantage,
-        Err(error) => {
-            log_observation_v2_fallback("Optional probe-vantage metadata omitted", &error);
-            None
-        }
-    };
+    let probe_vantage: Option<ProbeVantage> = None;
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
         Err(error) => {
@@ -5849,15 +5843,7 @@ async fn run_stability_followup_only(
 
     let followup_evidence = validate_light_strict_batch(xray, singbox, &selected, workers).await?;
     let target_health = inspect_target_health(LIGHT_STRICT_VALIDATION_TARGETS).await;
-    let probe_vantage = match ProbeVantage::from_env() {
-        Ok(value) => value,
-        Err(error) => {
-            println!(
-                "[WARN] [ML Stability] Optional probe-vantage metadata omitted | reason: {error}"
-            );
-            None
-        }
-    };
+    let probe_vantage: Option<ProbeVantage> = None;
     let observed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
