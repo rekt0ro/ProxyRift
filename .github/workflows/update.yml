@@ -560,6 +560,7 @@ jobs:
           retention-days: 7
 
   runner-vantage:
+    continue-on-error: true
     if: ${{ inputs.observation_only == true && github.ref == 'refs/heads/test' && needs.observe.result == 'success' }}
     needs:
       - observe

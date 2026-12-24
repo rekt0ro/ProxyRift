@@ -156,6 +156,9 @@ end
 runner_vantage_upload = runner_vantage_steps.find do |step|
   step["name"] == "Upload runner placement evidence"
 end
+abort "Runner placement collector must be a best-effort sidecar" unless
+  runner_vantage["continue-on-error"] == true
+
 abort "Runner placement collection must run only after successful observation-only capture on test" unless
   runner_vantage["if"] == "${{ inputs.observation_only == true && github.ref == 'refs/heads/test' && needs.observe.result == 'success' }}" &&
   runner_vantage["needs"] == ["observe"] &&
