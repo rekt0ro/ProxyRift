@@ -2549,14 +2549,14 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 #### CI failure and root cause
 
 - The first maintenance commit (unsigned source SHA 8017583d40f11dacf30612e1269e9cb983cc1907) added a separate Dependabot rust-toolchain ecosystem entry. Its functional CI run 51608037163 failed in the existing core-pin workflow contract test.
-- The failure was deterministic policy enforcement, not a runner or network failure: scripts/update/test_core_pin_workflow.rb rejected the duplicate ecosystem with the message "Rust toolchain updates must have one owner: the coordinated runtime-pin updater". The log also contained a temporary artifact-restore network warning, but that was non-fatal and was not the cause of the failed job.
+- The failure was deterministic policy enforcement, not a runner or network failure: scripts/update/test_core_pin_workflow.rb rejected the duplicate ecosystem with the message "Rust toolchain updates must have one owner: the coordinated runtime-pin updater". The log also contained a temporary artifact-restore network warning, but that was non-fatal and was not the cause of the failed job. The signed replacement SHA 27704ed53941455bf74f0886756e254085adad74 then failed the same contract under CI run 51608200042; both intermediate failures came from the same temporary duplicate-updater configuration.
 - The contract test and scripts/update/update_core_pins.py confirm that the coordinated runtime-pin updater already resolves the latest stable Rust version and updates rust-toolchain.toml together with the Python, Ruby, and composite-action pins. A separate Dependabot rust-toolchain updater would create competing ownership and is therefore prohibited by the repository's established policy.
 
 #### Correction
 
 - Removed the duplicate rust-toolchain ecosystem entry from .github/dependabot.yml. Daily Dependabot coverage for github-actions and Cargo remains unchanged; Rust remains under the existing coordinated runtime-pin updater.
 - Updated §14.40 to describe the actual single-owner arrangement rather than the rejected parallel updater. No workflow, runtime pin, Cargo manifest, lockfile, or action pin was changed by this correction.
-- The signing workflow signed the preceding maintenance commit and pushed replacement SHA 27704ed53941455bf74f0886756e254085adad74; its CI was running when this correction was prepared. The correction is a new commit on top of that signed history. Do not treat either earlier CI result as validation of the corrected final SHA; check functional CI on the final signed replacement SHA.
+- The corrected maintenance commit is signed SHA adb848d7740b6acdcd6c8599a0d12534b7f93979; GitHub reports its signature as verified, reason valid. Signing workflow run 51608733118 completed successfully. Exact-SHA functional CI run 51608733149 (CI #3096) completed successfully against that same SHA at 2026-12-24 14:54 UTC. Its validate job had 56 successful steps, three skipped steps, and no failed steps, including the coordinated-updater policy test, workflow/YAML checks, Python and Ruby tests, Observation V2 wiring, consumer export and golden-contract validation, cargo fmt, cargo test, ML V2 no-data fallback, Clippy, whitespace, and clean-worktree checks.
 
 #### Scope and gates
 
