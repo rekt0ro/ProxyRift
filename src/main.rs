@@ -45,7 +45,7 @@ use wireguard_sans_io::{
     PublicKey, Received, StaticSecret, Tunnel,
 };
 
-const DOWNLOAD_CONCURRENCY: usize = 16;
+const DOWNLOAD_CONCURRENCY: usize = 8;
 
 const TEST_CONNECTION_CONCURRENCY: usize = 128;
 
@@ -55,7 +55,7 @@ const MAX_WIREGUARD_ADDRESS_CONCURRENCY: usize = 4;
 
 const TCP_TIMEOUT_SECS: u64 = 3;
 const MAX_BASE64_BYTES: usize = 4 * 1024 * 1024;
-const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
 const MAX_COLLECTED_CONFIGS: usize = 30_000;
@@ -598,7 +598,7 @@ enum TransportProbeKey {
 
 #[derive(Debug)]
 enum SourceBodyError {
-    TooLarge,
+    TooLarge(usize),
     Read,
 }
 
@@ -609,6 +609,10 @@ fn record_source_fetch_failure(
     if let Ok(mut counts) = failures.lock() {
         *counts.entry(reason).or_default() += 1;
     }
+}
+
+fn source_host_label(url: &Url) -> String {
+    url.host_str().unwrap_or("unknown").to_ascii_lowercase()
 }
 
 fn parse_source_redirect(current_url: &Url, location: &str) -> Result<Url, &'static str> {
@@ -1288,12 +1292,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut source_config_priorities = BinaryHeap::<([u8; 32], String)>::new();
     let mut stale_probe_config_candidates = HashMap::<String, (String, HashSet<usize>)>::new();
     let mut stale_probe_config_priorities = BinaryHeap::<([u8; 32], String)>::new();
-    let source_http_warnings = Arc::new(Mutex::new(Vec::<(usize, u16)>::new()));
+    let source_http_warnings = Arc::new(Mutex::new(Vec::<(usize, u16, String)>::new()));
+    let source_size_warnings =
+        Arc::new(Mutex::new(Vec::<(usize, String, Option<u64>, Option<usize>)>::new()));
     let source_fetch_failures = Arc::new(Mutex::new(HashMap::<&'static str, usize>::new()));
 
     let mut source_results = stream::iter(sources.iter().cloned().enumerate())
         .map(|(source_index, url)| {
             let source_http_warnings = Arc::clone(&source_http_warnings);
+            let source_size_warnings = Arc::clone(&source_size_warnings);
             let source_fetch_failures = Arc::clone(&source_fetch_failures);
 
             async move {
@@ -1428,7 +1435,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 }
 
                                 if let Ok(mut warnings) = source_http_warnings.lock() {
-                                    warnings.push((source_number, status.as_u16()));
+                                    warnings.push((
+                                        source_number,
+                                        status.as_u16(),
+                                        source_host_label(&current_url),
+                                    ));
                                 }
                                 let outcome = if matches!(status.as_u16(), 404 | 410) {
                                     CollectionOutcome::NotFound(status.as_u16())
@@ -1438,10 +1449,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 return (source_index, Vec::new(), outcome, None);
                             }
 
-                            if response
-                                .content_length()
+                            let declared_content_length = response.content_length();
+                            if declared_content_length
                                 .is_some_and(|length| length > MAX_SOURCE_BYTES as u64)
                             {
+                                if let Ok(mut warnings) = source_size_warnings.lock() {
+                                    warnings.push((
+                                        source_number,
+                                        source_host_label(&current_url),
+                                        declared_content_length,
+                                        None,
+                                    ));
+                                }
                                 record_source_fetch_failure(
                                     &source_fetch_failures,
                                     "source response exceeds size limit",
@@ -1464,7 +1483,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     );
                                 }
 
-                                Err(SourceBodyError::TooLarge) => {
+                                Err(SourceBodyError::TooLarge(observed_bytes)) => {
+                                    if let Ok(mut warnings) = source_size_warnings.lock() {
+                                        warnings.push((
+                                            source_number,
+                                            source_host_label(&current_url),
+                                            declared_content_length,
+                                            Some(observed_bytes),
+                                        ));
+                                    }
                                     record_source_fetch_failure(
                                         &source_fetch_failures,
                                         "source response exceeds size limit",
@@ -1587,6 +1614,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
+    let mut size_warnings = source_size_warnings
+        .lock()
+        .map(|warnings| warnings.clone())
+        .unwrap_or_default();
+    size_warnings.sort_unstable_by_key(|(source_number, _, _, _)| *source_number);
+    for (source_number, host, declared, observed) in size_warnings {
+        let mut size_details = Vec::new();
+        if let Some(declared) = declared {
+            size_details.push(format!("declared: {declared} bytes"));
+        }
+        if let Some(observed) = observed {
+            size_details.push(format!("observed at least: {observed} bytes"));
+        }
+        let size_details = if size_details.is_empty() {
+            "size unavailable".to_string()
+        } else {
+            size_details.join(" | ")
+        };
+        println!(
+            "[WARN] [Sources] Oversized feed | Source #{source_number} ({host}) | {size_details} | Limit: {} bytes",
+            MAX_SOURCE_BYTES
+        );
+    }
+
     let mut warnings = source_http_warnings
         .lock()
         .map(|warnings| warnings.clone())
@@ -1608,26 +1659,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !warnings.is_empty() {
         warnings.sort_unstable();
 
-        let mut grouped = HashMap::<u16, Vec<usize>>::new();
-        for (source_number, status_code) in warnings {
-            grouped.entry(status_code).or_default().push(source_number);
+        let mut grouped = HashMap::<u16, Vec<(usize, String)>>::new();
+        for (source_number, status_code, host) in warnings {
+            grouped
+                .entry(status_code)
+                .or_default()
+                .push((source_number, host));
         }
 
         let mut groups = grouped.into_iter().collect::<Vec<_>>();
         groups.sort_unstable_by_key(|(status_code, _)| *status_code);
 
-        for (status_code, mut source_numbers) in groups {
-            source_numbers.sort_unstable();
+        for (status_code, mut source_entries) in groups {
+            source_entries.sort_unstable_by_key(|(source_number, _)| *source_number);
             let reason = reqwest::StatusCode::from_u16(status_code)
                 .ok()
                 .and_then(|status| status.canonical_reason())
                 .unwrap_or("UNKNOWN")
                 .to_ascii_uppercase();
-            let source_count = source_numbers.len();
-            let sources = source_numbers
+            let source_count = source_entries.len();
+            let sources = source_entries
                 .iter()
                 .take(8)
-                .map(|number| format!("#{number}"))
+                .map(|(number, host)| format!("#{number} ({host})"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let suffix = if source_count > 8 { ", ..." } else { "" };
@@ -2316,7 +2370,9 @@ async fn read_source_body(mut response: reqwest::Response) -> Result<Vec<u8>, So
 
     while let Some(chunk) = response.chunk().await.map_err(|_| SourceBodyError::Read)? {
         if !append_limited_chunk(&mut body, &chunk) {
-            return Err(SourceBodyError::TooLarge);
+            return Err(SourceBodyError::TooLarge(
+                body.len().saturating_add(chunk.len()),
+            ));
         }
     }
 
@@ -3576,6 +3632,7 @@ mod tests {
         append_limited_chunk, assign_config_names, compatibility_rejection_artifact_record,
         decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
         parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
+        source_host_label,
         split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
         wireguard_key, FailureCategory, ObservationOutcome, ObservationStage, ObservationStore,
         ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
@@ -3584,6 +3641,16 @@ mod tests {
     use base64::Engine;
     use std::collections::HashSet;
     use url::Url;
+
+    #[test]
+    fn source_host_label_excludes_credentials_path_and_query() {
+        let url = Url::parse(
+            "https://user:secret@example.com:8443/private/feed?token=secret#fragment",
+        )
+        .expect("source URL should parse");
+
+        assert_eq!(source_host_label(&url), "example.com");
+    }
 
     #[test]
     fn transport_observation_source_identity_is_order_independent() {
