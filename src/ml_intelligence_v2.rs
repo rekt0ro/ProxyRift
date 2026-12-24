@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const MODEL_VERSION: &str = "ml-intelligence-v2.5.0";
 pub const FEATURE_SCHEMA_VERSION: u32 = 3;
-pub const REPORT_SCHEMA_VERSION: u32 = 3;
+pub const REPORT_SCHEMA_VERSION: u32 = 4;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
 pub const MIN_TEST_ROWS: usize = 40;
@@ -354,6 +354,14 @@ pub struct SplitSummary {
     pub calibration_end: Option<u64>,
     pub test_start: Option<u64>,
     pub test_end: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ReadinessDiagnostics {
+    pub blocking_reasons: Vec<String>,
+    pub observed: BTreeMap<String, usize>,
+    pub minimums: BTreeMap<String, usize>,
+    pub coverage: BTreeMap<String, usize>,
 }
 
 struct Split<T> {
@@ -903,6 +911,7 @@ pub struct ClassifierTaskReport {
     pub status: String,
     pub dataset: DatasetAudit,
     pub split: SplitSummary,
+    pub readiness: ReadinessDiagnostics,
     pub model: Option<ClassifierModelArtifact>,
     pub holdout_metrics: Option<ClassificationMetrics>,
     pub global_prior_metrics: Option<ClassificationMetrics>,
@@ -1478,23 +1487,85 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
     (samples, audit)
 }
 
-fn ready_for_classifier(split: &Split<Sample>) -> bool {
+fn add_readiness_check(
+    diagnostics: &mut ReadinessDiagnostics,
+    name: &str,
+    observed: usize,
+    minimum: usize,
+) {
+    diagnostics.observed.insert(name.to_string(), observed);
+    diagnostics.minimums.insert(name.to_string(), minimum);
+    if observed < minimum {
+        diagnostics.blocking_reasons.push(name.to_string());
+    }
+}
+
+fn classifier_readiness(split: &Split<Sample>) -> ReadinessDiagnostics {
     let (train_positive, train_negative) = class_counts(&split.train);
-    let (cal_positive, cal_negative) = class_counts(&split.calibration);
+    let (calibration_positive, calibration_negative) = class_counts(&split.calibration);
     let (test_positive, test_negative) = class_counts(&split.test);
-    split.summary.candidate_groups_disjoint
-        && split.train.len() >= MIN_TRAIN_ROWS
-        && train_positive >= 20
-        && train_negative >= 20
-        && split.summary.train_candidates >= 30
-        && split.summary.calibration_rows >= MIN_CALIBRATION_ROWS
-        && cal_positive >= 8
-        && cal_negative >= 8
-        && split.summary.calibration_candidates >= 15
-        && split.summary.test_rows >= MIN_TEST_ROWS
-        && test_positive >= 10
-        && test_negative >= 10
-        && split.summary.test_candidates >= 20
+    let mut readiness = ReadinessDiagnostics::default();
+
+    add_readiness_check(
+        &mut readiness,
+        "candidate_groups_disjoint",
+        usize::from(split.summary.candidate_groups_disjoint),
+        1,
+    );
+    add_readiness_check(&mut readiness, "train_rows", split.train.len(), MIN_TRAIN_ROWS);
+    add_readiness_check(&mut readiness, "train_positive_samples", train_positive, 20);
+    add_readiness_check(&mut readiness, "train_negative_samples", train_negative, 20);
+    add_readiness_check(&mut readiness, "train_candidates", split.summary.train_candidates, 30);
+    add_readiness_check(
+        &mut readiness,
+        "calibration_rows",
+        split.summary.calibration_rows,
+        MIN_CALIBRATION_ROWS,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "calibration_positive_samples",
+        calibration_positive,
+        8,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "calibration_negative_samples",
+        calibration_negative,
+        8,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "calibration_candidates",
+        split.summary.calibration_candidates,
+        15,
+    );
+    add_readiness_check(&mut readiness, "test_rows", split.summary.test_rows, MIN_TEST_ROWS);
+    add_readiness_check(&mut readiness, "test_positive_samples", test_positive, 10);
+    add_readiness_check(&mut readiness, "test_negative_samples", test_negative, 10);
+    add_readiness_check(&mut readiness, "test_candidates", split.summary.test_candidates, 20);
+
+    readiness.coverage.insert(
+        "source_disjoint_test_rows".to_string(),
+        split.summary.source_disjoint_test_rows,
+    );
+    readiness.coverage.insert(
+        "target_disjoint_test_rows".to_string(),
+        split.summary.target_disjoint_test_rows,
+    );
+    readiness.coverage.insert(
+        "endpoint_disjoint_test_rows".to_string(),
+        split.summary.endpoint_disjoint_test_rows,
+    );
+    readiness.coverage.insert(
+        "cross_partition_run_rows_excluded".to_string(),
+        split.summary.cross_partition_run_rows_excluded,
+    );
+    readiness.coverage.insert(
+        "label_maturity_rows_excluded".to_string(),
+        split.summary.label_maturity_rows_excluded,
+    );
+    readiness
 }
 
 fn classifier_report(
@@ -1532,13 +1603,15 @@ fn classifier_report_from_samples(
 ) -> ClassifierTaskReport {
     let split = split_rows(&samples);
     let split_summary = split.summary.clone();
-    if !ready_for_classifier(&split) {
+    let readiness = classifier_readiness(&split);
+    if !readiness.blocking_reasons.is_empty() {
         return ClassifierTaskReport {
             task: task.to_string(),
             stage: enum_name(&stage).unwrap_or_default(),
             status: "not_ready".to_string(),
             dataset,
             split: split_summary,
+            readiness,
             model: None,
             holdout_metrics: None,
             global_prior_metrics: None,
@@ -1684,6 +1757,7 @@ fn classifier_report_from_samples(
         status: "shadow_ready".to_string(),
         dataset,
         split: split_summary,
+        readiness,
         model: Some(model_artifact),
         holdout_metrics,
         global_prior_metrics,
@@ -1743,6 +1817,7 @@ pub struct RegressionTaskReport {
     pub status: String,
     pub dataset: DatasetAudit,
     pub split: SplitSummary,
+    pub readiness: ReadinessDiagnostics,
     pub model: Option<RegressorModelArtifact>,
     pub holdout_metrics: Option<RegressionMetrics>,
     pub source_disjoint_holdout_rows: usize,
@@ -1882,15 +1957,49 @@ fn build_regression_samples(
     (samples, audit)
 }
 
-fn ready_for_regression(split: &Split<RegressionSample>) -> bool {
+fn regression_readiness(split: &Split<RegressionSample>) -> ReadinessDiagnostics {
     let training_rows = split.train.len() + split.calibration.len();
     let training_candidates = split.summary.train_candidates + split.summary.calibration_candidates;
-    training_rows >= MIN_TRAIN_ROWS
-        && training_candidates >= 30
-        && split.summary.test_rows >= MIN_TEST_ROWS
-        && split.summary.test_candidates >= 20
-        && split.summary.candidate_groups_disjoint
-        && split.summary.run_groups_disjoint
+    let mut readiness = ReadinessDiagnostics::default();
+
+    add_readiness_check(&mut readiness, "training_rows", training_rows, MIN_TRAIN_ROWS);
+    add_readiness_check(&mut readiness, "training_candidates", training_candidates, 30);
+    add_readiness_check(&mut readiness, "test_rows", split.summary.test_rows, MIN_TEST_ROWS);
+    add_readiness_check(&mut readiness, "test_candidates", split.summary.test_candidates, 20);
+    add_readiness_check(
+        &mut readiness,
+        "candidate_groups_disjoint",
+        usize::from(split.summary.candidate_groups_disjoint),
+        1,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "run_groups_disjoint",
+        usize::from(split.summary.run_groups_disjoint),
+        1,
+    );
+
+    readiness.coverage.insert(
+        "source_disjoint_test_rows".to_string(),
+        split.source_disjoint_test.len(),
+    );
+    readiness.coverage.insert(
+        "target_disjoint_test_rows".to_string(),
+        split.target_disjoint_test.len(),
+    );
+    readiness.coverage.insert(
+        "endpoint_disjoint_test_rows".to_string(),
+        split.endpoint_disjoint_test.len(),
+    );
+    readiness.coverage.insert(
+        "cross_partition_run_rows_excluded".to_string(),
+        split.summary.cross_partition_run_rows_excluded,
+    );
+    readiness.coverage.insert(
+        "label_maturity_rows_excluded".to_string(),
+        split.summary.label_maturity_rows_excluded,
+    );
+    readiness
 }
 
 fn mean(values: impl Iterator<Item = f64>) -> f64 {
@@ -2045,7 +2154,8 @@ fn regressor_report(
     let (samples, dataset) = build_regression_samples(records, metric, now);
     let split = split_rows(&samples);
     let split_summary = split.summary.clone();
-    if !ready_for_regression(&split) {
+    let readiness = regression_readiness(&split);
+    if !readiness.blocking_reasons.is_empty() {
         return RegressionTaskReport {
             task: metric.to_string(),
             status: "not_ready".to_string(),
@@ -2654,6 +2764,8 @@ mod tests {
             assert_eq!(task.status, "shadow_ready");
             assert!(task.split.candidate_groups_disjoint);
             assert!(task.split.run_groups_disjoint);
+            assert!(task.readiness.blocking_reasons.is_empty());
+            assert_eq!(task.readiness.minimums["train_negative_samples"], 20);
             assert!(task.model.is_some());
             assert!(task.holdout_metrics.is_some());
             assert!(task.endpoint_disjoint_holdout_metrics.is_some());
@@ -2701,6 +2813,8 @@ mod tests {
             .find(|task| task.task == "throughput_kbps")
             .unwrap();
         assert_eq!(throughput.status, "shadow_ready");
+        assert!(throughput.readiness.blocking_reasons.is_empty());
+        assert_eq!(throughput.readiness.minimums["training_rows"], MIN_TRAIN_ROWS);
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
         assert!(throughput
@@ -2965,6 +3079,9 @@ mod tests {
             Some(&1)
         );
         assert_eq!(task.status, "not_ready");
+        assert!(task.readiness.blocking_reasons.contains(&"train_rows".to_string()));
+        assert_eq!(task.readiness.observed["train_rows"], 0);
+        assert_eq!(task.readiness.minimums["train_rows"], MIN_TRAIN_ROWS);
     }
 
     #[test]
@@ -3018,5 +3135,13 @@ mod tests {
             report.regional_model.status,
             "deferred_insufficient_opt_in_coverage"
         );
+        assert!(report.classifiers[0]
+            .readiness
+            .blocking_reasons
+            .contains(&"train_rows".to_string()));
+        assert!(report.regressors[0]
+            .readiness
+            .blocking_reasons
+            .contains(&"training_rows".to_string()));
     }
 }

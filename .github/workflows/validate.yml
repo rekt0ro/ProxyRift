@@ -341,7 +341,7 @@ jobs:
 
           report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           assert report["input_status"] == "hmac_key_unavailable"
-          assert report["report_schema_version"] == 3
+          assert report["report_schema_version"] == 4
           assert report["mode"] == "shadow_only"
           assert report["phase4_acceptance_status"] == "not_accepted_requires_representative_live_evidence"
           assert report["stability_classifier"]["task"] == "stability_usability_probability_at_observed_elapsed_time"
@@ -354,6 +354,10 @@ jobs:
           assert all(task["status"] == "not_ready" for task in report["regressors"])
           assert all(task["model"] is None for task in report["classifiers"])
           assert all(task["model"] is None for task in report["regressors"])
+          assert all(task["readiness"]["blocking_reasons"] for task in report["classifiers"])
+          assert all(task["readiness"]["blocking_reasons"] for task in report["regressors"])
+          assert report["classifiers"][0]["readiness"]["minimums"]["train_rows"] == 80
+          assert report["regressors"][0]["readiness"]["minimums"]["training_rows"] == 80
           PY
 
       - name: Run Clippy
