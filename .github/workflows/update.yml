@@ -95,7 +95,6 @@ jobs:
           source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
           runner_os: ${{ runner.os }}
           runner_arch: ${{ runner.arch }}
-          github_token: ${{ github.token }}
 
       - name: Update status after preparation
         if: always() && steps.prepare.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
@@ -366,7 +365,7 @@ jobs:
               summary.write(f"- Phase 4 status: {report.get('phase4_acceptance_status', 'unknown')}\n")
               summary.write(f"- Classifiers ready: {ready_classifiers}\n")
               summary.write(f"- Regressors ready: {ready_regressors}\n")
-              summary.write("- Production ranking baseline: LightGBM; no ranking or publication changes.\n")
+              summary.write("- Production ranking: native Rust ridge speed regression; automatic promotion follows chronological unseen-candidate holdout gates, with historical/neutral fallback until accepted.\n")
               summary.write("- Model readiness is informational; this step never gates the production update.\n")
           PY
 

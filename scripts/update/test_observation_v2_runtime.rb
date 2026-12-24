@@ -72,23 +72,34 @@ abort "Aggregate ML report must be archived with the same branch-local retention
     report_upload.dig("with", "retention-days").to_s == "7"
 
 main = File.read("src/main.rs", encoding: "UTF-8")
+speed_model = File.read("src/speed_ranking.rs", encoding: "UTF-8")
 validator = File.read("src/validator.rs", encoding: "UTF-8")
 manifest = File.read("Cargo.toml", encoding: "UTF-8")
 builder = File.read("scripts/update/build_rust_binaries.sh", encoding: "UTF-8")
 
-abort "Main production entry point must preserve LightGBM and exclude test-branch SpeedRanking" unless
-  main.include?("use proxyrift::light_gbm::LightGbmScores;") &&
-    main.include?("LightGbmScores::train_and_score(&light_gbm_candidates)") &&
+abort "Native speed ranking must not link the legacy booster crate" if
+  manifest.lines.any? { |line| line.match?(/^\s*lgbm\s*=/) }
+
+abort "Main production entry point must use the native Rust speed-ranking model" unless
+  main.include?("use proxyrift::speed_ranking::SpeedRankingScores;") &&
+    main.include?("SpeedRankingScores::train_and_score(&speed_ranking_candidates)") &&
     main.include?(".score(config_b)") &&
-    !main.include?("SpeedRankingScores")
+    main.include?("SpeedRankingScores")
 
-abort "Observation records must identify the LightGBM production baseline" unless
-  main.include?('Some("lightgbm-production")') &&
+abort "Observation records must identify the native Rust speed model production baseline" unless
+  main.include?('Some("proxyrift-ridge-speed-regression")') &&
     main.include?("speed_prior_score: if event.stage == ObservationStage::HttpHandshake") &&
-    main.include?("light_gbm.map(|scores| scores.trained())")
+    main.include?("speed_ranking.map(|scores| scores.trained())")
 
-abort "HTTP observations must be persisted after LightGBM has scored the real production candidate set" unless
-  main.include?("write_runtime_observations_with_lightgbm(http_observation_events, Some(&light_gbm))")
+abort "HTTP observations must be persisted after the speed model has scored the production candidate set" unless
+  main.include?("write_runtime_observations_with_speed_ranking(http_observation_events, Some(&speed_ranking))")
+
+abort "Native speed model must collect, validate, and automatically promote from its training dataset" unless
+  speed_model.include?('const DEFAULT_TRAINING_PATH: &str = "subscriptions/light-training.jsonl"') &&
+    speed_model.include?("MIN_SPEED_HOLDOUT_CANDIDATES") &&
+    speed_model.include?("fn evaluate_speed_regressor(") &&
+    speed_model.include?("if accepted") &&
+    speed_model.include?("regressor.is_some()")
 
 abort "Target-health evidence must require two independent successful targets" unless
   validator.include?("pub struct TargetHealthEvidence") &&
@@ -103,4 +114,4 @@ abort "ML Intelligence V2 binary must be built on the GitHub-hosted runner" unle
   builder.include?("cargo build --release --locked --bins") &&
     builder.include?("test -x ./target/release/ml_intelligence_v2")
 
-puts "Phase 4 Observation V2 runtime wiring and LightGBM production baseline validated."
+puts "Phase 4 Observation V2 runtime wiring and native Rust speed model production ranking validated."

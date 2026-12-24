@@ -9,19 +9,19 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFY = ROOT / "scripts/update/verify_lightgbm_summary.py"
-ARTIFACT = ROOT / "scripts/update/write_lightgbm_artifact.py"
+VERIFY = ROOT / "scripts/update/verify_speed_model_summary.py"
+ARTIFACT = ROOT / "scripts/update/write_speed_model_artifact.py"
 
 
 def score_report() -> dict:
     return {
-        "version": 5,
+        "version": 6,
         "trained": True,
         "training_rows": 100,
         "feature_count": 61,
         "scores": {"vless://private-candidate@example.invalid:443": 0.8},
         "model_report": {
-            "model": "LightGBM GBDT regression",
+            "model": "ProxyRift native Rust ridge regression",
             "validation": "chronological_80_20_first_observation_of_unseen_candidates",
             "baseline": "training_median_log_stream_throughput",
             "ranking_strategy": "stream_speed_regression",
@@ -96,7 +96,7 @@ def summary_for(score: dict, new_samples: int = 12) -> str:
     ]) + "\n"
 
 
-class LightGBMReportTests(unittest.TestCase):
+class SpeedModelReportTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.directory = Path(self.tmp.name)

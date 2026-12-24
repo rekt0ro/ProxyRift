@@ -35,8 +35,8 @@ class RunSummaryTests(unittest.TestCase):
             "published_expired_candidates": 60, "published_revalidated": 40,
             "revalidated_candidate_max_percent": 20,
         }), encoding="utf-8")
-        (self.temp_data / "lightgbm-scores.json").write_text(json.dumps({
-            "version": 5, "trained": True, "training_rows": 1200, "feature_count": 61,
+        (self.temp_data / "speed-ranking-scores.json").write_text(json.dumps({
+            "version": 6, "trained": True, "training_rows": 1200, "feature_count": 61,
             "scores": {"candidate-private-uri": 0.8},
             "model_report": {
                 "ranking_strategy": "stream_speed_regression", "target": "log(stream_throughput_kbps)",
@@ -110,7 +110,7 @@ class RunSummaryTests(unittest.TestCase):
         self.assertNotIn("candidate-private-uri", summary)
 
     def test_fallback_model_is_not_described_as_evaluated(self) -> None:
-        path = self.temp_data / "lightgbm-scores.json"
+        path = self.temp_data / "speed-ranking-scores.json"
         score = json.loads(path.read_text(encoding="utf-8"))
         report = score["model_report"]
         score["trained"] = False
