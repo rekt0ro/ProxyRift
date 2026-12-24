@@ -42,7 +42,7 @@ branch_lookup = steps.find { |step| step["id"] == "latest-branch" }
 abort "The status lookup must resolve the branch that triggered this workflow" unless
   branch_lookup &&
     branch_lookup.fetch("run", "").include?('git fetch --no-tags origin "$GITHUB_REF_NAME"') &&
-    branch_lookup.dig("run", "").include?("git rev-parse FETCH_HEAD")
+    branch_lookup.fetch("run", "").include?("git rev-parse FETCH_HEAD")
 
 abort "The status must follow the triggering branch if publication creates a newer commit" unless
   latest_status &&
