@@ -20,6 +20,7 @@ const REGRESSOR_L2: f64 = 0.03;
 const NINE_MIB_BYTES: u64 = 9 * 1_048_576;
 const STABILITY_MIN_DELAY_SECONDS: u64 = 25 * 60;
 const STABILITY_MAX_DELAY_SECONDS: u64 = 24 * 60 * 60;
+const STABILITY_FOLLOWUP_RUN_ID_SUFFIX: &str = "_stability_followup";
 
 const PROTOCOLS: &[&str] = &[
     "vless",
@@ -388,10 +389,17 @@ fn unique_sources<T: GroupedRow>(rows: &[T]) -> usize {
         .len()
 }
 
+fn workflow_run_group_id(run_id: &str) -> &str {
+    run_id
+        .strip_suffix(STABILITY_FOLLOWUP_RUN_ID_SUFFIX)
+        .unwrap_or(run_id)
+}
+
 fn unique_runs<T: GroupedRow>(rows: &[T]) -> usize {
     rows.iter()
         .flat_map(|row| [row.run_id(), row.secondary_run_id()])
         .flatten()
+        .map(workflow_run_group_id)
         .collect::<HashSet<_>>()
         .len()
 }
@@ -475,17 +483,26 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
     let mut run_partitions = HashMap::<String, HashSet<u8>>::new();
     for row in &train {
         for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
-            run_partitions.entry(run.to_string()).or_default().insert(0);
+            run_partitions
+                .entry(workflow_run_group_id(run).to_string())
+                .or_default()
+                .insert(0);
         }
     }
     for row in &calibration {
         for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
-            run_partitions.entry(run.to_string()).or_default().insert(1);
+            run_partitions
+                .entry(workflow_run_group_id(run).to_string())
+                .or_default()
+                .insert(1);
         }
     }
     for row in &test {
         for run in [row.run_id(), row.secondary_run_id()].into_iter().flatten() {
-            run_partitions.entry(run.to_string()).or_default().insert(2);
+            run_partitions
+                .entry(workflow_run_group_id(run).to_string())
+                .or_default()
+                .insert(2);
         }
     }
     let overlapping_runs = run_partitions
@@ -501,26 +518,26 @@ fn split_rows<T: GroupedRow>(rows: &[T]) -> Split<T> {
             [row.run_id(), row.secondary_run_id()]
                 .into_iter()
                 .flatten()
-                .any(|run| overlapping_runs.contains(run))
+                .any(|run| overlapping_runs.contains(workflow_run_group_id(run)))
         })
         .count();
     train.retain(|row| {
         [row.run_id(), row.secondary_run_id()]
             .into_iter()
             .flatten()
-            .all(|run| !overlapping_runs.contains(run))
+            .all(|run| !overlapping_runs.contains(workflow_run_group_id(run)))
     });
     calibration.retain(|row| {
         [row.run_id(), row.secondary_run_id()]
             .into_iter()
             .flatten()
-            .all(|run| !overlapping_runs.contains(run))
+            .all(|run| !overlapping_runs.contains(workflow_run_group_id(run)))
     });
     test.retain(|row| {
         [row.run_id(), row.secondary_run_id()]
             .into_iter()
             .flatten()
-            .all(|run| !overlapping_runs.contains(run))
+            .all(|run| !overlapping_runs.contains(workflow_run_group_id(run)))
     });
 
     let calibration_prediction_start = calibration.iter().map(|row| row.observed_at()).min();
@@ -1423,7 +1440,14 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
             .filter(|base| {
                 base.candidate_fingerprint == reconnect.candidate_fingerprint
                     && base.source_fingerprint.as_deref() == Some(source)
-                    && base.run_id != reconnect.run_id
+                    && base
+                        .run_id
+                        .as_deref()
+                        .map(workflow_run_group_id)
+                        != reconnect
+                            .run_id
+                            .as_deref()
+                            .map(workflow_run_group_id)
                     && reconnect.observed_at > base.observed_at
                     && (STABILITY_MIN_DELAY_SECONDS..=STABILITY_MAX_DELAY_SECONDS)
                         .contains(&(reconnect.observed_at - base.observed_at))
@@ -1440,8 +1464,12 @@ fn build_stability_samples(records: &[ObservationRecord], now: u64) -> (Vec<Samp
 
         candidates.insert(base.candidate_fingerprint.clone());
         sources.insert(source.to_string());
-        runs.insert(base.run_id.clone().unwrap_or_default());
-        runs.insert(reconnect.run_id.clone().unwrap_or_default());
+        runs.insert(
+            workflow_run_group_id(base.run_id.as_deref().unwrap_or_default()).to_string(),
+        );
+        runs.insert(
+            workflow_run_group_id(reconnect.run_id.as_deref().unwrap_or_default()).to_string(),
+        );
         if label {
             audit.positive_samples += 1;
         } else {
@@ -1512,10 +1540,20 @@ fn classifier_readiness(split: &Split<Sample>) -> ReadinessDiagnostics {
         usize::from(split.summary.candidate_groups_disjoint),
         1,
     );
-    add_readiness_check(&mut readiness, "train_rows", split.train.len(), MIN_TRAIN_ROWS);
+    add_readiness_check(
+        &mut readiness,
+        "train_rows",
+        split.train.len(),
+        MIN_TRAIN_ROWS,
+    );
     add_readiness_check(&mut readiness, "train_positive_samples", train_positive, 20);
     add_readiness_check(&mut readiness, "train_negative_samples", train_negative, 20);
-    add_readiness_check(&mut readiness, "train_candidates", split.summary.train_candidates, 30);
+    add_readiness_check(
+        &mut readiness,
+        "train_candidates",
+        split.summary.train_candidates,
+        30,
+    );
     add_readiness_check(
         &mut readiness,
         "calibration_rows",
@@ -1540,10 +1578,20 @@ fn classifier_readiness(split: &Split<Sample>) -> ReadinessDiagnostics {
         split.summary.calibration_candidates,
         15,
     );
-    add_readiness_check(&mut readiness, "test_rows", split.summary.test_rows, MIN_TEST_ROWS);
+    add_readiness_check(
+        &mut readiness,
+        "test_rows",
+        split.summary.test_rows,
+        MIN_TEST_ROWS,
+    );
     add_readiness_check(&mut readiness, "test_positive_samples", test_positive, 10);
     add_readiness_check(&mut readiness, "test_negative_samples", test_negative, 10);
-    add_readiness_check(&mut readiness, "test_candidates", split.summary.test_candidates, 20);
+    add_readiness_check(
+        &mut readiness,
+        "test_candidates",
+        split.summary.test_candidates,
+        20,
+    );
 
     readiness.coverage.insert(
         "source_disjoint_test_rows".to_string(),
@@ -1962,10 +2010,30 @@ fn regression_readiness(split: &Split<RegressionSample>) -> ReadinessDiagnostics
     let training_candidates = split.summary.train_candidates + split.summary.calibration_candidates;
     let mut readiness = ReadinessDiagnostics::default();
 
-    add_readiness_check(&mut readiness, "training_rows", training_rows, MIN_TRAIN_ROWS);
-    add_readiness_check(&mut readiness, "training_candidates", training_candidates, 30);
-    add_readiness_check(&mut readiness, "test_rows", split.summary.test_rows, MIN_TEST_ROWS);
-    add_readiness_check(&mut readiness, "test_candidates", split.summary.test_candidates, 20);
+    add_readiness_check(
+        &mut readiness,
+        "training_rows",
+        training_rows,
+        MIN_TRAIN_ROWS,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "training_candidates",
+        training_candidates,
+        30,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "test_rows",
+        split.summary.test_rows,
+        MIN_TEST_ROWS,
+    );
+    add_readiness_check(
+        &mut readiness,
+        "test_candidates",
+        split.summary.test_candidates,
+        20,
+    );
     add_readiness_check(
         &mut readiness,
         "candidate_groups_disjoint",
@@ -2419,7 +2487,7 @@ pub fn evaluate(
             "Historical speed-prior comparisons use the exact test candidates with confirmed candidate/family history; neutral fallback scores are never counted as history-backed comparisons.".to_string(),
             "Endpoint-disjoint holdouts use keyed HMAC endpoint-family fingerprints; raw hosts and proxy credentials are not stored.".to_string(),
             "Stability holdouts use the base stream timestamp as prediction time; train and calibration labels are excluded unless the delayed reconnect outcome was available before the next cohort's first prediction.".to_string(),
-            "A stability label requires a separate direct reconnect run 25 minutes to 24 hours after the base stream pass; actual elapsed time is a model feature, while skipped or unavailable workflow runs create no proxy labels.".to_string(),
+            "A stability label requires a direct reconnect in a different workflow run 25 minutes to 24 hours after the base stream pass; logical Stability sub-batches are normalized to their parent workflow for holdout grouping, and skipped or unavailable workflow runs create no proxy labels.".to_string(),
             "No model in this report changes candidate ranking, eligibility, quotas, validation, or publication.".to_string(),
             "A shadow-ready model is not accepted until repeated holdout windows demonstrate calibrated improvement over baselines without material subgroup regressions.".to_string(),
         ],
@@ -2428,7 +2496,10 @@ pub fn evaluate(
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, feature_names, feature_vector, MODEL_VERSION, NINE_MIB_BYTES};
+    use super::{
+        evaluate, feature_names, feature_vector, workflow_run_group_id, MODEL_VERSION,
+        NINE_MIB_BYTES,
+    };
     use crate::observation_v2::{
         Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
         ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ProbeProfile,
@@ -2816,7 +2887,10 @@ mod tests {
             .unwrap();
         assert_eq!(throughput.status, "shadow_ready");
         assert!(throughput.readiness.blocking_reasons.is_empty());
-        assert_eq!(throughput.readiness.minimums["training_rows"], MIN_TRAIN_ROWS);
+        assert_eq!(
+            throughput.readiness.minimums["training_rows"],
+            MIN_TRAIN_ROWS
+        );
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
         assert!(throughput
@@ -2992,6 +3066,47 @@ mod tests {
     }
 
     #[test]
+    fn stability_followup_batch_is_not_a_separate_workflow_run() {
+        assert_eq!(
+            workflow_run_group_id("51545140068_1_stability_followup"),
+            "51545140068_1"
+        );
+        assert_eq!(workflow_run_group_id("51545140068_1"), "51545140068_1");
+    }
+
+    #[test]
+    fn stability_reconnect_from_same_workflow_is_not_a_cross_run_label() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let base = make_stability_record(
+            &key,
+            11,
+            ObservationStage::SustainedStream9MiB,
+            "51545140068_1",
+            now,
+            true,
+            None,
+        );
+        let reconnect = make_stability_record(
+            &key,
+            11,
+            ObservationStage::Reconnect,
+            "51545140068_1_stability_followup",
+            now + 30 * 60,
+            true,
+            None,
+        );
+        let (samples, audit) =
+            super::build_stability_samples(&[base, reconnect], now + 30 * 60);
+        assert!(samples.is_empty());
+        assert_eq!(
+            audit.excluded.get("no_matching_cross_run_elapsed_window"),
+            Some(&1)
+        );
+        assert_eq!(audit.unique_runs, 0);
+    }
+
+    #[test]
     fn stability_failure_labels_require_healthy_target_and_no_intervening_failure() {
         let key = test_key();
         let now = 1_800_000_000;
@@ -3081,7 +3196,10 @@ mod tests {
             Some(&1)
         );
         assert_eq!(task.status, "not_ready");
-        assert!(task.readiness.blocking_reasons.contains(&"train_rows".to_string()));
+        assert!(task
+            .readiness
+            .blocking_reasons
+            .contains(&"train_rows".to_string()));
         assert_eq!(task.readiness.observed["train_rows"], 0);
         assert_eq!(task.readiness.minimums["train_rows"], MIN_TRAIN_ROWS);
     }

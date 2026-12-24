@@ -5742,10 +5742,8 @@ async fn run_stability_followup_only(
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
         .as_secs();
-    let run_id = append_observation_run_id_suffix(
-        &observation_run_id(started_at),
-        "stability_followup",
-    )?;
+    let run_id =
+        append_observation_run_id_suffix(&observation_run_id(started_at), "stability_followup")?;
     let source_identities =
         load_light_source_identities(Path::new("subscriptions/.source-config-map.json"));
     let candidates = if Path::new(candidates_path).is_file() {
@@ -7111,17 +7109,15 @@ mod tests {
     use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
-        append_observation_run_id_suffix,
-        adaptive_strict_validation_target, adaptive_transfer_test_limit,
-        adjust_discovery_batch_for_yield, adjust_transfer_workers,
-        classify_candidate_validation_stage, classify_light_stage, discovery_downstream_progressed,
-        endpoint, final_publication_limit, has_disabled_tls_verification, history_fingerprint,
-        initial_transfer_target_states, interleave_repeat_candidates, light_backend,
-        light_training_features, light_validation_report_configuration,
-        mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
-        persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
-        select_current_publication, select_observation_sample, select_recheck_candidates,
-        select_stability_test_batch, select_transfer_target, select_verified_configs,
+        append_observation_run_id_suffix, classify_candidate_validation_stage,
+        classify_light_stage, discovery_downstream_progressed, endpoint, final_publication_limit,
+        has_disabled_tls_verification, history_fingerprint, initial_transfer_target_states,
+        interleave_repeat_candidates, light_backend, light_training_features,
+        light_validation_report_configuration, mirror_sustained_stream_results,
+        normalize_light_config, observation_fingerprint, persist_candidate_ledger,
+        rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
+        select_observation_sample, select_recheck_candidates, select_stability_test_batch,
+        select_transfer_target, select_verified_configs,
         select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
         selection_additional_potential_count, selection_eligible_count, selection_potential_count,
         selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
