@@ -3107,6 +3107,64 @@ mod tests {
     }
 
     #[test]
+    fn stability_workflow_groups_do_not_leak_across_holdout_partitions() {
+        let key = test_key();
+        let base_time = 1_800_000_000;
+        let mut records = Vec::new();
+        for index in 0_usize..10 {
+            let base_run = if index == 9 {
+                "shared-workflow".to_string()
+            } else {
+                format!("stability-base-{index}")
+            };
+            let reconnect_run = if index == 0 {
+                "shared-workflow_stability_followup".to_string()
+            } else {
+                format!("stability-reconnect-{index}_stability_followup")
+            };
+            records.push(make_stability_record(
+                &key,
+                index + 400,
+                ObservationStage::SustainedStream9MiB,
+                &base_run,
+                base_time + index as u64 * 60 * 60,
+                true,
+                None,
+            ));
+            records.push(make_stability_record(
+                &key,
+                index + 400,
+                ObservationStage::Reconnect,
+                &reconnect_run,
+                base_time + index as u64 * 60 * 60 + 30 * 60,
+                true,
+                None,
+            ));
+        }
+
+        let now = base_time + 9 * 60 * 60 + 30 * 60;
+        let (samples, _) = super::build_stability_samples(&records, now);
+        assert_eq!(samples.len(), 10);
+
+        let split = super::split_rows(&samples);
+        assert_eq!(split.summary.cross_partition_run_rows_excluded, 2);
+
+        let run_ids = |rows: &[super::Sample]| {
+            rows.iter()
+                .flat_map(|sample| [sample.run_id.as_deref(), sample.secondary_run_id.as_deref()])
+                .flatten()
+                .map(|run| super::workflow_run_group_id(run).to_string())
+                .collect::<HashSet<_>>()
+        };
+        let train_runs = run_ids(&split.train);
+        let calibration_runs = run_ids(&split.calibration);
+        let test_runs = run_ids(&split.test);
+        assert!(train_runs.is_disjoint(&calibration_runs));
+        assert!(train_runs.is_disjoint(&test_runs));
+        assert!(calibration_runs.is_disjoint(&test_runs));
+    }
+
+    #[test]
     fn stability_failure_labels_require_healthy_target_and_no_intervening_failure() {
         let key = test_key();
         let now = 1_800_000_000;
