@@ -1968,6 +1968,12 @@ fn build_regression_samples(
             audit.exclude("missing_or_invalid_measurement");
             continue;
         };
+        // A zero jitter value from a single primary latency sample is an
+        // unavailable measurement, not evidence of zero variance.
+        if metric == "jitter_ms" && record.successes < 2 {
+            audit.exclude("insufficient_latency_samples_for_jitter");
+            continue;
+        }
         candidates.insert(record.candidate_fingerprint.clone());
         if let Some(source) = &record.source_fingerprint {
             sources.insert(source.clone());
@@ -2893,6 +2899,18 @@ mod tests {
             .speed_prior_top_10_percent_lift
             .is_some());
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
+
+        let jitter = report
+            .regressors
+            .iter()
+            .find(|task| task.task == "jitter_ms")
+            .unwrap();
+        assert_eq!(jitter.status, "not_ready");
+        assert_eq!(jitter.dataset.accepted_samples, 0);
+        assert_eq!(
+            jitter.dataset.excluded.get("insufficient_latency_samples_for_jitter"),
+            Some(&300)
+        );
     }
 
     #[test]
