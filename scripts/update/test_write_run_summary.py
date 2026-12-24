@@ -271,6 +271,18 @@ class RunSummaryTests(unittest.TestCase):
         summary = self.generate()
         self.assertIn("⚠ Selection accounting mismatch", summary)
 
+    def test_missing_validation_report_is_not_misreported_as_a_mismatch(self) -> None:
+        (self.temp_data / "light-validation-report.json").unlink()
+        summary = self.generate()
+        self.assertIn("Validation evidence unavailable", summary)
+        self.assertNotIn("Validation evidence mismatch", summary)
+
+    def test_light_failure_reports_retained_output_without_claiming_revalidation(self) -> None:
+        self.env["LIGHT_OUTCOME"] = "failure"
+        summary = self.generate()
+        self.assertIn("Light validation failed; current output may be retained from the previous run", summary)
+        self.assertNotIn("165 / 165 published configs passed", summary)
+
     def test_missing_previous_run_is_reported_without_noise(self) -> None:
         summary = self.generate()
         self.assertIn("No previous completed update run was available for comparison.", summary)
