@@ -3,7 +3,7 @@
 **Status:** Design baseline only — Phase 6 IN PROGRESS, NOT ACCEPTED.  
 **Repository branch:** `test`  
 **Scope:** Independent, voluntary network probes for coarse regional and ISP evidence.  
-**Operational status:** No independent probe client, operator enrollment service, task distributor, result intake endpoint, or regional probe campaign is currently deployed.
+**Operational status:** The offline local verifier and regional store are implemented on `test`; no public intake endpoint, independent probe client, operator self-enrollment, task distributor, or regional probe campaign is deployed.
 
 ## 1. Purpose and boundaries
 
@@ -45,7 +45,7 @@ The existing vantage environment variables must not be used to relabel a central
 
 ### 3.1 Operator enrollment
 
-Each operator generates a unique signing key pair on the probe host. The initial protocol uses Ed25519 signatures. The private key remains under the operator's control and is never uploaded to ProxyRift.
+Each operator generates a fresh, campaign-scoped signing key pair on the probe host. A key pair must not be reused across campaigns. The initial protocol uses Ed25519 signatures. The private key remains under the operator's control and is never uploaded to ProxyRift.
 
 The operator submits the public key for manual enrollment. Enrollment records include the campaign scope, declared coarse network profile, approval state, creation date, expiry/review date, and revocation state. Public-key rotation requires a new enrollment record; a revoked key cannot submit future accepted results.
 
@@ -127,24 +127,23 @@ The default protocol does not collect public client IP addresses, GPS coordinate
 
 Self-declared metadata can support a clearly labeled exploratory report, but cannot alone justify a verified country/ISP support claim. Datacenter observations are reported separately and never counted as fixed/mobile consumer-network evidence.
 
-## 6. Result format and intake requirements
+## 6. Versioned regional result envelope and offline intake
 
-Each result bundle is canonical JSON with a detached Ed25519 operator signature. It includes:
+The first executable intake tranche uses a separate regional schema. It does not extend, rewrite, or merge into the general Observation V2 schema. The signed envelope remains self-contained so an operator signature can be rechecked after storage.
 
-- protocol, campaign, manifest, client, and result-schema versions;
-- manifest nonce, candidate-bundle digest, and operator key ID;
-- observation timestamp, coarse vantage attributes, provenance, and per-measurement IP family;
-- opaque candidate ID, stage, attempt ID, target ID, target-health state, and typed outcome;
-- measured latency/throughput/jitter/bytes/duration only where actually observed;
-- operator signature and a digest over the exact canonical payload.
+The v1 trust-policy file contains only public material and explicit policy: approved project Ed25519 public keys, enrolled operator Ed25519 public keys, campaign-scoped pseudonymous operator IDs, key validity/revocation windows, and exact target/test-profile ID allowlists. Public-key IDs are SHA-256 fingerprints of the raw 32-byte Ed25519 key. Private keys never appear in the policy file.
 
-Accepted outcomes preserve Observation V2 semantics: `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable`. Only direct, valid measurements from an enrolled operator may be considered regional direct-probe evidence. Synthetic fixtures, reused prechecks, derived selections, missing samples, and target-unavailable observations do not become proxy failures.
+The policy JSON uses `schema_version`, `approved_target_ids`, `approved_test_profile_ids`, `project_keys`, and `operators`. Each project-key entry contains `key_id`, unpadded URL-safe-base64 `public_key`, `valid_from`, `expires_at`, and optional `revoked_at`. Each operator entry contains a 64-character lowercase-hex campaign pseudonym in `operator_id`, `campaign_id`, `key_id`, `public_key`, the validity window, and optional revocation time. The operator key ID is the SHA-256 fingerprint of its raw 32-byte key. The policy file is local administrator-controlled trust configuration; it is not itself a remotely signed document. The offline v1 verifier consumes the preassigned campaign pseudonym from this policy; operator enrollment and pseudonym generation remain a manual administrator process. A fresh operator key pair is required for every campaign.
 
-The future intake service must verify the task signature, operator signature, enrollment/revocation state, manifest expiry, one-use nonce, candidate membership, target/profile allowlists, schema, size limits, timestamps, duplicate IDs, and replay status before ingestion. Invalid bundles are quarantined and are not merged into the signed Observation V2 corpus.
+A signed task envelope contains a canonical JSON task payload, project key ID, and detached Ed25519 signature. V1 canonical payloads are compact UTF-8 JSON serialized from the fixed schema field order; the verifier deserializes and reserializes the typed structure and requires byte-for-byte equality. Task and result signatures use distinct domain prefixes. Project-signing and operator-signing public keys must be different. The task payload binds the campaign, unique manifest ID, one-use 256-bit nonce, issue/expiry times, expected operator key, candidate-bundle digest, client version, and an explicit assignment for each opaque candidate ID. Each assignment binds one target ID, test-profile ID, and stage. Limits are enforced at verification: no more than 50 candidates, two concurrent checks, one attempt per candidate, 9 MiB per candidate, and 30 minutes per task. The payload cannot express arbitrary URLs, ports, methods, bodies, or executable instructions.
 
-The service must not log request bodies, candidate configurations, public client IP addresses, or signatures containing personal metadata. Because the transport layer may transiently observe a source IP, the intake hosting/logging configuration and provider retention terms must be reviewed before opening the endpoint. No GitHub token, repository write permission, central HMAC key, or broad API credential is given to an operator.
+A signed result envelope carries the signed task, operator key ID, canonical JSON result payload, and detached Ed25519 operator signature. The payload binds the campaign, manifest, nonce, task-payload digest, campaign-scoped operator pseudonym, operator key ID, client version, creation time, and exactly one typed measurement per assigned candidate. Each measurement has opaque candidate and record IDs, a unique attempt ID, the task-bound target/profile/stage, typed outcome and target-health values, a required per-measurement IPv4/IPv6 family, coarse vantage metadata with per-field provenance, and only the measurements actually observed.
 
-After verification, the collector maps the study-scoped operator pseudonym and coarse provenance into a versioned Observation V2 extension. The schema must be versioned before ingestion; the current schema must not be silently mutated. Per-operator signatures remain attached to the accepted evidence or to an immutable signed intake envelope so authenticity can be rechecked.
+The verifier rejects non-canonical JSON, unknown fields, unsupported schema versions, untrusted or expired signing keys, revoked operator keys, invalid signatures, expired or over-limit tasks, nonce or ID collisions, candidate/target/profile mismatches, timestamps outside the task window, invalid IP-family values, inconsistent outcome/target-health pairs, malformed provenance, non-finite or negative metrics, and resource-limit violations. A valid signature authenticates the submitter and payload; it does not independently prove a declared vantage. Country, region, and ASN values receive format checks only; v1 does not perform ISO subdivision membership checks, ASN ownership lookups, or independent vantage attestation. Only public-key fingerprints and campaign-scoped operator pseudonyms are used for operator linkage. Raw public IP addresses, GPS, exact addresses, proxy URIs, credentials, and client device identifiers are not part of this schema.
+
+The offline intake executable is deliberately not a network service. It accepts a local trust-policy JSON file, one signed bundle JSON file, and a regional JSONL store path. It verifies the bundle before accepting it. It does not fetch tasks, execute probes, open listeners, distribute candidate packages, or communicate with operators. Invalid input is rejected without modifying the accepted regional store; persistent quarantine for untrusted remote submissions belongs to a separately reviewed future service.
+
+The regional store is separate from Observation V2 and uses a dedicated local HMAC key supplied through `PROXYRIFT_REGIONAL_STORE_HMAC_KEY`. This key is independent from the Observation V2 HMAC key, project task-signing keys, and operator signing keys. Each stored row retains the original signed task and operator envelope and has a store-authenticated receipt timestamp. Store reads during append re-verify the store HMAC, task signature, operator signature, and receipt-time key validity. The store rejects duplicate campaign/manifest/nonce tuples and duplicate record IDs. It uses an atomic replacement under a file lock.
 
 ## 7. Cohort definitions and evidence thresholds
 
@@ -169,9 +168,11 @@ The thresholds are fixed before pilot results are inspected. Changing them requi
 
 The task package expires no later than 24 hours after issue. Operators delete decrypted candidate material immediately after completion or cancellation; persistent caching is prohibited. Incomplete or withdrawn tasks are not treated as failures.
 
-The proposed 14-day descriptive window cannot be supported by the current seven-day artifact retention and seven-day record-age policy alone. Before the pilot, implement a separately bounded regional evidence store with at least 30-day retention, explicit byte/record caps, append-time eviction warnings, signed backups, and deletion procedures. Capacity must be measured from pilot volume rather than assumed. Do not silently extend the existing general Observation V2 retention or weaken its caps to accommodate regional data.
+The regional result store keeps accepted receipts for 30 days, separately from the general Observation V2 seven-day store and artifact policy. The v1 offline store has independent limits of 10,000 signed bundles and 256 MiB. It removes only records older than the 30-day receipt-age window. When either volume cap is reached, the new bundle is rejected and an explicit warning is emitted; a recent accepted record is never silently evicted to make room. Store rows are HMAC-authenticated with the dedicated regional-store key and retain the original project and operator signatures. Store files are written atomically with restrictive owner-only permissions.
 
-The retained regional dataset contains only pseudonymous operator IDs, coarse vantage/provenance, opaque candidate IDs, target IDs, typed outcomes, and bounded measurements. Access is restricted to project maintainers who need it for validation. A documented deletion request removes the operator's future and retained campaign records where legally and technically possible while preserving an audit marker that does not identify the operator.
+The offline implementation has no remote backup or restore automation. Before a pilot, configure encrypted, access-controlled backups with integrity verification and a tested restore/deletion procedure. Key rotation must preserve the ability to verify retained rows or be accompanied by a controlled re-sealing/migration procedure. The local store key must be backed up separately from the Observation V2 HMAC key; neither key may be given to operators.
+
+The retained regional dataset contains only pseudonymous operator IDs, coarse vantage/provenance, opaque candidate IDs, target/profile IDs, typed outcomes, and bounded measurements. Access is restricted to project maintainers who need it for validation. A documented deletion request removes the operator's future and retained campaign records where legally and technically possible while preserving an audit marker that does not identify the operator. Invalid incoming bundles are not written to the accepted store; remote quarantine and operator notification are future-service requirements.
 
 ## 9. Onboarding, abuse handling, and incident response
 
@@ -191,11 +192,11 @@ No operator is treated as trusted solely because it enrolled. Rate limits, contr
 ## 10. Phase 6 implementation sequence and gates
 
 1. **Protocol baseline (this document):** define trust boundaries, consent, cryptographic separation, traffic allowlists, resource limits, metadata provenance, evidence thresholds, retention, and incident response.
-2. **Schema and intake:** introduce a versioned Observation V2 extension for study-scoped operator identity, provenance, and IP family; implement signature/manifest verification, replay prevention, deduplication, and quarantine tests.
-3. **Target and sandbox audit:** enumerate approved controlled targets, verify their health and request limits, implement client-side destination checks, and test that private/metadata destinations and arbitrary URLs are rejected.
-4. **Operator client:** ship a versioned, opt-in client with signed task verification, per-operator decryption/signing keys, strict resource caps, local stop control, and no automatic execution.
-5. **Controlled pilot:** enroll a small number of independent operators, use a small candidate cohort, inspect signed results and egress behavior, and verify opt-out/deletion.
-6. **Evidence accumulation:** only after the controlled pilot passes, run the pre-registered multi-operator cohort window and publish descriptive coverage with explicit denominators.
-7. **Regional model:** only after sufficient independent evidence exists, evaluate regional predictions with operator/ASN/candidate-disjoint holdouts and the existing Phase 4 standards.
+2. **Versioned envelope and offline intake — implemented on test, not accepted:** keep regional results separate from Observation V2; verify project-signed task manifests and operator-signed canonical result payloads; enforce enrolled-key validity/revocation, expiry, one-use nonce, candidate and target/profile binding, typed measurements, metadata provenance, and replay-resistant IDs; append only verified bundles to a separately HMAC-authenticated 30-day store. No HTTP endpoint, remote task distribution, client execution, or quarantine service is included.
+3. **Target and sandbox audit — not started:** enumerate approved controlled targets, verify their health and request limits, implement client-side destination checks, and test that private/metadata destinations and arbitrary URLs are rejected.
+4. **Operator client — not started:** ship a versioned, opt-in client with signed task verification, per-operator decryption/signing keys, strict resource caps, local stop control, and no automatic execution.
+5. **Controlled pilot — not started:** enroll a small number of independent operators, use a small candidate cohort, inspect signed results and egress behavior, and verify opt-out/deletion.
+6. **Evidence accumulation — not started:** only after the controlled pilot passes, run the pre-registered multi-operator cohort window and publish descriptive coverage with explicit denominators.
+7. **Regional model — not started:** only after sufficient independent evidence exists, evaluate regional predictions with operator/ASN/candidate-disjoint holdouts and the existing Phase 4 standards.
 
-**Phase 6 is not accepted** until independent operators have produced verifiable, safe, repeatable measurements and the required coverage, privacy, resource, and evidence gates pass. This design document alone is not evidence of regional reachability.
+The offline verifier/store is an implementation milestone, not proof of regional reachability. Phase 6 remains **IN PROGRESS / NOT ACCEPTED** until independent operators have produced verifiable, safe, repeatable measurements and the required coverage, privacy, resource, retention, backup, and evidence gates pass.

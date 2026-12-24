@@ -3,6 +3,7 @@ pub mod clash;
 pub mod light_training;
 pub mod ml_intelligence_v2;
 pub mod observation_v2;
+pub mod regional_intake;
 pub mod singbox;
 pub mod source_discovery;
 pub mod speed_ranking;
