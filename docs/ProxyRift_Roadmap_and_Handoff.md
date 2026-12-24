@@ -2671,3 +2671,30 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Audit the full validation-to-observation path before changing model thresholds or relaxing readiness requirements. A missing stage record is a producer/instrumentation gap; insufficient sample size remains insufficient evidence, not a reason to weaken the acceptance gate.
 - Continue collecting independently grouped candidate/source/endpoint/run evidence, proxy-specific negative labels with healthy target confirmation, and delayed Stability reconnects from separate workflow runs 25 minutes to 24 hours after a qualifying 9 MiB pass.
 - Keep every ML task shadow-only and out of ranking, selection, eligibility, quotas, validation, and publication until all Phase 4 dataset, holdout, calibration, baseline-lift, subgroup, regression, Stability, and policy-review gates pass.
+
+
+### 14.46 Phase 4 Light Observation V2 producer PR — 2026-12-25
+
+#### PR and branch isolation
+
+- Open PR: #388, `Capture real Light validation evidence for ML Intelligence V2`, from `phase4-ml-monitoring` into `main`: https://github.com/rekt0ro/ProxyRift/pull/388
+- Current reviewed head: signed commit `aeba2f8c039a6bc3bdfd8b66598b5afd8505a2c7`, GitHub verification `verified=true`, reason `valid`.
+- Exact PR changed paths: `src/bin/polish_light.rs`, `src/validator.rs`, and `src/singbox.rs`. No `docs/`, subscription/state, workflow, or configuration files are part of the PR.
+- CI run `51684544557` on the exact signed PR head completed successfully. The validate job passed `cargo fmt --all -- --check`, `cargo test --release --all-targets`, `cargo clippy --release --all-targets -- -D warnings`, Python/Ruby/source/workflow checks, consumer export validation, publisher retry and branch-isolation tests, Light learning-state-only publishing tests, whitespace, and clean-worktree checks.
+- CodeQL run `51684544483` on the same head: Python, Ruby, and Actions analysis completed successfully; Rust analysis was still running at this checkpoint. Re-verify its final conclusion before treating the full security-analysis suite as complete.
+- PR remains OPEN and unmerged. Do not merge it automatically. Keep `phase4-ml-monitoring` until the owner merges PR #388; only after the merge, delete that implementation branch as requested.
+- `main` remained at `edc239b4335f6f33e64a4a4ac43ea06cbf200fcf`; `test` remained at `46305a76f9ff1312638be8ac0e9199b5132d63de` when checked. No direct writes were made to either branch. The handoff remains exclusively on `test`.
+
+#### Implementation and safety boundary
+
+- The PR adds the missing Light Observation V2 producer path: real Light precheck, a bounded independent strict shadow sample, 1 MiB Stability, 9 MiB sustained-stream evidence with measured byte counts, and delayed cross-run reconnect records. It uses the existing HMAC-scoped Observation V2 store and source/candidate provenance.
+- Sample budgets and time windows are bounded. The delayed Stability follow-up uses a distinct logical run suffix normalized to its physical workflow run so it cannot create holdout leakage.
+- Incomplete measurements and ambiguous failures remain `Unknown`; independently confirmed target outages remain `TargetUnavailable`. The summary-only strict API does not manufacture negative labels.
+- The branch was adjusted to the production `main` SpeedRanking API: speed-prior availability uses `SpeedRankingScores::trained()`, not the test-only `has_candidate_history()` method.
+- No ML score influences production ranking, selection, eligibility, quotas, validation, or publication. No hard validation rule or acceptance threshold is relaxed.
+
+#### Phase status and next action
+
+- This PR corrects the missing Light evidence producer; it does not by itself satisfy Phase 4 acceptance. Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass.
+- Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
+- Next: verify the final CodeQL Rust result for the exact signed PR head, keep the PR unmerged pending owner review, and after owner merge delete `phase4-ml-monitoring`. Continue handoff edits only on `test`.
