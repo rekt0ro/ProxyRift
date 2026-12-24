@@ -32,6 +32,36 @@ abort "Update Configs must not expose the observation-only dispatch mode" if
   workflow_source.include?("observation_only")
 abort "Update Configs must have one normal collection path" if
   jobs.key?("observe") || jobs.key?("runner-vantage")
+
+abort "Runner placement evidence must be a non-publishing test-only follow-up to normal collection" unless
+  jobs.key?("runner-placement-evidence") &&
+    jobs.fetch("runner-placement-evidence")["if"] == "${{ github.ref == 'refs/heads/test' && needs.collect.result == 'success' }}" &&
+    jobs.fetch("runner-placement-evidence")["continue-on-error"] == true &&
+    jobs.fetch("runner-placement-evidence")["needs"] == ["collect"] &&
+    jobs.fetch("runner-placement-evidence").dig("permissions", "actions") == "read" &&
+    jobs.fetch("runner-placement-evidence").dig("permissions", "contents") == "read"
+
+runner_steps = jobs.fetch("runner-placement-evidence").fetch("steps")
+runner_collector = runner_steps.find { |step| step["name"] == "Collect runner placement from the exact Update Configs job" }
+runner_upload = runner_steps.find { |step| step["name"] == "Upload runner placement evidence" }
+abort "Runner placement collection must bind the run, attempt, source SHA, branch, and GitHub-hosted environment" unless
+  runner_collector &&
+    runner_collector.fetch("run", "").include?("scripts/update/collect_runner_vantage.py") &&
+    runner_collector.dig("env", "GITHUB_RUN_ID") == "${{ github.run_id }}" &&
+    runner_collector.dig("env", "GITHUB_RUN_ATTEMPT") == "${{ github.run_attempt }}" &&
+    runner_collector.dig("env", "GITHUB_SHA") == "${{ github.sha }}" &&
+    runner_collector.dig("env", "GITHUB_REF_NAME") == "${{ github.ref_name }}" &&
+    runner_collector.dig("env", "RUNNER_ENVIRONMENT") == "${{ runner.environment }}" &&
+    runner_collector.dig("env", "GH_TOKEN") == "${{ github.token }}"
+
+abort "Runner placement evidence must be uploaded with bounded retention" unless
+  runner_upload &&
+    runner_upload["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" &&
+    runner_upload.dig("with", "name") == "runner-vantage-${{ github.run_id }}-${{ github.run_attempt }}" &&
+    runner_upload.dig("with", "path") == "/tmp/proxyrift/runner-vantage.json" &&
+    runner_upload.dig("with", "if-no-files-found") == "error" &&
+    runner_upload.dig("with", "retention-days").to_s == "30"
+
 abort "Normal collection must not be gated by an observation-only input" if
   collect.key?("if")
 abort "Cache cleanup and final status must always run after collection" unless

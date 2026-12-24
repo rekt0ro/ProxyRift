@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 API_ROOT = "https://api.github.com"
 API_VERSION = "2022-11-28"
-SOURCE_JOB_NAME = "Observation-only Capture"
+SOURCE_JOB_NAME = "Collect & Validate"
 MAX_API_BYTES = 2 * 1024 * 1024
 MAX_LOG_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_LOG_ENTRY_BYTES = 2 * 1024 * 1024
@@ -201,6 +201,8 @@ def collect_runner_metadata(environ: dict[str, str] | None = None) -> dict[str, 
     env = os.environ if environ is None else environ
     if env.get("RUNNER_ENVIRONMENT") != "github-hosted":
         return _unavailable_document(env, "collector_not_github_hosted")
+    if env.get("GITHUB_REF_NAME") != "test":
+        return _unavailable_document(env, "collector_not_test_branch")
     token = env.get("GH_TOKEN", "")
     repository = env.get("GITHUB_REPOSITORY", "")
     run_id = env.get("GITHUB_RUN_ID", "")
@@ -214,51 +216,69 @@ def collect_runner_metadata(environ: dict[str, str] | None = None) -> dict[str, 
         or not re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha)
     ):
         return _unavailable_document(env, "missing_or_invalid_run_context")
+    attempt_url = f"{API_ROOT}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}"
     try:
-        jobs_url = f"{API_ROOT}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page=1"
+        attempt_payload = _github_json(attempt_url, token)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError):
+        return _unavailable_document(env, "run_attempt_unavailable")
+    if attempt_payload.get("head_branch") != "test":
+        return _unavailable_document(env, "source_run_branch_mismatch")
+    if str(attempt_payload.get("run_attempt", "")) != attempt:
+        return _unavailable_document(env, "source_run_attempt_mismatch")
+    if str(attempt_payload.get("head_sha", "")).lower() != commit_sha.lower():
+        return _unavailable_document(env, "source_run_sha_mismatch")
+
+    jobs_url = f"{API_ROOT}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page=1"
+    try:
         jobs_payload = _github_json(jobs_url, token)
-        jobs = jobs_payload.get("jobs")
-        if not isinstance(jobs, list):
-            return _unavailable_document(env, "job_list_unavailable")
-        source_job = next(
-            (
-                job for job in jobs
-                if isinstance(job, dict)
-                and job.get("name") == SOURCE_JOB_NAME
-                and (job.get("run_attempt") is None or str(job.get("run_attempt")) == attempt)
-                and (job.get("head_sha") is None or str(job.get("head_sha")).lower() == commit_sha.lower())
-                and job.get("status") == "completed"
-                and job.get("conclusion") == "success"
-                and isinstance(job.get("id"), int)
-            ),
-            None,
-        )
-        if source_job is None:
-            return _unavailable_document(env, "source_job_not_found")
-        job_id = source_job["id"]
-        logs_url = f"{API_ROOT}/repos/{repository}/actions/jobs/{job_id}/logs"
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError):
+        return _unavailable_document(env, "job_list_unavailable")
+    jobs = jobs_payload.get("jobs")
+    if not isinstance(jobs, list):
+        return _unavailable_document(env, "job_list_unavailable")
+    source_job = next(
+        (
+            job for job in jobs
+            if isinstance(job, dict)
+            and job.get("name") == SOURCE_JOB_NAME
+            and (job.get("run_attempt") is None or str(job.get("run_attempt")) == attempt)
+            and str(job.get("head_sha", "")).lower() == commit_sha.lower()
+            and job.get("status") == "completed"
+            and job.get("conclusion") == "success"
+            and isinstance(job.get("id"), int)
+        ),
+        None,
+    )
+    if source_job is None:
+        return _unavailable_document(env, "source_job_not_found")
+    job_id = source_job["id"]
+    logs_url = f"{API_ROOT}/repos/{repository}/actions/jobs/{job_id}/logs"
+    try:
         archive = _download_job_logs(logs_url, token)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError):
+        return _unavailable_document(env, "job_log_download_unavailable", job_id)
+    try:
         metadata = parse_runner_metadata(_log_texts(archive))
-        if metadata is None:
-            return _unavailable_document(env, "runner_metadata_not_found", job_id)
-        return {
-            "schema_version": 1,
-            "status": "observed",
-            "reason": None,
-            "provenance": "github_actions_runner_image_provisioner_log",
-            "workflow_run_id": int(run_id),
-            "run_attempt": int(attempt),
-            "source_commit_sha": commit_sha.lower(),
-            "source_job_id": job_id,
-            "source_job_name": SOURCE_JOB_NAME,
-            "cloud": metadata["cloud"],
-            "region": metadata["region"],
-            "runner_image": metadata["image"] or None,
-            "runner_image_version": metadata["image_version"] or None,
-            "collected_at_utc": datetime.now(timezone.utc).isoformat(),
-        }
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, zipfile.BadZipFile, RuntimeError):
-        return _unavailable_document(env, "github_job_log_unavailable")
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+        return _unavailable_document(env, "job_log_archive_invalid", job_id)
+    if metadata is None:
+        return _unavailable_document(env, "runner_metadata_not_found", job_id)
+    return {
+        "schema_version": 1,
+        "status": "observed",
+        "reason": None,
+        "provenance": "github_actions_runner_image_provisioner_log",
+        "workflow_run_id": int(run_id),
+        "run_attempt": int(attempt),
+        "source_commit_sha": commit_sha.lower(),
+        "source_job_id": job_id,
+        "source_job_name": SOURCE_JOB_NAME,
+        "cloud": metadata["cloud"],
+        "region": metadata["region"],
+        "runner_image": metadata["image"] or None,
+        "runner_image_version": metadata["image_version"] or None,
+        "collected_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def main() -> int:

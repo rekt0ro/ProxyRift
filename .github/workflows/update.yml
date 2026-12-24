@@ -436,6 +436,52 @@ jobs:
           github_token: ${{ github.token }}
           github_repository: ${{ github.repository }}
 
+  runner-placement-evidence:
+    if: ${{ github.ref == 'refs/heads/test' && needs.collect.result == 'success' }}
+    continue-on-error: true
+    needs:
+      - collect
+    name: "Capture GitHub-hosted runner placement"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          show-progress: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: .python-version
+
+      - name: Collect runner placement from the exact Update Configs job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          echo "::group::GitHub-hosted runner placement evidence"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/collect_runner_vantage.py /tmp/proxyrift/runner-vantage.json
+
+      - name: Upload runner placement evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-vantage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/proxyrift/runner-vantage.json
+          if-no-files-found: error
+          retention-days: 30
+
   cleanup:
     if: ${{ always() }}
     name: "Cleanup Caches"

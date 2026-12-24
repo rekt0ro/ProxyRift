@@ -19,6 +19,7 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
             "GITHUB_RUN_ID": "51584507978",
             "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_SHA": "a" * 40,
+            "GITHUB_REF_NAME": "test",
             "RUNNER_ENVIRONMENT": "github-hosted",
         }
         self.provisioner_log = "\n".join(
@@ -76,13 +77,25 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
             collector._log_texts(archive)
 
     def test_collector_binds_exact_run_attempt_job_and_sha(self) -> None:
+        run_attempt = {
+            "head_branch": "test",
+            "head_sha": "a" * 40,
+            "run_attempt": 1,
+        }
         jobs = {
             "jobs": [
-                {"id": 100, "name": collector.SOURCE_JOB_NAME, "status": "completed", "conclusion": "success"}
+                {
+                    "id": 100,
+                    "name": collector.SOURCE_JOB_NAME,
+                    "head_sha": "a" * 40,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                }
             ]
         }
         archive = self.archive({"1_Set up job.txt": self.provisioner_log})
-        with patch.object(collector, "_github_json", return_value=jobs) as api:
+        with patch.object(collector, "_github_json", side_effect=[run_attempt, jobs]) as api:
             with patch.object(collector, "_download_job_logs", return_value=archive) as download:
                 result = collector.collect_runner_metadata(self.environment)
         self.assertEqual(result["status"], "observed")
@@ -90,28 +103,72 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
         self.assertEqual(result["run_attempt"], 1)
         self.assertEqual(result["source_job_id"], 100)
         self.assertEqual(result["source_commit_sha"], "a" * 40)
+        self.assertEqual(result["source_job_name"], "Collect & Validate")
         self.assertEqual(result["cloud"], "Azure")
         self.assertEqual(result["region"], "southcentralus")
         self.assertEqual(result["runner_image"], "ubuntu-26.04")
-        self.assertEqual(api.call_count, 1)
+        self.assertEqual(api.call_count, 2)
+        self.assertTrue(api.call_args_list[0].args[0].endswith("/actions/runs/51584507978/attempts/1"))
         self.assertTrue(
-            api.call_args.args[0].endswith(
+            api.call_args_list[1].args[0].endswith(
                 "/actions/runs/51584507978/attempts/1/jobs?per_page=100&page=1"
             )
         )
         self.assertTrue(download.call_args.args[0].endswith("/actions/jobs/100/logs"))
 
+    def test_collector_rejects_non_test_branch(self) -> None:
+        environment = dict(self.environment, GITHUB_REF_NAME="main")
+        with patch.object(collector, "_github_json") as api:
+            result = collector.collect_runner_metadata(environment)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["reason"], "collector_not_test_branch")
+        api.assert_not_called()
+
+    def test_collector_rejects_run_sha_mismatch(self) -> None:
+        run_attempt = {"head_branch": "test", "head_sha": "b" * 40, "run_attempt": 1}
+        with patch.object(collector, "_github_json", return_value=run_attempt) as api:
+            result = collector.collect_runner_metadata(self.environment)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["reason"], "source_run_sha_mismatch")
+        self.assertEqual(api.call_count, 1)
+
+    def test_collector_rejects_source_job_sha_mismatch(self) -> None:
+        run_attempt = {"head_branch": "test", "head_sha": "a" * 40, "run_attempt": 1}
+        jobs = {
+            "jobs": [
+                {
+                    "id": 100,
+                    "name": collector.SOURCE_JOB_NAME,
+                    "head_sha": "b" * 40,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+            ]
+        }
+        with patch.object(collector, "_github_json", side_effect=[run_attempt, jobs]):
+            with patch.object(collector, "_download_job_logs") as download:
+                result = collector.collect_runner_metadata(self.environment)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["reason"], "source_job_not_found")
+        download.assert_not_called()
+
     def test_missing_metadata_is_unavailable_without_guessing(self) -> None:
         archive = self.archive({"1_Set up job.txt": "runner setup log without placement"})
-        with patch.object(
-            collector,
-            "_github_json",
-            return_value={
-                "jobs": [
-                    {"id": 100, "name": collector.SOURCE_JOB_NAME, "status": "completed", "conclusion": "success"}
-                ]
-            },
-        ):
+        run_attempt = {"head_branch": "test", "head_sha": "a" * 40, "run_attempt": 1}
+        jobs = {
+            "jobs": [
+                {
+                    "id": 100,
+                    "name": collector.SOURCE_JOB_NAME,
+                    "head_sha": "a" * 40,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+            ]
+        }
+        with patch.object(collector, "_github_json", side_effect=[run_attempt, jobs]):
             with patch.object(collector, "_download_job_logs", return_value=archive):
                 result = collector.collect_runner_metadata(self.environment)
         self.assertEqual(result["status"], "unavailable")
@@ -126,10 +183,24 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
         self.assertEqual(result["reason"], "collector_not_github_hosted")
 
     def test_archive_download_errors_produce_unavailable_metadata(self) -> None:
-        with patch.object(collector, "_github_json", side_effect=OSError("private diagnostic detail")):
-            result = collector.collect_runner_metadata(self.environment)
+        run_attempt = {"head_branch": "test", "head_sha": "a" * 40, "run_attempt": 1}
+        jobs = {
+            "jobs": [
+                {
+                    "id": 100,
+                    "name": collector.SOURCE_JOB_NAME,
+                    "head_sha": "a" * 40,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+            ]
+        }
+        with patch.object(collector, "_github_json", side_effect=[run_attempt, jobs]):
+            with patch.object(collector, "_download_job_logs", side_effect=OSError("private diagnostic detail")):
+                result = collector.collect_runner_metadata(self.environment)
         self.assertEqual(result["status"], "unavailable")
-        self.assertEqual(result["reason"], "github_job_log_unavailable")
+        self.assertEqual(result["reason"], "job_log_download_unavailable")
         self.assertNotIn("private diagnostic detail", json.dumps(result))
 
     def test_output_is_small_json_and_created_without_local_state(self) -> None:
