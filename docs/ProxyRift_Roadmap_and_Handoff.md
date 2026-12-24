@@ -2232,3 +2232,49 @@ Both read-only E2E runs used the same implementation tree (the signed tree at `7
 - The `docs/` directory exists on `test` solely to hold this temporary handoff. Keep the entire directory out of `main` and exclude it from every promotion commit. Once Phase 8 and all nine phase gates are independently accepted and the final report is recorded, delete the handoff and remove the now-empty `docs/` directory from `test` in the separate cleanup commit required by Section 14.5.
 
 **Handoff decision:** The hourly production cadence is confirmed and remains unchanged. The time-aware Stability code is CI-verified on `test`, but live evidence on the new implementation remains outstanding. The handoff is maintained only under `docs/` on `test`; neither it nor the directory may reach `main`. Roadmap maintenance for this checkpoint is complete, while the project's phase gates remain exactly as recorded in Section 14.4.
+
+### 14.33 First overnight time-aware Observation V2 capture — 2026-12-24
+
+#### Scheduled run completion
+
+- After the user enabled the separate cron-job.org job with `35 * * * *` in `Asia/Tehran`, eight hourly `workflow_dispatch` runs were observed on branch `test`, starting from 03:35 through 10:35 Tehran time. All eight runs completed successfully:
+  - [51469553535](https://github.com/rekt0ro/ProxyRift/actions/runs/51469553535) — 03:35
+  - [51479036340](https://github.com/rekt0ro/ProxyRift/actions/runs/51479036340) — 04:35
+  - [51488197514](https://github.com/rekt0ro/ProxyRift/actions/runs/51488197514) — 05:35
+  - [51497162794](https://github.com/rekt0ro/ProxyRift/actions/runs/51497162794) — 06:35
+  - [51505936738](https://github.com/rekt0ro/ProxyRift/actions/runs/51505936738) — 07:35
+  - [51514526610](https://github.com/rekt0ro/ProxyRift/actions/runs/51514526610) — 08:35
+  - [51523297424](https://github.com/rekt0ro/ProxyRift/actions/runs/51523297424) — 09:35
+  - [51532464599](https://github.com/rekt0ro/ProxyRift/actions/runs/51532464599) — 10:35
+- For every run, the `Observation-only Capture` job completed successfully, including HMAC-key verification, same-branch signed-history restore, delayed Stability follow-ups, signed-observation verification, and artifact upload. Each run uploaded both an `observation-v2-*` artifact and an `ml-intelligence-v2-*` report artifact.
+- The ordinary `Collect & Validate`, `Cleanup Caches`, and `Complete Update Configs Status` jobs were skipped in these observation-only runs. No production subscription output or publication path was run.
+- All eight reports recorded code SHA `2077d9421a21fac186c125ca4572262c347ed3ab`, the signed `test` HEAD at the time of this audit. The newest run began at 07:05:06 UTC (10:35:06 Tehran) and completed at 07:29:14 UTC (10:59:14 Tehran).
+
+#### Stability evidence trend
+
+The report artifacts show the following cumulative eligible direct reconnect-pair counts as each hourly run evaluated the restored signed history:
+
+| Run | Eligible pairs | Positive | Negative | Candidates | Sources | Runs |
+|---|---:|---:|---:|---:|---:|---:|
+| 51469553535 | 48 | 48 | 0 | 47 | 14 | 7 |
+| 51479036340 | 70 | 70 | 0 | 69 | 18 | 8 |
+| 51488197514 | 91 | 91 | 0 | 88 | 24 | 8 |
+| 51497162794 | 113 | 113 | 0 | 110 | 31 | 9 |
+| 51505936738 | 134 | 134 | 0 | 129 | 30 | 9 |
+| 51514526610 | 152 | 151 | 1 | 146 | 31 | 10 |
+| 51523297424 | 165 | 163 | 2 | 156 | 34 | 11 |
+| 51532464599 | 174 | 173 | 1 | 163 | 36 | 12 |
+
+- In the latest report [51532464599](https://github.com/rekt0ro/ProxyRift/actions/runs/51532464599), the evaluator loaded 60,000 verified Observation V2 records, including 23,701 direct-probe records and 36,299 non-direct/unspecified records. The Stability task accepted 174 direct reconnect pairs across 163 candidates, 36 sources, and 12 runs.
+- The latest dataset remains heavily positive-skewed: 173 positive and 1 negative. Its chronological candidate-group split contains zero train, zero calibration, and zero test rows. The Stability model is null; all holdout and baseline comparison metrics are null; its status remains `not_ready` and the overall stability status remains `not_ready_waiting_for_cross_run_followups`.
+- The regional model remains deferred because the observed corpus has zero opt-in vantage records and no distinct country, region, or network-type coverage. The report still marks Phase 4 acceptance as `not_accepted_requires_representative_live_evidence`.
+- Pair counts rose from 48 to 174 across the eight reports, but this is not evidence of model readiness. Some negative labels have appeared, but one or two negatives are far too few to establish robust discrimination or calibration. Do not infer model quality from a high positive pass rate.
+
+#### Decision and next steps
+
+- The time-aware cross-run follow-up mechanism is now confirmed to execute successfully on the user's hourly observation schedule and to restore/reuse signed history across runs. This validates the collection and follow-up lifecycle for these eight runs, not the model's predictive performance.
+- Keep ML Intelligence V2 in `shadow_only`. It must not affect ranking, eligibility, quotas, validation, or publication. Do not mark Phase 4 accepted.
+- Continue collecting hourly observations. Prioritize independent negative reconnect evidence, more candidates and sources, adequate chronological candidate-group holdouts, label maturity, and sufficient subgroup coverage. Keep skipped/unavailable runs out of the failure-label denominator.
+- Phase status remains governed by Section 14.4; this overnight cohort does not satisfy the Phase 1 acceptance gate by itself and does not authorize skipping Phase 1 or beginning a dependent phase.
+
+**Handoff decision:** Eight of eight scheduled test-only observation runs completed successfully, each with signed Observation V2 history and an ML report artifact. The latest report contains 174 eligible Stability pairs (173 positive, 1 negative), but no usable train/calibration/test split and no fitted Stability model. Keep shadow-only collection running; Phase 4 remains unaccepted and production remains untouched.
