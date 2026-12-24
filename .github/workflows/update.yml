@@ -405,7 +405,7 @@ jobs:
               summary.write(f"- Phase 4 status: {report.get('phase4_acceptance_status', 'unknown')}\n")
               summary.write(f"- Classifiers ready: {ready_classifiers}\n")
               summary.write(f"- Regressors ready: {ready_regressors}\n")
-              summary.write("- Production comparison baseline: native Rust ridge speed regression with chronological unseen-candidate holdout promotion; ML Intelligence V2 models remain shadow-only and do not change production ranking or publication.\n")
+              summary.write("- Production comparison baseline: SpeedRankingScores native Rust ridge speed regression with chronological unseen-candidate holdout promotion; ML Intelligence V2 models remain shadow-only and does not change ranking or publication.\\n")
               summary.write("- Model readiness is informational; this step never gates the production update.\n")
           PY
 
