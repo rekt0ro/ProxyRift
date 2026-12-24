@@ -279,8 +279,12 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         fresh_actual = f"{int(metrics['published_from_fresh_families']) / int(metrics['published']) * 100:.1f}%"
 
     light_report = read_json(tmp_dir / "light-validation-report.json")
-    light_configurations = light_report.get("configurations", []) if isinstance(light_report, dict) else []
-    required_download_bytes = light_report.get("required_download_bytes") if isinstance(light_report, dict) else None
+    light_evidence_available = (
+        isinstance(light_report, dict)
+        and isinstance(light_report.get("configurations"), list)
+    )
+    light_configurations = light_report.get("configurations", []) if light_evidence_available else []
+    required_download_bytes = light_report.get("required_download_bytes") if light_evidence_available else None
     validated_light_count = 0
     if isinstance(light_configurations, list):
         for config in light_configurations:
@@ -305,9 +309,9 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
         stats_published_count = int(metrics["published"])
     except ValueError:
         stats_published_count = -1
-    light_evidence_count = len(light_configurations) if isinstance(light_configurations, list) else -1
+    light_evidence_count = len(light_configurations) if light_evidence_available else -1
     light_evidence_consistent = (
-        light_evidence_count >= 0
+        light_evidence_available
         and light_count == stats_published_count == light_evidence_count
         and validated_light_count == light_evidence_count
         and required_download_bytes == 10_485_760
@@ -402,12 +406,14 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     else:
         capacity_used = f"{light_count:,} configs · cap unavailable"
 
-    if light_evidence_consistent:
+    if light != "success":
+        light_quality = f"Light validation {stage_status(light).lower()}; current output may be retained from the previous run"
+    elif light_evidence_consistent:
         light_quality = (
             f"{format_count(light_count)} / {format_count(light_evidence_count)} published configs passed "
             "sing-box 10 MiB validation"
         )
-    elif light_evidence_count >= 0:
+    elif light_evidence_available:
         light_quality = (
             "⚠ Validation evidence mismatch — "
             f"subscription: {format_count(light_count)}, stats: {format_count(stats_published_count)}, "
