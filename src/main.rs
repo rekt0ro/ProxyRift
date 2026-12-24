@@ -54,7 +54,7 @@ const MAX_QUIC_TARGET_CONCURRENCY: usize = 8;
 const MAX_WIREGUARD_ADDRESS_CONCURRENCY: usize = 4;
 
 const TCP_TIMEOUT_SECS: u64 = 3;
-const MAX_BASE64_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
@@ -4156,11 +4156,12 @@ mod tests {
     #[test]
     fn decodes_large_single_line_base64_sources() {
         let payload = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls\n"
-            .repeat(300);
+            .repeat(60_000);
 
         let encoded = STANDARD.encode(payload.as_bytes());
 
-        assert!(encoded.len() > 8192);
+        assert!(encoded.len() > 4 * 1024 * 1024);
+        assert!(encoded.len() <= super::MAX_BASE64_BYTES);
         assert_eq!(decode_base64_variants(&encoded), vec![payload]);
     }
 
