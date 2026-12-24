@@ -23,19 +23,20 @@ class RunnerPlacementCollectorTests(unittest.TestCase):
         }
         self.provisioner_log = "\n".join(
             [
-                "Region: fake-outside-group",
-                "##[group]Runner Image Provisioner",
-                "Region: southcentralus",
-                "Cloud: Azure",
-                "##[endgroup]",
-                "##[group]Operating System",
-                "Region: wrong-group",
-                "Cloud: WrongCloud",
-                "##[endgroup]",
-                "##[group]Runner Image",
-                "Image: ubuntu-26.04",
-                "Version: 20261214.36.1",
-                "##[endgroup]",
+                "2026-12-24T12:25:16.3199474Z Region: fake-outside-group",
+                "2026-12-24T12:25:16.3227460Z ##[group]Runner Image Provisioner",
+                "2026-12-24T12:25:16.3229058Z Hosted Compute Agent",
+                "2026-12-24T12:25:16.3230093Z Version: 20261207.648",
+                "2026-12-24T12:25:16.3235804Z Region: southcentralus",
+                "2026-12-24T12:25:16.3236947Z Cloud: Azure",
+                "2026-12-24T12:25:16.3237988Z ##[endgroup]",
+                "2026-12-24T12:25:16.3240469Z ##[group]Operating System",
+                "2026-12-24T12:25:16.3244629Z ##[endgroup]",
+                "2026-12-24T12:25:16.3245909Z ##[group]Runner Image",
+                "2026-12-24T12:25:16.3246969Z Image: ubuntu-26.04",
+                "2026-12-24T12:25:16.3248193Z Version: 20261214.36.1",
+                "2026-12-24T12:25:16.3253489Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36",
+                "2026-12-24T12:25:16.3255261Z ##[endgroup]",
             ]
         )
 

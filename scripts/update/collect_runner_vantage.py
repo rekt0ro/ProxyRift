@@ -21,6 +21,7 @@ MAX_LOG_ENTRY_BYTES = 2 * 1024 * 1024
 MAX_EXTRACTED_LOG_BYTES = 8 * 1024 * 1024
 MAX_LOG_ENTRIES = 100
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+LOG_TIMESTAMP_PATTERN = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*")
 REGION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 IMAGE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 VERSION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
@@ -123,6 +124,7 @@ def _group_fields(contents: str, group_name: str) -> dict[str, str]:
     values: dict[str, str] = {}
     marker = re.compile(r"##\[group\]([^\r\n]+)")
     for line in contents.splitlines():
+        line = LOG_TIMESTAMP_PATTERN.sub("", line, count=1)
         group_match = marker.search(line)
         if group_match:
             active = group_match.group(1).strip().casefold() == group_name.casefold()
