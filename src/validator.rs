@@ -1982,8 +1982,7 @@ fn parse_vmess(config: &str) -> Result<Value, String> {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "auto".to_string()),
     });
-    if let Some(experiments) =
-        json_text(value.get("experiments")).filter(|value| !value.is_empty())
+    if let Some(experiments) = json_text(value.get("experiments")).filter(|value| !value.is_empty())
     {
         settings["experiments"] = json!(experiments);
     }
@@ -6149,14 +6148,8 @@ mod tests {
         let pinned = pin_xray_entries(&entries, &mut cache).await;
 
         assert_eq!(pinned.len(), entries.len());
-        assert_eq!(
-            pinned[0].1["settings"]["address"],
-            ip.to_string()
-        );
-        assert_eq!(
-            pinned[1].1["settings"]["address"],
-            ip.to_string()
-        );
+        assert_eq!(pinned[0].1["settings"]["address"], ip.to_string());
+        assert_eq!(pinned[1].1["settings"]["address"], ip.to_string());
     }
 
     #[tokio::test]
@@ -6464,10 +6457,7 @@ mod tests {
     fn vless_percent_encoded_username_is_decoded() {
         let config = "vless://user%40name@example.com:443?security=tls&sni=edge.example";
         let parsed = parse_config(config).expect("VLESS should parse");
-        assert_eq!(
-            parsed["settings"]["id"],
-            "user@name"
-        );
+        assert_eq!(parsed["settings"]["id"], "user@name");
         assert_eq!(
             parsed["streamSettings"]["tlsSettings"]["serverName"],
             "edge.example"
@@ -7761,10 +7751,7 @@ mod tests {
             "vless://00000000-0000-0000-0000-000000000001@example.com:443?flow=XTLS-RPRX-VISION";
         assert_eq!(cheap_compatibility_rejection_reason(vless), None);
         let parsed = parse_config(vless).expect("case-insensitive VLESS flow should parse");
-        assert_eq!(
-            parsed["settings"]["flow"],
-            "xtls-rprx-vision"
-        );
+        assert_eq!(parsed["settings"]["flow"], "xtls-rprx-vision");
 
         let trojan = "trojan://secret@example.com:443?security=tls&flow=legacy-flow";
         assert_eq!(cheap_compatibility_rejection_reason(trojan), None);
@@ -8243,10 +8230,7 @@ mod tests {
         )
         .expect("supported VLESS flow should be preserved");
 
-        assert_eq!(
-            parsed["settings"]["flow"],
-            "xtls-rprx-vision"
-        );
+        assert_eq!(parsed["settings"]["flow"], "xtls-rprx-vision");
     }
 
     #[test]
@@ -8256,7 +8240,10 @@ mod tests {
         )
         .expect("VLESS should parse");
         assert_eq!(vless["settings"]["address"], "example.com");
-        assert_eq!(vless["settings"]["id"], "00000000-0000-0000-0000-000000000001");
+        assert_eq!(
+            vless["settings"]["id"],
+            "00000000-0000-0000-0000-000000000001"
+        );
         assert_eq!(vless["settings"]["encryption"], "none");
         assert_eq!(vless["settings"]["flow"], "xtls-rprx-vision");
 
@@ -8268,11 +8255,16 @@ mod tests {
             "scy": "auto",
             "experiments": "enabled",
         });
-        let vmess =
-            parse_config(&format!("vmess://{}", STANDARD.encode(vmess_payload.to_string())))
-                .expect("VMess should parse");
+        let vmess = parse_config(&format!(
+            "vmess://{}",
+            STANDARD.encode(vmess_payload.to_string())
+        ))
+        .expect("VMess should parse");
         assert_eq!(vmess["settings"]["address"], "example.com");
-        assert_eq!(vmess["settings"]["id"], "00000000-0000-0000-0000-000000000002");
+        assert_eq!(
+            vmess["settings"]["id"],
+            "00000000-0000-0000-0000-000000000002"
+        );
         assert_eq!(vmess["settings"]["security"], "auto");
         assert_eq!(vmess["settings"]["experiments"], "enabled");
 
@@ -8290,8 +8282,8 @@ mod tests {
         assert_eq!(http["settings"]["user"], "user");
         assert_eq!(http["settings"]["pass"], "secret");
 
-        let socks = parse_config("socks5://user:secret@example.com:1080")
-            .expect("SOCKS should parse");
+        let socks =
+            parse_config("socks5://user:secret@example.com:1080").expect("SOCKS should parse");
         assert_eq!(socks["settings"]["user"], "user");
         assert_eq!(socks["settings"]["pass"], "secret");
 
@@ -8307,5 +8299,4 @@ mod tests {
             assert!(config["settings"].get("servers").is_none(), "{protocol}");
         }
     }
-
 }
