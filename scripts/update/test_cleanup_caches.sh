@@ -15,8 +15,8 @@ chmod +x "$tmp/bin/gh"
 if ! output="$(
   cd "$repo_root"
   PATH="$tmp/bin:$PATH" \
-  CLEANUP_GH_LOG="$tmp/gh.log" \
-  GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" \
+  CLEANUP_GH_LOG="$tmp/missing.log" \
+  GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" GITHUB_REF_NAME="main" \
   RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" \
   RUST_TOOLCHAIN_KEY="" REGISTRY_KEY="" BUILD_KEY="" XRAY_KEY="" SINGBOX_KEY="" MIHOMO_KEY="" \
   bash scripts/update/cleanup_caches.sh 2>&1
@@ -27,33 +27,26 @@ if ! output="$(
 fi
 
 skipped="$(grep -Foc '[WARN] Skipping obsolete-cache cleanup' <<< "$output" || true)"
-if [[ "$skipped" -ne 7 ]]; then
+if [[ "$skipped" -ne 7 || -e "$tmp/missing.log" ]]; then
   printf '%s\n' "$output" >&2
-  echo "[ERROR] Expected all seven cache prefixes to be safely skipped." >&2
+  echo "[ERROR] Expected seven safe skips and no GitHub cache operation." >&2
   exit 1
 fi
-if [[ -e "$tmp/gh.log" ]]; then
-  cat "$tmp/gh.log" >&2
-  echo "[ERROR] Cache cleanup called GitHub despite missing current keys." >&2
-  exit 1
-fi
-
-echo "[OK] Cache cleanup safely skips prefixes without current cache keys."
 
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "cache" && "$2" == "list" ]]; then
   prefix=""
+  ref=""
   while (($#)); do
-    if [[ "$1" == "--key" && $# -ge 2 ]]; then
-      prefix="$2"
-      shift 2
-    else
-      shift
-    fi
+    case "$1" in
+      --key) prefix="$2"; shift 2 ;;
+      --ref) ref="$2"; shift 2 ;;
+      *) shift ;;
+    esac
   done
-  printf '[cache-list] %s\n' "$prefix" >> "$CLEANUP_GH_LOG"
+  printf '%s|%s\n' "$ref" "$prefix" >> "$CLEANUP_GH_LOG"
   case "$prefix" in
     Linux-cargo-build-rust-)
       printf '101\tLinux-cargo-build-rust-1.99.1-legacy-old\n'
@@ -75,41 +68,66 @@ exit 99
 GH
 chmod +x "$tmp/bin/gh"
 
-: > "$tmp/gh.log"
-: > "$tmp/deletes.log"
-output="$(
-  cd "$repo_root"
-  PATH="$tmp/bin:$PATH" \
-  CLEANUP_GH_LOG="$tmp/gh.log" CLEANUP_DELETE_LOG="$tmp/deletes.log" \
-  GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" \
-  RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" \
-  RUST_TOOLCHAIN_KEY="Linux-X64-rust-toolchain-1.99.1" \
-  REGISTRY_KEY="Linux-cargo-registry-current" \
-  BUILD_KEY="Linux-X64-cargo-build-rust-1.99.1-lock-current" \
-  XRAY_KEY="Linux-xray-current" SINGBOX_KEY="Linux-sing-box-current" MIHOMO_KEY="Linux-mihomo-current" \
-  bash scripts/update/cleanup_caches.sh 2>&1
-)"
+run_cleanup() {
+  local branch="$1"
+  local log="$2"
+  local deletes="$3"
+  : > "$log"
+  : > "$deletes"
+  (
+    cd "$repo_root"
+    PATH="$tmp/bin:$PATH" \
+    CLEANUP_GH_LOG="$log" CLEANUP_DELETE_LOG="$deletes" \
+    GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" GITHUB_REF_NAME="$branch" \
+    RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" \
+    RUST_TOOLCHAIN_KEY="Linux-X64-rust-toolchain-1.99.1" \
+    REGISTRY_KEY="Linux-cargo-registry-current" \
+    BUILD_KEY="Linux-X64-cargo-build-rust-1.99.1-lock-current" \
+    XRAY_KEY="Linux-xray-current" SINGBOX_KEY="Linux-sing-box-current" MIHOMO_KEY="Linux-mihomo-current" \
+    bash scripts/update/cleanup_caches.sh
+  )
+}
 
-if ! grep -Fq '[cache-list] Linux-cargo-build-rust-' "$tmp/gh.log" ||
-   ! grep -Fq '[cache-list] Linux-X64-cargo-build-rust-' "$tmp/gh.log"; then
-  cat "$tmp/gh.log" >&2
-  echo "[ERROR] Cache cleanup must inspect both legacy and architecture-aware Rust build cache prefixes." >&2
-  exit 1
-fi
-
-if grep -Fq '/actions/caches/202' "$tmp/deletes.log"; then
-  cat "$tmp/deletes.log" >&2
-  echo "[ERROR] Cache cleanup deleted the current architecture-aware build cache." >&2
-  exit 1
-fi
-
-for cache_id in 101 102 201; do
-  if ! grep -Fq "/actions/caches/$cache_id" "$tmp/deletes.log"; then
-    cat "$tmp/deletes.log" >&2
-    echo "[ERROR] Expected obsolete cache $cache_id to be deleted." >&2
+for branch in main test; do
+  log="$tmp/$branch-gh.log"
+  deletes="$tmp/$branch-deletes.log"
+  run_cleanup "$branch" "$log" "$deletes" > "$tmp/$branch-output.log"
+  count="$(grep -Fc "refs/heads/$branch|" "$log" || true)"
+  if [[ "$count" -ne 7 ]] || grep -Fv "refs/heads/$branch|" "$log" >/dev/null; then
+    cat "$log" >&2
+    echo "[ERROR] Cache cleanup escaped refs/heads/$branch." >&2
+    exit 1
+  fi
+  for cache_id in 101 102 201; do
+    if ! grep -Fq "/actions/caches/$cache_id" "$deletes"; then
+      cat "$deletes" >&2
+      echo "[ERROR] Expected obsolete cache $cache_id to be deleted on $branch." >&2
+      exit 1
+    fi
+  done
+  if grep -Fq '/actions/caches/202' "$deletes"; then
+    cat "$deletes" >&2
+    echo "[ERROR] Cache cleanup deleted the current architecture-aware build cache on $branch." >&2
     exit 1
   fi
 done
 
-echo "[OK] Cache cleanup removes stale legacy and architecture-aware build caches while preserving the current key."
+if (
+  cd "$repo_root"
+  PATH="$tmp/bin:$PATH" \
+  CLEANUP_GH_LOG="$tmp/invalid.log" CLEANUP_DELETE_LOG="$tmp/invalid-deletes.log" \
+  GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" GITHUB_REF_NAME="feature/foo" \
+  RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" \
+  RUST_TOOLCHAIN_KEY="x" REGISTRY_KEY="x" BUILD_KEY="x" XRAY_KEY="x" SINGBOX_KEY="x" MIHOMO_KEY="x" \
+  bash scripts/update/cleanup_caches.sh
+) > "$tmp/invalid-output.log" 2>&1; then
+  echo "[ERROR] Unsupported-branch cache cleanup unexpectedly succeeded." >&2
+  exit 1
+fi
+if [[ -e "$tmp/invalid.log" ]]; then
+  cat "$tmp/invalid.log" >&2
+  echo "[ERROR] Unsupported-branch cleanup must not call GitHub." >&2
+  exit 1
+fi
 
+echo "[OK] Cache cleanup scopes obsolete cache removal to the triggering main/test branch."

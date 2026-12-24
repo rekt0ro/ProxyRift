@@ -49,6 +49,13 @@ git -C "$seed" add .
 git -C "$seed" commit -m "Seed repository" >/dev/null
 git -C "$seed" push origin main >/dev/null 2>&1
 
+git -C "$seed" checkout -b test >/dev/null
+printf 'test-only-code-marker\n' > "$seed/test-only-marker.txt"
+git -C "$seed" add test-only-marker.txt
+git -C "$seed" commit -m "Seed test-only code" >/dev/null
+git -C "$seed" push -u origin test >/dev/null 2>&1
+git -C "$seed" checkout main >/dev/null
+
 git clone "$remote" "$work" >/dev/null 2>&1
 git -C "$work" config user.name "Test"
 git -C "$work" config user.email "test@example.com"
@@ -87,7 +94,7 @@ chmod +x "$fetch_bin/git"
 
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
+  GITHUB_REF_NAME="main" PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-first.log" 2>&1 || {
   cat "$tmp/publish-first.log" >&2
   printf '[ERROR] Generated subscription publishing failed.\n' >&2
@@ -98,7 +105,7 @@ git -C "$work" log -1 --format=%s | grep -Fxq "Update subscriptions and validati
 printf 'state-only-update\n' > "$work/subscriptions/source-registry.json"
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
+  GITHUB_REF_NAME="main" PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-state-only.log" 2>&1 || {
   cat "$tmp/publish-state-only.log" >&2
   printf '[ERROR] Source-state-only publishing failed.\n' >&2
@@ -116,7 +123,7 @@ cat > "$work/subscriptions/.publication-manifest.json" <<'JSON'
 JSON
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
+  GITHUB_REF_NAME="main" PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-without-clash.log" 2>&1 || {
   cat "$tmp/publish-without-clash.log" >&2
   printf '[ERROR] Publishing non-Clash outputs failed when Clash validation was skipped.\n' >&2
@@ -143,7 +150,7 @@ grep -Fq "[INFO] [Publish] Subscription update published" "$tmp/publish-first.lo
 printf 'auth-failure-state\n' > "$work/subscriptions/source-registry.json"
 if (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" GIT_PUSH_AUTH_FAIL=1 python3 scripts/update/publish_generated_changes.py
+  GITHUB_REF_NAME="main" PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" GIT_PUSH_FAIL_STATE="$tmp/push-failed" GIT_PUSH_AUTH_FAIL=1 python3 scripts/update/publish_generated_changes.py
 ) > "$tmp/publish-auth-failure.log" 2>&1; then
   cat "$tmp/publish-auth-failure.log" >&2
   printf '[ERROR] Authentication failure was incorrectly treated as retryable.\\n' >&2
@@ -158,3 +165,44 @@ grep -Fq "[WARN] [Publish] Skipping clash outputs; retaining last published vers
 git -C "$verify" log -1 --format=%s | grep -Fxq "Update subscriptions"
 
 printf '[OK] Generated publishing preserves last-known-good Clash exports when validation is skipped.\n'
+
+test_work="$tmp/test-work"
+test_verify="$tmp/test-verify"
+main_after_test="$tmp/main-after-test"
+git clone --branch test "$remote" "$test_work" >/dev/null 2>&1
+git -C "$test_work" config user.name "Test"
+git -C "$test_work" config user.email "test@example.com"
+for file in "${output_files[@]}"; do
+  printf 'test-%s\n' "$file" > "$test_work/subscriptions/$file"
+done
+printf 'test-source-state\n' > "$test_work/subscriptions/source-registry.json"
+cat > "$test_work/subscriptions/.publication-manifest.json" <<'JSON'
+{"files":["all.txt","light.txt","all-base64.txt","light-base64.txt","all-singbox.json","light-singbox.json","all-clash.yaml","light-clash.yaml"],"skipped_formats":{}}
+JSON
+(
+  cd "$test_work"
+  GITHUB_REF_NAME=test python3 scripts/update/publish_generated_changes.py
+) > "$tmp/publish-test-branch.log" 2>&1 || {
+  cat "$tmp/publish-test-branch.log" >&2
+  printf '[ERROR] Test-branch generated publishing failed.\n' >&2
+  exit 1
+}
+git clone --branch test "$remote" "$test_verify" >/dev/null 2>&1
+git clone --branch main "$remote" "$main_after_test" >/dev/null 2>&1
+grep -Fxq "test-only-code-marker" "$test_verify/test-only-marker.txt"
+if [[ -e "$main_after_test/test-only-marker.txt" ]]; then
+  printf '[ERROR] Test-only code was copied into main.\n' >&2
+  exit 1
+fi
+for file in "${output_files[@]}"; do
+  grep -Fxq "test-$file" "$test_verify/subscriptions/$file"
+done
+grep -Fxq "test-source-state" "$test_verify/subscriptions/source-registry.json"
+for file in "${core_output_files[@]}"; do
+  grep -Fxq "second-$file" "$main_after_test/subscriptions/$file"
+done
+for file in all-clash.yaml light-clash.yaml; do
+  grep -Fxq "new-$file" "$main_after_test/subscriptions/$file"
+done
+grep -Fxq "state-only-update" "$main_after_test/subscriptions/source-registry.json"
+printf '[OK] Generated publishing is isolated to the triggering main/test branch.\n'

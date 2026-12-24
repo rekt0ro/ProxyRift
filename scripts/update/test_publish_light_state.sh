@@ -33,6 +33,13 @@ git -C "$seed" add .
 git -C "$seed" commit -m "Seed repository" >/dev/null
 git -C "$seed" push origin main >/dev/null 2>&1
 
+git -C "$seed" checkout -b test >/dev/null
+printf 'test-only-code-marker\n' > "$seed/test-only-marker.txt"
+git -C "$seed" add test-only-marker.txt
+git -C "$seed" commit -m "Seed test-only code" >/dev/null
+git -C "$seed" push -u origin test >/dev/null 2>&1
+git -C "$seed" checkout main >/dev/null
+
 git clone "$remote" "$work" >/dev/null 2>&1
 git -C "$work" config user.name "Test"
 git -C "$work" config user.email "test@example.com"
@@ -58,7 +65,7 @@ chmod +x "$fetch_bin/git"
 
 (
   cd "$work"
-  PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" python3 scripts/update/publish_light_state.py
+  GITHUB_REF_NAME="main" PATH="$fetch_bin:$PATH" REAL_GIT="$real_git" GIT_FETCH_FAIL_STATE="$tmp/fetch-failed" python3 scripts/update/publish_light_state.py
 ) > "$tmp/publish.log" 2>&1 || {
   cat "$tmp/publish.log" >&2
   echo "[ERROR] Light state-only publishing failed." >&2
@@ -86,3 +93,41 @@ if [[ "$actual" != "$expected" ]]; then
 fi
 
 echo "[OK] Light learning state is persisted without publishing subscription outputs."
+
+test_work="$tmp/test-work"
+test_verify="$tmp/test-verify"
+main_after_test="$tmp/main-after-test"
+git clone --branch test "$remote" "$test_work" >/dev/null 2>&1
+git -C "$test_work" config user.name "Test"
+git -C "$test_work" config user.email "test@example.com"
+for file in "${state_files[@]}"; do
+  printf 'test-%s\n' "$file" > "$test_work/subscriptions/$file"
+done
+printf 'unpublished-test-light\n' > "$test_work/subscriptions/light.txt"
+printf 'unpublished-test-all\n' > "$test_work/subscriptions/all.txt"
+(
+  cd "$test_work"
+  GITHUB_REF_NAME=test python3 scripts/update/publish_light_state.py
+) > "$tmp/publish-test-state.log" 2>&1 || {
+  cat "$tmp/publish-test-state.log" >&2
+  printf '[ERROR] Test-branch Light state publishing failed.\n' >&2
+  exit 1
+}
+git clone --branch test "$remote" "$test_verify" >/dev/null 2>&1
+git clone --branch main "$remote" "$main_after_test" >/dev/null 2>&1
+grep -Fxq "test-only-code-marker" "$test_verify/test-only-marker.txt"
+if [[ -e "$main_after_test/test-only-marker.txt" ]]; then
+  printf '[ERROR] Test-only code was copied into main.\n' >&2
+  exit 1
+fi
+for file in "${state_files[@]}"; do
+  grep -Fxq "test-$file" "$test_verify/subscriptions/$file"
+done
+grep -Fxq "old-light-output" "$test_verify/subscriptions/light.txt"
+grep -Fxq "old-all-output" "$test_verify/subscriptions/all.txt"
+for file in "${state_files[@]}"; do
+  grep -Fxq "new-$file" "$main_after_test/subscriptions/$file"
+done
+grep -Fxq "old-light-output" "$main_after_test/subscriptions/light.txt"
+grep -Fxq "old-all-output" "$main_after_test/subscriptions/all.txt"
+printf '[OK] Light state publishing is isolated to the triggering main/test branch.\n'
