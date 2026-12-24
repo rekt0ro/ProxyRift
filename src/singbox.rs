@@ -2939,6 +2939,28 @@ mod tests {
     }
 
     #[test]
+    fn maps_vless_grpc_service_name_for_sing_box() {
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=gun";
+        let outbound = singbox_outbound(config).expect("standard gRPC should map to sing-box");
+
+        assert_eq!(outbound["transport"]["type"], "grpc");
+        assert_eq!(outbound["transport"]["service_name"], "Tun");
+    }
+
+    #[test]
+    fn rejects_xray_only_grpc_options_in_sing_box_export() {
+        let multi = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=multi";
+        let authority = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&authority=grpc.example.com";
+
+        let multi_error = singbox_outbound(multi).expect_err("gRPC multi mode is Xray-only");
+        assert!(multi_error.contains("gRPC multiMode unsupported"));
+
+        let authority_error =
+            singbox_outbound(authority).expect_err("gRPC authority is Xray-only");
+        assert!(authority_error.contains("gRPC authority unsupported"));
+    }
+
+    #[test]
     fn maps_vless_quic_transport() {
         let config =
             "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=none&type=quic";
