@@ -2535,10 +2535,30 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 
 - The pinned Rust toolchain remains 1.100.1; Python remains 3.15.3; Ruby remains 4.0.10. These pins were checked against their official stable release sources for this audit. The attempted Rust 1.101.0 pin recorded in §14.38 was not a stable downloadable toolchain and remains superseded by the correction in §14.39.
 - All external GitHub Actions used by the current workflows were checked against their official latest stable release tags and immutable commit SHAs. The current pins remain aligned: checkout v7.0.1, setup-python v7.1.0, upload-artifact v7.0.2, cache v6.1.0, github-script v9.0.0, setup-rust-toolchain v2.0.2, setup-ruby v1.349.0, create-pull-request v8.1.4, and CodeQL Action v4.39.7. No action pin change was needed.
-- Dependabot already updates GitHub Actions and Cargo daily. Added the supported rust-toolchain ecosystem with a daily schedule so the repository's rust-toolchain.toml is monitored as well. No Cargo manifest or lockfile was hand-edited; Cargo dependency updates remain under the existing daily Cargo updater.
+- Dependabot updates GitHub Actions and Cargo daily. Rust toolchain updates remain owned by the coordinated runtime-pin updater, which reads rust-toolchain.toml and resolves the latest stable Rust release alongside the Python, Ruby, and composite-action pins. A parallel Dependabot rust-toolchain entry is intentionally not configured; the repository's policy test enforces this single-owner boundary. No Cargo manifest or lockfile was hand-edited; Cargo dependency updates remain under the existing daily Cargo updater. Section 14.41 records the rejected duplicate-updater attempt and its CI correction.
 
 #### Scope and gates
 
 - Phase 6 remains IN PROGRESS / NOT ACCEPTED, limited to GitHub-hosted runner-placement attribution. Functional CI validates the collector code, but a successful live runner-placement artifact from the corrected source SHA is still outstanding. No consumer-geography, ISP, ASN, or independent regional claim is authorized.
 - Phase 4 remains IN PROGRESS / shadow-only and not formally accepted. Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains ACTIVE.
 - The only repository changes in this addendum are on test: the Dependabot Rust toolchain updater and this handoff entry. No production workflow was dispatched by this work, and main was not modified.
+
+
+### 14.41 Coordinated Rust toolchain updater ownership correction — 2026-12-24
+
+#### CI failure and root cause
+
+- The first maintenance commit (unsigned source SHA 8017583d40f11dacf30612e1269e9cb983cc1907) added a separate Dependabot rust-toolchain ecosystem entry. Its functional CI run 51608037163 failed in the existing core-pin workflow contract test.
+- The failure was deterministic policy enforcement, not a runner or network failure: scripts/update/test_core_pin_workflow.rb rejected the duplicate ecosystem with the message "Rust toolchain updates must have one owner: the coordinated runtime-pin updater". The log also contained a temporary artifact-restore network warning, but that was non-fatal and was not the cause of the failed job.
+- The contract test and scripts/update/update_core_pins.py confirm that the coordinated runtime-pin updater already resolves the latest stable Rust version and updates rust-toolchain.toml together with the Python, Ruby, and composite-action pins. A separate Dependabot rust-toolchain updater would create competing ownership and is therefore prohibited by the repository's established policy.
+
+#### Correction
+
+- Removed the duplicate rust-toolchain ecosystem entry from .github/dependabot.yml. Daily Dependabot coverage for github-actions and Cargo remains unchanged; Rust remains under the existing coordinated runtime-pin updater.
+- Updated §14.40 to describe the actual single-owner arrangement rather than the rejected parallel updater. No workflow, runtime pin, Cargo manifest, lockfile, or action pin was changed by this correction.
+- The signing workflow signed the preceding maintenance commit and pushed replacement SHA 27704ed53941455bf74f0886756e254085adad74; its CI was running when this correction was prepared. The correction is a new commit on top of that signed history. Do not treat either earlier CI result as validation of the corrected final SHA; check functional CI on the final signed replacement SHA.
+
+#### Scope and gates
+
+- This correction changes only .github/dependabot.yml and docs/ProxyRift_Roadmap_and_Handoff.md on test. No production workflow was dispatched, main was not modified, and the all-phases deployment freeze remains ACTIVE.
+- Phase 6 remains IN PROGRESS / NOT ACCEPTED pending a successful live runner-vantage artifact from a test-only Observation-only Capture run using the corrected collector. Phase 4 remains IN PROGRESS / shadow-only; Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance.
