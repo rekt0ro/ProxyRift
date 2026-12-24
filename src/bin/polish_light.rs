@@ -3893,9 +3893,9 @@ fn create_light_observation_record(
                     .max(measured_target_count),
             ))
         }
-        ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => {
-            Some(observation_metric_count(target_health_evidence.target_count))
-        }
+        ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => Some(
+            observation_metric_count(target_health_evidence.target_count),
+        ),
         _ => None,
     };
     let target_success_count = match decision.outcome {
@@ -3908,11 +3908,9 @@ fn create_light_observation_record(
                     .max(measured_target_count),
             ))
         }
-        ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => {
-            Some(observation_metric_count(
-                target_health_evidence.target_success_count,
-            ))
-        }
+        ObservationOutcome::Unknown if target_health_evidence.target_count > 0 => Some(
+            observation_metric_count(target_health_evidence.target_success_count),
+        ),
         _ => None,
     };
     let attempts = if not_tested {
