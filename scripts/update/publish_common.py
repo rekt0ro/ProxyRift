@@ -71,6 +71,14 @@ def retry_delay_seconds(attempt: int) -> int:
 def publish(mode: str) -> int:
     root = Path.cwd()
     subscriptions = root / "subscriptions"
+    target_branch = os.environ.get("GITHUB_REF_NAME", "").strip()
+    if target_branch not in {"main", "test"}:
+        print(
+            f"[ERROR] [{mode}] Unsupported or missing publication branch: {target_branch or '<empty>'}",
+            file=sys.stderr,
+        )
+        return 2
+    target_ref = f"origin/{target_branch}"
     if mode == "generated":
         publication_manifest_path = subscriptions / ".publication-manifest.json"
         try:
@@ -157,7 +165,7 @@ def publish(mode: str) -> int:
 
         for attempt in range(1, 6):
             print(f"[INFO] [{log_prefix}] " + (f"Attempt {attempt}/5" if mode == "generated" else f"Publish attempt {attempt}/5"))
-            fetch = run(["git", "fetch", "origin", "main"])
+            fetch = run(["git", "fetch", "origin", target_branch])
             if fetch.returncode:
                 emit(fetch, stderr=True)
                 if TRANSIENT_FETCH.search(fetch.stdout or "") and attempt < 5:
@@ -168,7 +176,7 @@ def publish(mode: str) -> int:
                 print(f"[ERROR] [{log_prefix}] Fetch failed on attempt {attempt}/5", file=sys.stderr)
                 return fetch.returncode
 
-            reset = run(["git", "reset", "--hard", "origin/main"])
+            reset = run(["git", "reset", "--hard", target_ref])
             if reset.returncode:
                 emit(reset, stderr=True)
                 return reset.returncode
@@ -216,7 +224,7 @@ def publish(mode: str) -> int:
                 return commit.returncode
             emit(commit)
 
-            push = run(["git", "push", "origin", "HEAD:main"])
+            push = run(["git", "push", "origin", f"HEAD:{target_branch}"])
             emit(push)
             if push.returncode == 0:
                 print(f"[INFO] [{log_prefix}] " + ("Subscription update published" if mode == "generated" else "Learning state persisted"))
@@ -224,7 +232,7 @@ def publish(mode: str) -> int:
 
             message = push.stdout or ""
             if NON_FAST_FORWARD.search(message):
-                print(f"[WARN] [{log_prefix}] Main moved | Retrying")
+                print(f"[WARN] [{log_prefix}] {target_branch.capitalize()} moved | Retrying")
                 reset = run(["git", "reset", "--hard"])
                 if reset.returncode:
                     emit(reset, stderr=True)

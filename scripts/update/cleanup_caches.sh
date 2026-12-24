@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+target_branch="${GITHUB_REF_NAME:-}"
+case "$target_branch" in
+  main|test) ;;
+  *)
+    echo "[ERROR] Refusing cache cleanup for unsupported or missing branch: ${target_branch:-<empty>}" >&2
+    exit 2
+    ;;
+esac
+target_ref="refs/heads/$target_branch"
+
 cleanup_prefix() {
   local prefix="$1"
   local current_key="$2"
@@ -13,7 +23,7 @@ cleanup_prefix() {
   gh cache list \
     --repo "$GH_REPO" \
     --key "$prefix" \
-    --ref refs/heads/main \
+    --ref "$target_ref" \
     --limit 100 \
     --json id,key \
     --jq '.[] | [.id, .key] | @tsv' |

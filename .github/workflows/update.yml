@@ -39,7 +39,7 @@ jobs:
       xray_key: ${{ steps.prepare.outputs.xray_key }}
       singbox_key: ${{ steps.prepare.outputs.singbox_key }}
       mihomo_key: ${{ steps.prepare.outputs.mihomo_key }}
-      update_status_shas: ${{ steps.latest-main-status.outputs.status_shas }}
+      update_status_shas: ${{ steps.latest-branch-status.outputs.status_shas }}
 
     steps:
       - name: Start Update Configs status
@@ -307,6 +307,8 @@ jobs:
 
       - name: "Publish generated changes"
         id: publish
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           echo "::group::Publication details"
           trap 'echo "::endgroup::"' EXIT
@@ -340,6 +342,7 @@ jobs:
         if: always() && steps.build_light.outcome == 'success' && steps.prepare_outputs.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           echo "::group::Light learning-state fallback"
           trap 'echo "::endgroup::"' EXIT
@@ -380,29 +383,29 @@ jobs:
           trap 'echo "::endgroup::"' EXIT
           ./target/release/ml_intelligence_v2
 
-      - name: Resolve latest main commit
-        id: latest-main
+      - name: Resolve latest target-branch commit
+        id: latest-branch
         if: always()
         continue-on-error: true
         shell: bash
         run: |
-          echo "::group::Main status lookup"
+          echo "::group::Branch status lookup"
           trap 'echo "::endgroup::"' EXIT
-          git fetch --no-tags origin main
+          git fetch --no-tags origin "$GITHUB_REF_NAME"
           echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Attach Update Configs status to latest commit
-        id: latest-main-status
+      - name: Attach Update Configs status to latest branch commit
+        id: latest-branch-status
         if: always() && steps.update-check.outputs.status_sha != ''
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          LATEST_MAIN_SHA: ${{ steps.latest-main.outputs.sha }}
+          LATEST_BRANCH_SHA: ${{ steps.latest-branch.outputs.sha }}
         with:
           script: |
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const latestSha = process.env.LATEST_MAIN_SHA || context.sha;
+            const latestSha = process.env.LATEST_BRANCH_SHA || context.sha;
             const statusShas = [...new Set([context.sha, latestSha])];
 
             await Promise.all(statusShas.map(sha => github.rest.repos.createCommitStatus({
@@ -453,6 +456,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
           RUNNER_OS_NAME: ${{ runner.os }}
           RUNNER_ARCH_NAME: ${{ runner.arch }}
           RUST_TOOLCHAIN_KEY: ${{ needs.collect.outputs.rust_toolchain_key }}

@@ -15,7 +15,7 @@ abort "Final status publication must serialize access to the shared GitHub Core 
 collect_permissions = collect.fetch("permissions")
 steps = collect.fetch("steps")
 initial_status = steps.find { |step| step["name"] == "Start Update Configs status" }
-latest_status = steps.find { |step| step["name"] == "Attach Update Configs status to latest commit" }
+latest_status = steps.find { |step| step["name"] == "Attach Update Configs status to latest branch commit" }
 final_job = workflow.dig("jobs", "update-status")
 
 abort "Update Configs must publish commit statuses instead of Check Runs" unless
@@ -38,9 +38,16 @@ abort "Workflow stages must update the same Update Configs commit-status context
     workflow_text.include?("description,") &&
     workflow_text.include?('context: "Update Configs"')
 
-abort "The status must follow main if publication creates a newer commit" unless
+branch_lookup = steps.find { |step| step["id"] == "latest-branch" }
+abort "The status lookup must resolve the branch that triggered this workflow" unless
+  branch_lookup &&
+    branch_lookup.dig("run", "").include?('git fetch --no-tags origin "$GITHUB_REF_NAME"') &&
+    branch_lookup.dig("run", "").include?("git rev-parse FETCH_HEAD")
+
+abort "The status must follow the triggering branch if publication creates a newer commit" unless
   latest_status &&
-    latest_status.dig("with", "script").include?("LATEST_MAIN_SHA") &&
+    latest_status.dig("env", "LATEST_BRANCH_SHA") == "${{ steps.latest-branch.outputs.sha }}" &&
+    latest_status.dig("with", "script").include?("LATEST_BRANCH_SHA") &&
     latest_status.dig("with", "script").include?("[context.sha, latestSha]") &&
     latest_status.dig("with", "script").include?('core.setOutput("status_shas"')
 
