@@ -179,12 +179,6 @@ jobs:
         id: collect_transport
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Transport collection details"
@@ -218,12 +212,6 @@ jobs:
         id: build_light
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Light validation details"
@@ -491,12 +479,6 @@ jobs:
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
           PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Transport collection details"
@@ -506,12 +488,6 @@ jobs:
       - name: Run delayed Stability follow-ups
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Delayed Stability follow-up details"
@@ -521,12 +497,6 @@ jobs:
       - name: Build Light validation measurements
         env:
           PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN: ${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}
-          PROXYRIFT_OBSERVATION_COUNTRY: ${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}
-          PROXYRIFT_OBSERVATION_REGION: ${{ vars.PROXYRIFT_OBSERVATION_REGION }}
-          PROXYRIFT_OBSERVATION_ASN: ${{ vars.PROXYRIFT_OBSERVATION_ASN }}
-          PROXYRIFT_OBSERVATION_NETWORK_TYPE: ${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}
-          PROXYRIFT_OBSERVATION_PROBE_VERSION: ${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: |
           echo "::group::Light validation details"
@@ -588,6 +558,50 @@ jobs:
           path: /tmp/proxyrift/ml-intelligence-v2-report.json
           if-no-files-found: warn
           retention-days: 7
+
+  runner-vantage:
+    if: ${{ inputs.observation_only == true && github.ref == 'refs/heads/test' && needs.observe.result == 'success' }}
+    needs:
+      - observe
+    name: "Capture GitHub-hosted runner placement"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          show-progress: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: .python-version
+
+      - name: Collect runner placement metadata from the observation job log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          echo "::group::GitHub-hosted runner placement evidence"
+          trap 'echo "::endgroup::"' EXIT
+          python3 scripts/update/collect_runner_vantage.py /tmp/proxyrift/runner-vantage.json
+
+      - name: Upload runner placement evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-vantage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/proxyrift/runner-vantage.json
+          if-no-files-found: error
+          retention-days: 30
 
   cleanup:
     if: ${{ always() && inputs.observation_only != true }}

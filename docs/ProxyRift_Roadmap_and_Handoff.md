@@ -11,7 +11,7 @@ This document is the project-level execution plan and canonical continuity recor
 
 Make ProxyRift as effective, accurate, reliable, broad in coverage, and technically mature as can realistically be achieved, while retaining the existing subscription outputs.
 
-The target is not to maximize raw config count or produce impressive-looking AI scores. The target is to deliver the best practically usable candidates through the existing subscriptions, backed by measured evidence. Improve the engine behind the outputs: discovery, source intelligence, validation, machine learning, selection, regional measurements, security, and operational reliability.
+The target is not to maximize raw config count or produce impressive-looking AI scores. The target is to deliver the best practically usable candidates through the existing subscriptions, backed by measured evidence. Improve the engine behind the outputs: discovery, source intelligence, validation, machine learning, selection, runner-environment attribution, security, and operational reliability.
 
 Quality and coverage must be optimized together. A strict quality filter must not collapse protocol, source, endpoint, or network diversity. Discovery must continue exploring; validation must establish eligibility; models may improve ranking only when they demonstrate measurable value.
 
@@ -29,6 +29,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 8. Connectivity, speed, stability, privacy, anonymity, and trustworthiness are different properties. Do not infer the latter three from a successful connection test.
 9. Do not claim that a proxy works from a country or ISP without measurements from that region or ISP profile.
 10. Keep every implementation, engine, model, validation-policy, selection-policy, and workflow change on `test` through the individually verified completion of **every phase: Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8**. Do not promote or deploy any of this work to `main`, and do not run the production Update Configs workflow against code from `test`, until all nine phase gates have independently passed and the final Phase 8 report has been recorded. Existing scheduled refreshes on `main` may continue using the already-deployed `main` implementation; their subscription/state-only commits are routine production snapshots, not promotion of `test` code. After all phase gates pass, promote only reviewed implementation changes through the protected-main process, preserve production-generated `subscriptions/*` state, exclude this handoff file, verify CI on the exact promoted SHA, and only then run/allow production Update Configs on `main` with that code. Never bypass branch protection. No PR, merge, or auto-merge is to be created before the full gate; use the approved protected-main release path after the gate.
+11. Every roadmap runtime, scheduler, compute job, data store, and evidence pipeline must use GitHub-hosted Actions runners and GitHub-native repository/Actions/artifact capabilities only. Do not introduce VPS, self-hosted runners, local machines, external databases/object storage, externally hosted intake services, or remote probe operators. If a capability cannot be delivered correctly inside this boundary, cancel that capability instead of retaining it as a future dependency.
 
 ## 3. Global engineering principles
 
@@ -58,7 +59,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 | 3 | Source Discovery and Registry Intelligence V2 | Phases 0-1; benefits from Phase 2 | Broader, more efficient discovery and evidence-based source management |
 | 4 | ML Intelligence V2 | Phases 1-2 | Calibrated predictions for usability, stability, latency, and throughput |
 | 5 | Adaptive Testing and Selection Intelligence | Phases 2-4 | Better use of test budget while retaining exploration and diversity |
-| 6 | Regional Probe and ISP Intelligence | Phases 1-2; independent probe operators | Evidence-based regional reachability measurements |
+| 6 | GitHub-hosted Runner Placement Attribution | Phases 1-2 | Source-provenanced cloud/region metadata for the actual GitHub-hosted runner; no consumer-region or ISP claims |
 | 7 | Existing Subscription Optimization | Phases 2-6 as available | Better candidates in the same existing subscriptions |
 | 8 | Production Hardening and Continuous Benchmarking | All earlier phases | Safe, monitored, repeatable operation and regression prevention |
 
@@ -82,7 +83,7 @@ Some preparation can happen in parallel where dependencies allow. A dependent fe
 6. Capture a baseline from multiple recent successful runs, not a single run. Record source counts, parsed config counts, unique candidates, stage pass rates, selected counts, output counts, duration, failures, and fallback events.
 7. Separate source fetch metrics from candidate-level metrics. Avoid mixing counts with different units.
 8. Record protocol, transport, backend, source, repository, endpoint, and family diversity in current outputs.
-9. Record current runner location and clearly state what it can and cannot measure. Hosted CI must not be treated as evidence for unrelated regions.
+9. Record the actual GitHub-hosted runner cloud and region only from GitHub Actions runner-provisioner logs. State explicitly that this identifies the build/probe runner placement, not an end-user country, ISP, ASN, or consumer network.
 10. Identify existing tests, benchmark scripts, observability gaps, data files, and operational failure modes.
 11. Create a baseline report with commit SHA, workflow run IDs, time window, metric definitions, known gaps, and subscription contract snapshots.
 
@@ -110,7 +111,7 @@ Some preparation can happen in parallel where dependencies allow. A dependent fe
 1. Define a versioned observation schema, separate from the current speed-training schema. Do not silently mutate or invalidate existing training records.
 2. Define stable candidate fingerprints that do not contain or reveal raw credentials. Use a reviewed keyed-hash or equivalent design if identifiers must resist reverse lookup; define key rotation and migration behavior.
 3. Record observation identity and provenance: observation ID, candidate fingerprint, timestamp, run ID, source IDs, pipeline version, validator version, model version if applicable, and test target/version.
-4. Record only coarse, opt-in probe metadata: country or region, coarse ISP/ASN where permitted, network type such as fixed/mobile, and probe software version. Do not collect exact user identity or unnecessary location detail.
+4. Do not accept self-declared country, region, ISP/ASN, fixed/mobile, or other user-network metadata as runner provenance. Record GitHub-hosted runner cloud/region only in a separate source-provenanced Actions artifact parsed from the actual runner-provisioner log; do not collect public client IP, exact location, or user-network identifiers.
 5. Record protocol and structural features needed for analysis without persisting the full raw proxy URI.
 6. Model each pipeline stage explicitly: discovery, parse, compatibility, transport, handshake, strict validation, transfer, sustained stream, reconnect, and publication eligibility.
 7. Use explicit outcome states: `pass`, `fail`, `not_tested`, `unknown`, and `target_unavailable`. Define the meaning and allowed transitions for each state.
@@ -224,7 +225,7 @@ Build distinct models only when there is enough representative data. Candidate t
 - Throughput regression: expected throughput conditional on usable connection.
 - Latency or jitter regression: expected response behavior under a defined probe profile.
 - Stability prediction: probability of remaining usable or reconnecting successfully over a defined time window.
-- Regional usability prediction: probability conditional on a measured region/ISP/network profile, only after sufficient independent regional data exists.
+- Runner-placement diagnostics: optionally compare outcomes across GitHub-hosted cloud/region groups only when the metadata is present and sample sizes support the comparison. This is a measurement-environment control, not a model of consumer geography or ISP reachability.
 
 **Tasks:**
 
@@ -232,9 +233,9 @@ Build distinct models only when there is enough representative data. Candidate t
 2. Use Observation V2 as the canonical source for new outcome models.
 3. Define label windows precisely. For example, stability must state whether it predicts a successful reconnect after a fixed interval or a sustained availability window.
 4. Build structural, protocol, transport, backend, endpoint-family, source-provenance, and historical features that are actually available at prediction time.
-5. Add probe region, coarse ASN/ISP, and network type only when collection is opt-in, privacy-reviewed, and sample coverage is adequate.
+5. Keep GitHub-hosted runner cloud/region as provenance for evaluation stratification only; never treat it as consumer region, ISP, ASN, fixed/mobile network, or a predictive feature for user geography.
 6. Avoid leakage from future validation outcomes, future source data, same-candidate duplicates, or post-selection fields.
-7. Use chronological holdouts and grouped holdouts by candidate, endpoint, IP/family, source, and region as appropriate. Include unseen-candidate evaluation.
+7. Use chronological holdouts and grouped holdouts by candidate, endpoint, IP/family, source, and observed GitHub runner placement where sample support exists. Include unseen-candidate evaluation.
 8. Compare against honest baselines such as global rate, protocol-family rate, source prior, and the current speed-only ranking.
 9. Evaluate classifiers with calibration, Brier score, log loss, precision/recall, PR-AUC where appropriate, and precision@K. Evaluate regressors with MAE/RMSE and top-K lift.
 10. Evaluate selection utility, not only model metrics: usable candidates per test budget, top-K strict pass rate, throughput among eligible candidates, stability, and diversity.
@@ -288,37 +289,35 @@ Build distinct models only when there is enough representative data. Candidate t
 - No self-reinforcing positive-only feedback loop.
 - Every selection policy has a deterministic fallback and rollback path.
 
-### Phase 6 - Regional Probe and ISP Intelligence
+### Phase 6 - GitHub-hosted Runner Placement Attribution
 
-**Goal:** Measure actual usability from different network vantage points, rather than assuming that a central CI runner represents every user.
+**Goal:** Preserve the actual execution environment as provenance for ProxyRift's GitHub-hosted measurements, so analysis can detect runner-placement effects without pretending that one cloud runner represents consumer networks.
 
-**Important limitation:** A GitHub Actions runner in one cloud region cannot prove reachability from Iranian mobile/fixed networks or any other unrelated ISP. Regional support claims require independent measurements from those networks.
+**Hard boundary:** The only runtime is GitHub-hosted Actions runners. A runner-provisioner region is a cloud execution location, not an end-user country, ISP, ASN, mobile/fixed network, or independent operator vantage. ProxyRift must make no consumer-region or ISP reachability claim from this metadata.
 
 **Tasks:**
 
-1. Define a minimal, transparent, opt-in probe protocol for independent probe operators.
-2. Recruit or enable probes across distinct countries, regions, ISPs/ASNs, and fixed/mobile profiles where lawful and feasible.
-3. Keep telemetry coarse and privacy-conscious. Avoid exact user location, personal browsing data, traffic contents, or raw proxy credentials.
-4. Use synthetic test requests to allowlisted controlled targets only. Isolate probe execution, cap CPU/network use, define a kill switch, and document operator risk.
-5. Record probe software version, vantage profile, time, target health, and outcome in Observation V2.
-6. Prevent a single operator, ASN, device, or time window from being mistaken for independent regional evidence.
-7. Define minimum evidence thresholds before looking at outcomes. Thresholds should cover independent operators, ASNs, sample size, observation window, and repeatability.
-8. Report fixed/mobile, IPv4/IPv6, protocol, and network profile separately when those dimensions were actually measured.
-9. Use `insufficient_evidence` when coverage is too small. Do not convert missing evidence into supported or unsupported.
-10. Evaluate regional model performance with region/group holdouts; do not train and test on repeated observations from the same probe vantage without accounting for dependence.
-11. Provide abuse prevention, operator documentation, opt-in/opt-out, data retention, and incident response.
+1. Capture the source-provenanced `Runner Image Provisioner` region/cloud fields and runner image name/version from the completed Observation-only Capture job log using the GitHub Actions API.
+2. Bind every metadata record to the exact workflow run ID, attempt, source job ID, and source commit SHA.
+3. Store only the small parsed metadata JSON as a GitHub Actions artifact with bounded retention. Never archive raw job logs for this purpose or write to local/external storage beyond the ephemeral runner.
+4. Treat missing, malformed, or inaccessible log metadata as `unavailable`; collection must not fail the core Observation V2 run.
+5. Remove self-declared country, region, ASN/ISP, network-type, and probe-version environment variables from Update Configs observation jobs.
+6. Use runner placement only for descriptive provenance and, if evidence volume later supports it, evaluation stratification. Keep it out of candidate eligibility, ranking, model features, and publication until a separate evidence-based review.
+7. Track the number of unique observed runner cloud/region pairs, distinct runs, and unavailable metadata records. Do not infer a region from IP geolocation or an external lookup service.
+8. Retain the strict distinction between actual runner placement and consumer geography in all reports and product claims.
 
 **Deliverables:**
-- Opt-in probe design and security/privacy review.
-- Independent probe measurements with coarse vantage metadata.
-- Regional evidence thresholds and reporting definitions.
-- Region/ISP-aware validation and model evaluation where data supports it.
+- A small GitHub-only runner-placement artifact per successful test-branch observation run.
+- Parser tests for provisioner-log extraction, run/job binding, unavailable metadata, and bounded archive handling.
+- Updated workflow contracts proving that collection is restricted to successful observation-only runs on `test`.
+- Explicit documentation of what the runner metadata can and cannot establish.
 
 **Acceptance gate:**
-- Independent regional evidence exists before any regional support claim.
-- Probe privacy, safety, and resource limits are verified.
-- Regional measurements are distinguishable from central CI measurements.
-- Insufficient coverage is explicitly reported as insufficient evidence.
+- The artifact is produced only from the actual Observation-only Capture job log and is bound to the exact workflow run, attempt, job, and SHA.
+- The record contains only GitHub-reported cloud/region and runner-image metadata; it contains no guessed country, ISP, ASN, consumer network, or operator identity.
+- Missing metadata is recorded as unavailable without failing the observation workflow.
+- No VPS, self-hosted runner, local machine, external database, remote operator, independent intake service, or external storage is required.
+- No regional/ISP consumer claim, model feature, ranking, eligibility, quota, validation, or publication behavior is enabled by this phase.
 
 ### Phase 7 - Optimize Existing Subscription Outputs
 
@@ -333,7 +332,7 @@ Build distinct models only when there is enough representative data. Candidate t
 5. Rank with end-to-end utility: expected usability, throughput, latency, stability, and confidence, conditioned on an available measurement profile.
 6. Preserve protocol, transport, backend, endpoint, source, and family diversity within existing output limits.
 7. Avoid selecting many configs that resolve to the same endpoint or infrastructure where that harms resilience.
-8. Apply regional evidence only to the extent supported by independent probe data. Do not imply global or Iran-specific suitability without evidence.
+8. Do not infer global, country-specific, or ISP-specific suitability from GitHub runner placement. There is no independent consumer-network vantage in the GitHub-hosted-only architecture.
 9. Keep trust/privacy/anonymity claims separate; do not add unsupported labels to existing outputs.
 10. Run new selection in shadow mode and compare the exact existing output against the baseline using consistent test budgets.
 11. Treat each existing subscription as an independent publication unit: generate, validate, and publish it without making unrelated subscriptions depend on its success.
@@ -371,7 +370,7 @@ Build distinct models only when there is enough representative data. Candidate t
 6. Add dependency and build reproducibility checks, supply-chain scanning, secret redaction, SSRF protections, safe redirect handling, and egress controls.
 7. Review concurrency, retries, rate limits, timeouts, and error handling to prevent cascading failures.
 8. Verify artifact retention, dataset retention, model versioning, and reproducible rollback.
-9. Define operational runbooks for failed discovery, target outage, empty candidate pool, model failure, publication failure, and regional probe outage.
+9. Define operational runbooks for failed discovery, target outage, empty candidate pool, model failure, publication failure, and unavailable runner-placement metadata.
 10. Keep production changes behind controlled rollout switches where practical.
 11. Review every periodic workflow for unnecessary work and repeated downloads/scans.
 12. Maintain a changelog of behavior-affecting changes and metric impact.
@@ -996,7 +995,7 @@ After updating the file, fetch it back from `test`, verify the full content and 
 - Phase 3 — COMPLETE / ACCEPTED on 2026-12-22. Section 14.26 is authoritative. The existing Light selection minimum is 50; 200 is a target/cap, not an acceptance floor. The source-discovery, lifecycle, attribution, and measured-yield evidence met the master Phase 3 gate.
 - Phase 4 — IN PROGRESS / acceptance NOT passed. The ML Intelligence V2 evaluator and opt-in same-branch Observation V2 capture run on test in shadow-only mode. The live corpus contains signed positive and negative observations, but classifier/regressor/stability splits and independent holdout coverage remain insufficient. Sections 14.35–14.36 contain the latest Phase 4 engineering, runtime, and retention evidence. No ML output may influence candidate ranking, eligibility, quotas, validation, or publication.
 - Phase 5 — NOT STARTED. It remains gated on formal Phase 4 acceptance. Do not begin adaptive selection implementation or benchmark work before that gate passes.
-- Phase 6 — IN PROGRESS / acceptance NOT passed. The first design milestone is the opt-in Regional Probe Protocol v1 and its privacy/security review, recorded in Section 14.37. No independent probe client, operator enrollment, signed remote intake, or regional evidence is operational yet. Continue Phase 4 data capture independently; this does not authorize regional claims.
+- Phase 6 — IN PROGRESS / acceptance NOT passed, narrowed to GitHub-hosted runner-placement attribution only. The original independent regional operator/ISP design, operator enrollment, remote client, intake, and separate local/remote store are cancelled as incompatible with the GitHub-hosted-only constraint. The replacement and its exact implementation evidence are recorded in Section 14.39. No consumer-region or ISP claim is authorized.
 - Phases 7–8 — NOT STARTED. Follow the dependencies and acceptance gates in Sections 4–5.
 - The all-phases deployment freeze remains ACTIVE. All nine phase gates (0–8) must independently pass and the final Phase 8 report must be recorded before any roadmap implementation or workflow change is promoted to main. Routine main subscription/state refreshes remain production operations and do not count as promotion.
 
@@ -2481,3 +2480,39 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Phase 6 remains IN PROGRESS / NOT ACCEPTED. The next gates are target and sandbox audit, operator client and enrollment review, controlled opt-in pilot, independent regional evidence, and only then any regional predictive work.
 - Phase 4 remains in progress, shadow-only, and on the existing hourly test observation schedule. No observation workflow, schedule, or live corpus was changed by this tranche. Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The deployment freeze remains active.
 - Branch `main` remains at `28b203f7f1544a98ea3edcb28207752589743ae7`; no production files, subscriptions, or scheduler settings were changed.
+
+
+### 14.39 GitHub-hosted-only architecture correction and runner placement attribution — 2026-12-24
+
+#### Binding infrastructure constraint
+
+- The roadmap is now explicitly restricted to GitHub-hosted Actions runners and GitHub-native repository, workflow, API, cache, and artifact facilities. No VPS, self-hosted runner, local machine, remote operator, external database/object store, separately hosted intake service, or external regional infrastructure is an allowed dependency.
+- Any proposed feature that cannot work correctly within that boundary is cancelled rather than left as a future phase dependency. This does not prohibit ProxyRift from fetching public source data or contacting validation targets as part of its existing product behavior; it prohibits external compute, storage, orchestration, and operator infrastructure.
+
+#### Phase 6 scope correction
+
+- Cancelled the original independent regional/ISP operator architecture from Sections 14.37–14.38: operator recruitment/enrollment, operator-held signing keys, pseudonymous operator identity, signed remote task distribution, encrypted per-operator candidate packages, remote probe clients, online intake/quarantine, independent operator/ASN cohort thresholds, and a distinct regional store/backup/restore lifecycle.
+- The offline `regional_result_intake` CLI and `src/regional_intake.rs` verifier/store were removed because they depended on a separate operator trust and result-submission model that is not part of the permitted runtime. Their behavior was not wired into the production or observation-only workflow.
+- The original `docs/Regional_Probe_Protocol_V1.md` is now a cancellation notice. The replacement design is `docs/GitHub_Runner_Vantage_Protocol_V1.md`.
+- This does not claim that regional or ISP intelligence has been delivered. GitHub-hosted runners cannot establish ordinary consumer geography, ISP/ASN, fixed/mobile access, or availability from a network that is not actually used for the measurement.
+
+#### GitHub-native runner placement evidence
+
+- Existing GitHub Actions job logs expose a `Runner Image Provisioner` group containing `Region` and `Cloud`, plus a `Runner Image` group containing the image name and image version. During this audit, the prior successful Observation-only Capture job in run `51584507978` reported `southcentralus` / `Azure`; a separate CI job in run `51595550912` reported `westus` / `Azure`. These are runner-cloud placements only.
+- Added `scripts/update/collect_runner_vantage.py` and focused tests. The collector queries the GitHub Actions jobs endpoint for the exact run attempt, fetches only the completed Observation-only Capture job logs, bounds the ZIP archive/entry/extraction sizes, parses only the two runner metadata groups, and emits `observed` or `unavailable`.
+- Updated the existing `.github/workflows/update.yml` with a read-only downstream job, restricted to a successful observation-only run on `test`. It uploads only `runner-vantage.json` as a GitHub Actions artifact with 30-day retention. No raw job log is archived, no external endpoint/storage is introduced, and failure to capture metadata does not change Observation V2 success.
+- Removed repository-variable bindings for self-declared country, region, ASN, network type, and probe software version from all Update Configs jobs. The old optional Observation V2 fields remain readable for historical schema compatibility; the active workflow no longer injects self-declared vantage values. Runner placement is stored separately and is not an ML feature, ranking signal, eligibility rule, quota, validation condition, or publication input.
+- The runtime wiring test now asserts the absence of self-declared vantage variables, the test-only job gate, read-only permissions, the artifact retention bound, and removal of the local-only regional CLI/module.
+
+#### Toolchain and exact-SHA validation correction
+
+- The Regional Result Intake implementation commit `a0f063fe0f713d6686dbf5667ddce18b3c2166f4` had exact-SHA CI run `51595550912` fail at Rust toolchain setup. The runner log shows that `1.101.0` does not exist on `static.rust-lang.org` (HTTP 404); Rust compilation, formatting, tests, and Clippy were therefore skipped. This was not a passing code validation.
+- Corrected `rust-toolchain.toml` to Rust `1.100.1`, the latest stable release listed by the official Rust release announcements as of 2026-12-24. The preceding 1.101.0 statement in §14.38 is superseded and incorrect.
+- No Cargo dependency was added for the cancelled intake implementation; the existing dependency set and lockfile were not hand-edited. Existing GitHub Actions pins were not changed in this tranche.
+- The new implementation requires a fresh exact-SHA functional CI run. Do not mark the runner-placement collector or this architecture correction accepted until the final signed source SHA passes the complete validate job, including Cargo metadata, format, tests, ML fallback, and Clippy.
+
+#### Scope and gates
+
+- Phase 6 remains IN PROGRESS / NOT ACCEPTED, limited to GitHub-hosted runner-placement attribution. It cannot deliver independent regional/ISP coverage and does not authorize regional consumer claims.
+- Phase 4 remains in progress and shadow-only. Phase 5 remains NOT STARTED and gated on formal Phase 4 acceptance. Phases 7–8 remain NOT STARTED. The all-phases deployment freeze remains active.
+- All implementation changes remain on `test`. `main`, production subscriptions, and production workflows were not modified by this architecture correction.

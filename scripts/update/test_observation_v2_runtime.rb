@@ -18,13 +18,7 @@ end
 
 observation_env = {
   "PROXYRIFT_OBSERVATION_HMAC_KEY" => "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}",
-  "PROXYRIFT_TMP_DIR" => "/tmp/proxyrift",
-  "PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN" => "${{ vars.PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN }}",
-  "PROXYRIFT_OBSERVATION_COUNTRY" => "${{ vars.PROXYRIFT_OBSERVATION_COUNTRY }}",
-  "PROXYRIFT_OBSERVATION_REGION" => "${{ vars.PROXYRIFT_OBSERVATION_REGION }}",
-  "PROXYRIFT_OBSERVATION_ASN" => "${{ vars.PROXYRIFT_OBSERVATION_ASN }}",
-  "PROXYRIFT_OBSERVATION_NETWORK_TYPE" => "${{ vars.PROXYRIFT_OBSERVATION_NETWORK_TYPE }}",
-  "PROXYRIFT_OBSERVATION_PROBE_VERSION" => "${{ vars.PROXYRIFT_OBSERVATION_PROBE_VERSION }}"
+  "PROXYRIFT_TMP_DIR" => "/tmp/proxyrift"
 }
 expected_observation_steps = [
   "Restore prior signed Observation V2 history",
@@ -140,12 +134,47 @@ abort "Observation-only mode must use the signed Observation V2 key for collecti
   [observe_restore, observe_collector, observe_followup, observe_light, observe_evaluator].all? do |step|
     step && step.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}"
   end
-abort "Observation-only target vantage and temp environment must be consistent across collection, Stability and Light" unless
-  [observe_collector, observe_followup, observe_light].all? do |step|
-    step && observation_env.all? do |name, value|
-      step.dig("env", name) == value
-    end
+legacy_vantage_keys = %w[
+  PROXYRIFT_OBSERVATION_VANTAGE_OPT_IN
+  PROXYRIFT_OBSERVATION_COUNTRY
+  PROXYRIFT_OBSERVATION_REGION
+  PROXYRIFT_OBSERVATION_ASN
+  PROXYRIFT_OBSERVATION_NETWORK_TYPE
+  PROXYRIFT_OBSERVATION_PROBE_VERSION
+]
+all_update_steps = update.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
+abort "Update Configs must not accept self-declared country, region, ASN, ISP or network-type metadata" unless
+  all_update_steps.none? do |step|
+    legacy_vantage_keys.any? { |key| step.fetch("env", {}).key?(key) }
   end
+
+runner_vantage = update.fetch("jobs").fetch("runner-vantage")
+runner_vantage_steps = runner_vantage.fetch("steps")
+runner_vantage_capture = runner_vantage_steps.find do |step|
+  step["name"] == "Collect runner placement metadata from the observation job log"
+end
+runner_vantage_upload = runner_vantage_steps.find do |step|
+  step["name"] == "Upload runner placement evidence"
+end
+abort "Runner placement collection must run only after successful observation-only capture on test" unless
+  runner_vantage["if"] == "${{ inputs.observation_only == true && github.ref == 'refs/heads/test' && needs.observe.result == 'success' }}" &&
+  runner_vantage["needs"] == ["observe"] &&
+  runner_vantage["runs-on"] == "ubuntu-latest"
+abort "Runner placement collector must use read-only GitHub Actions and repository permissions" unless
+  runner_vantage.dig("permissions", "actions") == "read" &&
+  runner_vantage.dig("permissions", "contents") == "read" &&
+  runner_vantage_capture &&
+  runner_vantage_capture.fetch("run", "").include?("scripts/update/collect_runner_vantage.py") &&
+  runner_vantage_capture.dig("env", "GH_TOKEN") == "${{ github.token }}" &&
+  runner_vantage_capture.dig("env", "RUNNER_ENVIRONMENT") == "${{ runner.environment }}"
+abort "Runner placement evidence must be stored only as a bounded GitHub Actions artifact" unless
+  runner_vantage_upload &&
+  runner_vantage_upload.dig("uses") == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" &&
+  runner_vantage_upload.dig("with", "retention-days").to_s == "30" &&
+  runner_vantage_upload.dig("with", "name") == "runner-vantage-${{ github.run_id }}-${{ github.run_attempt }}" &&
+  !File.exist?("src/regional_intake.rs") &&
+  !File.exist?("src/bin/regional_result_intake.rs") &&
+  !File.read("src/lib.rs", encoding: "UTF-8").include?("pub mod regional_intake;")
 abort "Independent transport target-health probes must be enabled only for observation-only capture" unless
   observe_collector.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
     collect_transport.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH").nil?
