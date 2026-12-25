@@ -7422,8 +7422,7 @@ mod phase4_observation_capture_tests {
         assert_eq!(store.append([base], observed_at).unwrap(), 1);
 
         let candidates = vec![candidate.clone()];
-        let source_identities =
-            HashMap::from([(candidate.clone(), source_identity.clone())]);
+        let source_identities = HashMap::from([(candidate.clone(), source_identity.clone())]);
         let records = store.read(observed_at).unwrap();
         assert_eq!(
             stability_followup_candidates_by_age(
@@ -7470,17 +7469,15 @@ mod phase4_observation_capture_tests {
         assert_eq!(store.append([reconnect], observed_at).unwrap(), 1);
 
         let records = store.read(observed_at).unwrap();
-        assert!(
-            stability_followup_candidates_by_age(
-                &candidates,
-                &source_identities,
-                &store,
-                &records,
-                observed_at + 1,
-                "111111111_1",
-            )
-            .is_empty()
-        );
+        assert!(stability_followup_candidates_by_age(
+            &candidates,
+            &source_identities,
+            &store,
+            &records,
+            observed_at + 1,
+            "111111111_1",
+        )
+        .is_empty());
 
         let path = store.path().to_path_buf();
         let lock_path = path.with_file_name(format!(
