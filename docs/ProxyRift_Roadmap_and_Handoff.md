@@ -2747,3 +2747,36 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Post-merge verification remains outstanding: run normal Update Configs on main and inspect the next signed Observation V2 artifact. Confirm the Light capture warning is absent and the run contributes LightPrecheck, StrictValidation, Stability1MiB, SustainedStream9MiB, PublicationEligibility, and eligible delayed/cross-run Reconnect evidence. Reconcile stage counts against candidate-level outcomes; a green workflow and successful subscription output alone are not sufficient. Run #2390 predates PR #391 and cannot verify this merge.
 - Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass. Production SpeedRanking remains a separate track.
 - Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
+
+
+### 14.49 Phase 4 Observation V2 history restore naming fix PR — 2026-12-25
+
+#### Production diagnosis
+
+- Update Configs run #2392 (51792656972, attempt 1) completed successfully on main commit 7bccedfe1b25e446da2a282c5d9037c1d18a695c. Light published 151/200 configs; all 151 published configs passed the sing-box 10 MiB validation report. Signed Light stage capture appended 6,000 records, with no Light capture-failure warning.
+- The Observation V2 restore log nevertheless reported that it restored history from Update Configs run 51653249317, even though the immediately preceding production run #2391 (51786152657) had uploaded both its signed Observation V2 history artifact and ML shadow report.
+- The restore scanner only recognized legacy names of the form `observation-v2-<workflow_run_id>-<attempt>` and `ml-intelligence-v2-<workflow_run_id>-<attempt>`. The current artifact uploader names the files `ProxyRift • Run #2391 • 03 Observation V2 history • Attempt 1` and `ProxyRift • Run #2391 • 04 ML Intelligence V2 shadow • Attempt 1`. Here `2391` is the workflow run number, not the global GitHub workflow-run ID `51786152657`. The scanner rejected the current artifacts when the filename number did not match `workflow_run.id`, then fell back to the older legacy-named corpus.
+- Consequently, the #2392 ML input contained 10,229 rows but none from #2391: 8,085 rows belonged to #2392 and 2,144 came from the older restored run 51653249317. The #2391 artifact itself contained 8,013 current-run records. The absent #2391 records prevented the delayed follow-up selector from seeing otherwise time-qualified same-candidate/source history; the #2392 report therefore had zero accepted cross-run Reconnect pairs.
+- The workflow step `Persist Light learning state` being skipped in #2392 was expected, not a persistence failure. That step is a fallback used when published-output preparation fails. On the successful publication path, `publish_generated_changes.py` commits the Light history, Light training, candidate ledger, and source registry state with the generated subscriptions. The fallback condition was left unchanged.
+
+#### Implementation and regression coverage
+
+- The restore scanner now accepts both the current human-readable artifact names and the legacy names. For current names it takes the authoritative workflow-run identity from GitHub's `workflow_run.id` metadata and pairs the Observation V2 history with the ML shadow report by workflow-run ID and attempt. Legacy filenames continue to be accepted only when their embedded run ID matches the GitHub metadata.
+- Existing branch, repository, retention, archive-size, HMAC-key, and signed-store validation remains in place. No validation thresholds, direct-probe requirements, negative-label semantics, or ML readiness gates were relaxed.
+- Added Python regression tests for current artifact naming where run number differs from workflow-run ID, mismatched artifact attempts, and legacy filename/run-ID mismatch. Existing legacy artifact tests remain.
+- Added a Rust regression test proving that a restored direct 9 MiB pass becomes eligible for a delayed reconnect follow-up inside the configured age window, and that a recorded direct reconnect suppresses a duplicate follow-up. The production reconnect selector and its 25-minute-to-24-hour window were not weakened.
+
+#### PR, branch, and verification
+
+- PR #392: https://github.com/rektro/ProxyRift/pull/392 — Fix Observation V2 restore with readable artifact names. Source branch: `fix/observation-v2-artifact-restore`; base: `main`.
+- Final PR head: `93e73d7f53470b6cf47cc031ab121911a8184705`. GitHub reports the commit signature as Verified. The PR contains only `scripts/update/sync_observation_v2.py`, `scripts/update/test_sync_observation_v2.py`, and the focused regression test in `src/bin/polish_light.rs`; it contains no handoff or other documentation files.
+- Exact-head CI run #3197 (51800743736) completed successfully on the signed PR head. Python tests, Phase 4 Observation V2 runtime wiring, repository/workflow checks, sing-box and Mihomo export validation, publishing/retry and state-persistence tests, `cargo fmt --all -- --check`, `cargo test --release --all-targets`, `cargo clippy --release --all-targets -- -D warnings`, and whitespace validation all passed.
+- Exact-head signing workflow run 51800739414 completed successfully. The CodeQL Python, Ruby, and Actions analyses completed successfully; Rust CodeQL analysis was still running at this handoff checkpoint and is not part of the required code-CI completion gate.
+- PR #392 remains OPEN and unmerged. No source changes were made directly to `main` or `test`; this section is the canonical documentation-only update on `test`.
+
+#### Next production verification and Phase 4 gate
+
+- After PR #392 is merged by the owner, inspect the next normal Update Configs run on `main`. Confirm that Observation V2 restore selects the preceding run's current-name artifact (rather than falling back to an older legacy corpus), and that the restored corpus includes the previous run's records.
+- Check whether the delayed follow-up selector logs eligible candidates and whether direct cross-run reconnect records are appended. Verify the actual signed Reconnect records, their candidate/source linkage, timestamps, direct-probe evidence, and corresponding ML stability accepted-sample count. A successful restore or a green workflow alone does not establish a Stability label.
+- Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only. This fix repairs the evidence-history continuity path; it does not establish representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup quality, sufficient Stability samples, or policy acceptance. Production SpeedRanking remains separate and active.
+- Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
