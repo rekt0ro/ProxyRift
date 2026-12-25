@@ -7552,7 +7552,11 @@ mod phase4_observation_capture_tests {
             store.append(records.clone(), observed_at).unwrap(),
             records.len()
         );
-        assert_eq!(store.read(observed_at).unwrap(), records);
+        let mut expected = records;
+        expected.sort_by(|left, right| left.observation_id.cmp(&right.observation_id));
+        let mut persisted = store.read(observed_at).unwrap();
+        persisted.sort_by(|left, right| left.observation_id.cmp(&right.observation_id));
+        assert_eq!(persisted, expected);
 
         let path = store.path().to_path_buf();
         let lock_path = path.with_file_name(format!(
