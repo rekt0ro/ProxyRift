@@ -4258,8 +4258,17 @@ impl LightObservationCandidateGroup {
             .any(|config| candidates.contains(config))
     }
 
-    fn find<'a, T>(&self, values: &'a HashMap<String, T>) -> Option<&'a T> {
-        self.configs.iter().find_map(|config| values.get(config))
+    fn find<'a, T>(&'a self, values: &'a HashMap<String, T>) -> Option<&'a T> {
+        self.find_with_config(values).map(|(_, value)| value)
+    }
+
+    fn find_with_config<'a, T>(
+        &'a self,
+        values: &'a HashMap<String, T>,
+    ) -> Option<(&'a String, &'a T)> {
+        self.configs
+            .iter()
+            .find_map(|config| values.get(config).map(|value| (config, value)))
     }
 }
 
@@ -4392,8 +4401,14 @@ async fn persist_light_observation_v2(
             continue;
         };
         let source_identity = group.source_identity.as_deref();
-        let precheck_metrics = group.find(global_metadata);
+        let precheck_measurement = group.find_with_config(global_metadata);
+        let precheck_metrics = precheck_measurement.map(|(_, metrics)| metrics);
         let precheck_attempted = group.contains(precheck_tested) || precheck_metrics.is_some();
+        let precheck_evidence_kind = precheck_measurement.and_then(|(config, _)| {
+            precheck_reused
+                .contains(config)
+                .then_some(EvidenceKind::ReusedPrecheck)
+        });
         let precheck_profile = match precheck_metrics {
             Some(metrics)
                 if metrics
@@ -4419,9 +4434,7 @@ async fn persist_light_observation_v2(
             precheck_metrics,
             &precheck_target_health,
             None,
-            group
-                .contains(precheck_reused)
-                .then_some(EvidenceKind::ReusedPrecheck),
+            precheck_evidence_kind,
         )?;
         let precheck_passed = precheck.outcome == ObservationOutcome::Pass;
         records.push(precheck);
