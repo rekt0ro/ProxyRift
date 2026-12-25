@@ -718,8 +718,7 @@ impl ObservationRecord {
 
         match self.outcome {
             ObservationOutcome::Pass => {
-                let derived_selection =
-                    self.evidence_kind == Some(EvidenceKind::DerivedSelection);
+                let derived_selection = self.evidence_kind == Some(EvidenceKind::DerivedSelection);
                 if (self.successes == 0 && !derived_selection)
                     || (derived_selection && (self.attempts != 0 || self.successes != 0))
                     || !matches!(
