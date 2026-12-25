@@ -5504,7 +5504,7 @@ async fn main() -> Result<(), String> {
     );
     let (strict_verified, strict_tested) =
         validate_light_strict_shadow_sample(&xray, &singbox, &strict_candidates, workers).await;
-    if persist_light_observation_v2(
+    if let Err(error) = persist_light_observation_v2(
         &discovery_candidates,
         &observation_run_id(run_timestamp),
         &selected,
@@ -5523,9 +5523,10 @@ async fn main() -> Result<(), String> {
         workers,
     )
     .await
-    .is_err()
     {
-        println!("[WARN] [Observation V2] Light stage capture failed; continuing with the existing subscription output");
+        println!(
+            "[WARN] [Observation V2] Light stage capture failed; continuing with the existing subscription output: {error}"
+        );
     }
 
     let mut protocol_counts = BTreeMap::<String, usize>::new();
