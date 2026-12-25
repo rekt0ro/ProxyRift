@@ -2724,3 +2724,25 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass. Production SpeedRanking results remain a separate model track.
 - Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
 
+### 14.48 Phase 4 Light Observation V2 normalized candidate grouping fix PR — 2026-12-25
+
+#### Production evidence and root cause
+
+- Production Update Configs run #2390 (51778142079), executed after PR #390 merged into main, completed successfully on merge commit 3ddfcf8564a7bd28ffed6c43ab4d6743ebc48a31. Light published 126/200 configs; 1 MiB Stability measured 370/422 and 9 MiB sustained transfer passed 210/279.
+- Despite successful publication, Light Observation V2 capture failed with `candidate advanced after a non-pass validation outcome`. The signed Observation V2 corpus loaded 4,197 records, but the run did not append the Light stage batch. ML shadow reported 0/3 classifiers and 0/3 regressors ready. These results do not indicate a production subscription publication failure.
+- The transition validator groups records by normalized HMAC candidate fingerprint, source fingerprint, run ID, and attempt index. Candidate fingerprinting intentionally normalizes presentation aliases, including VMess `ps` names and URI fragments. The Light producer previously deduplicated raw config strings instead, so two presentation aliases of one candidate/source could produce overlapping stage chains and violate the validator's progression invariant.
+- The correction groups candidate aliases by normalized candidate fingerprint plus source identity before creating the Light stage chain. Probe attempt/results are aggregated across aliases into one coherent set of LightPrecheck, StrictValidation, Stability1MiB, SustainedStream9MiB, Reconnect, and PublicationEligibility records. ReusedPrecheck provenance follows the exact alias supplying the selected precheck measurement; the validator and quality thresholds are not weakened.
+- Added a regression test with VMess candidates whose only difference is the presentation `ps` field. It checks normalized grouping, aggregation across aliases, signed append, and read-back of one coherent stage chain.
+
+#### PR and verification
+
+- PR #391: https://github.com/rekt0ro/ProxyRift/pull/391 — Fix Light Observation V2 candidate stage deduplication.
+- Source branch: `fix/light-observation-stage-dedup`, created directly from current main at e55b4c7a679467ec9d1b1071851e8b72b241039f. PR target is main. Current signed PR head: ba043fb46b177abb42c3c0dc7b4196c350476e0d; GitHub reports the commit signature as Verified. The PR is OPEN, UNMERGED, and mergeable at this checkpoint.
+- CI for the pre-sign head 8ccec8eb52a15af955d7fcbb98cc321a672e7d51 was cancelled when the signing workflow replaced it with the verified commit. Do not treat that cancelled run as a CI pass. CI run 51784308851 and CodeQL run 51784308892 are running on the exact signed head ba043fb46b177abb42c3c0dc7b4196c350476e0d at this checkpoint; completion and conclusions must be re-verified.
+- Source diff is limited to `src/bin/polish_light.rs`. No source-code changes were made to main or test. This handoff entry is the only requested change on test.
+
+#### Next action and phase gate
+
+- After PR #391 merges, run normal Update Configs on main and inspect the signed Observation V2 artifact. Confirm the capture warning is absent and that the run contributes LightPrecheck, StrictValidation, Stability1MiB, SustainedStream9MiB, PublicationEligibility, and eligible delayed/cross-run Reconnect evidence. Reconcile stage counts against candidate-level outcomes; a green workflow and successful subscription output alone are not sufficient.
+- Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass. Production SpeedRanking remains a separate track.
+- Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
