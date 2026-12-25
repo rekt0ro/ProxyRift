@@ -2768,7 +2768,7 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 
 #### PR, branch, and verification
 
-- PR #392: https://github.com/rektro/ProxyRift/pull/392 — Fix Observation V2 restore with readable artifact names. Source branch: `fix/observation-v2-artifact-restore`; base: `main`.
+- PR #392: https://github.com/rekt0ro/ProxyRift/pull/392 — Fix Observation V2 restore with readable artifact names. Source branch: `fix/observation-v2-artifact-restore`; base: `main`.
 - Final PR head: `93e73d7f53470b6cf47cc031ab121911a8184705`. GitHub reports the commit signature as Verified. The PR contains only `scripts/update/sync_observation_v2.py`, `scripts/update/test_sync_observation_v2.py`, and the focused regression test in `src/bin/polish_light.rs`; it contains no handoff or other documentation files.
 - Exact-head CI run #3197 (51800743736) completed successfully on the signed PR head. Python tests, Phase 4 Observation V2 runtime wiring, repository/workflow checks, sing-box and Mihomo export validation, publishing/retry and state-persistence tests, `cargo fmt --all -- --check`, `cargo test --release --all-targets`, `cargo clippy --release --all-targets -- -D warnings`, and whitespace validation all passed.
 - Exact-head signing workflow run 51800739414 completed successfully. The CodeQL Python, Ruby, and Actions analyses completed successfully; Rust CodeQL analysis was still running at this handoff checkpoint and is not part of the required code-CI completion gate.
