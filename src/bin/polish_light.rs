@@ -7214,7 +7214,10 @@ mod phase4_observation_capture_tests {
         EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
         ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
     };
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
     use proxyrift::validator::TargetHealthEvidence;
+    use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
