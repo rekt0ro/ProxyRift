@@ -2780,3 +2780,38 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Check whether the delayed follow-up selector logs eligible candidates and whether direct cross-run reconnect records are appended. Verify the actual signed Reconnect records, their candidate/source linkage, timestamps, direct-probe evidence, and corresponding ML stability accepted-sample count. A successful restore or a green workflow alone does not establish a Stability label.
 - Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only. This fix repairs the evidence-history continuity path; it does not establish representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup quality, sufficient Stability samples, or policy acceptance. Production SpeedRanking remains separate and active.
 - Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
+
+### 14.50 Phase 4 Observation V2 successful-snapshot restore and cancelled-attempt exclusion PR — 2026-12-25
+
+#### Production diagnosis — Update Configs #2395
+
+- Run #2395 (51808023931, attempt 1) completed successfully on main at merge commit 838d4276f87aeb4f34b44c4d5917905d10c358db from PR #392. Light publication succeeded with 153/200 configs, and the run appended 6,000 signed Light stage summaries. The Observation V2 capture producer itself did not fail.
+- The restore log selected Update Configs run #2394 (51807418512). GitHub reports #2394 as cancelled: its Collect & Validate job was cancelled during collection, before Light subscription building and publication. Its partial Observation V2 artifact nevertheless existed and contained 1,340 rows.
+- The #2395 corpus contained 11,469 rows: 7,985 from #2395, 1,340 from cancelled #2394, and 2,144 from the older legacy run 51653249317. It contained no rows from successful, retained runs #2391 (51786152657), #2392 (51792656972), or #2393 (51799988925), even though their Observation V2 artifacts were still available.
+- The scanner introduced by PR #392 correctly parsed modern artifact names and used workflow_run.id, but treated the existence of a matching Observation V2/ML artifact pair as proof of completion. It did not query the workflow attempt's actual conclusion, and it selected only the newest artifact instead of recovering missing history from earlier successful snapshots.
+- All 1,000 Reconnect rows in #2395 were NotTested, with no accepted direct reconnect evidence. The earlier #2391, #2392, and #2393 artifacts contained 154, 149, and 154 direct 9 MiB passes respectively. The missing history prevented the follow-up selector from evaluating those older observations in the #2395 restored store. Do not treat timestamp overlap alone as a verified Reconnect label.
+
+#### Implementation and regression coverage
+
+- The restore scanner now resolves each artifact to its exact GitHub workflow-run attempt and verifies run ID, attempt number, workflow name/path, repository identity, branch, completion status, and conclusion. Only completed successful Update Configs attempts can supply history.
+- Cancelled, failed, still-running, or unverifiable attempts are excluded by the exact (workflow_run_id, attempt) pair. This also preserves a successful earlier attempt when a later retry of the same workflow run is cancelled.
+- Restore no longer relies on a paired ML shadow artifact as a substitute for workflow completion. It merges missing records across retained successful snapshots, de-duplicates by observation_id, rejects conflicting IDs, filters expired records, enforces the existing record/store size limits, sorts deterministically, and atomically writes the merged corpus.
+- Added regression coverage for the #2393-success / #2394-cancelled scenario, snapshot backfill and de-duplication, unknown workflow-attempt metadata, cancelled retry versus successful earlier attempt, modern artifact naming, actual workflow-run identity, mismatched attempts, observation-ID collisions, retention/size limits, and fallback when a snapshot is invalid.
+- No workflow YAML, publication behavior, candidate-selection limits, validation thresholds, direct-probe requirements, negative-label semantics, or ML readiness gates were changed. The source change is limited to scripts/update/sync_observation_v2.py and scripts/update/test_sync_observation_v2.py.
+
+#### PR, branch, and verification
+
+- PR #392 was merged by the repository owner on 2026-12-25 at 15:34:49 UTC. Its merge commit is 838d4276f87aeb4f34b44c4d5917905d10c358db. This supersedes the earlier open/unmerged checkpoint recorded in §14.49.
+- PR #393: https://github.com/rekt0ro/ProxyRift/pull/393 — Restore Observation V2 from successful workflow snapshots. Source branch: fix/observation-v2-successful-snapshot-merge; target: main.
+- Final PR head: 34b66613f14b5470d7fd8a125b8c2dd209b9e93e; GitHub reports its commit signature as Verified. The PR contains only the two restore-script/test files listed above. The PR is mergeable and remains OPEN / UNMERGED.
+- Exact signed-head CI run 51832174817 completed successfully. Python syntax and all Python tests (including 20 Observation V2 restore tests), Ruby syntax/tests, shell and workflow checks, Observation V2 runtime wiring, publisher/retry tests, sing-box and Mihomo export validation, cargo fmt --all -- --check, cargo test --release --all-targets, cargo clippy --release --all-targets -- -D warnings, and whitespace validation all passed.
+- Exact-head signing workflow completed successfully. CodeQL Actions, Python, and Ruby analyses completed successfully; Rust CodeQL was still running at this checkpoint and is outside the required code-CI completion gate.
+- No merge was performed. No source-code change was made on main or test; this section is the canonical documentation-only update on test.
+
+#### Next production verification and Phase 4 gate
+
+- After PR #393 is merged by the owner, inspect the next normal Update Configs run on main. Confirm that restore skips #2394's cancelled attempt, recovers the missing successful #2391–#2393 history, and reports the merged snapshot/record counts. Inspect the signed artifact itself; a restore log by itself is insufficient.
+- Confirm that delayed Stability selection sees the restored direct 9 MiB passes and that the run appends actual direct Reconnect records with correct candidate/source linkage and timestamps. Reconcile the ML Stability accepted-sample count against those signed records.
+- Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup quality, sufficient Stability samples, and policy review all pass. Production SpeedRanking remains separate and active.
+- Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
+
