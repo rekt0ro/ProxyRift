@@ -4277,7 +4277,7 @@ fn build_light_observation_candidate_groups<'a>(
     observation_key: &ObservationKey,
     max_candidates: usize,
 ) -> Vec<LightObservationCandidateGroup> {
-    let mut groups = Vec::new();
+    let mut groups: Vec<LightObservationCandidateGroup> = Vec::new();
     let mut group_indices = HashMap::<(String, Option<String>), usize>::new();
 
     for config in candidate_configs {
