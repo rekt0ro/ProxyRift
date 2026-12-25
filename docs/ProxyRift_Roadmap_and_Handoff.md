@@ -2737,9 +2737,9 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 #### PR and verification
 
 - PR #391: https://github.com/rekt0ro/ProxyRift/pull/391 — Fix Light Observation V2 candidate stage deduplication.
-- Source branch: `fix/light-observation-stage-dedup`, created directly from current main at e55b4c7a679467ec9d1b1071851e8b72b241039f. PR target is main. Current signed PR head: ba043fb46b177abb42c3c0dc7b4196c350476e0d; GitHub reports the commit signature as Verified. The PR is OPEN, UNMERGED, and mergeable at this checkpoint.
-- CI for the pre-sign head 8ccec8eb52a15af955d7fcbb98cc321a672e7d51 was cancelled when the signing workflow replaced it with the verified commit. Do not treat that cancelled run as a CI pass. CI run 51784308851 and CodeQL run 51784308892 are running on the exact signed head ba043fb46b177abb42c3c0dc7b4196c350476e0d at this checkpoint; completion and conclusions must be re-verified.
-- Source diff is limited to `src/bin/polish_light.rs`. No source-code changes were made to main or test. This handoff entry is the only requested change on test.
+- Source branch: `fix/light-observation-stage-dedup`, created directly from main at e55b4c7a679467ec9d1b1071851e8b72b241039f. PR target is main. Current head: 7827c54b23ee272f8bb23b4535fb4357b5ff9d6c; GitHub reports the commit signature as Verified. The PR is OPEN, UNMERGED, and mergeable at this checkpoint.
+- CI attempts on pre-sign heads were cancelled by the repository's commit-signing workflow; these are not passes. Run #3192 (51785729129) is the current validation run on the exact signed head 7827c54b23ee272f8bb23b4535fb4357b5ff9d6c. Python tests, Observation V2 runtime wiring, repository/workflow policy checks, sing-box/Mihomo validation, publishing-retry checks, and Rust formatting have passed. `cargo test --release --all-targets` is still in progress; Clippy and whitespace checks have not run yet. The immediately preceding head's one regression-test failure was only an order-sensitive comparison against `ObservationStore::read()`; the test now sorts both persisted and expected records by observation ID before comparing. Re-verify the final run result before treating this PR as validated.
+- Source diff is limited to `src/bin/polish_light.rs`. No source-code changes were made on main or test; this handoff entry is the documentation-only change on test.
 
 #### Next action and phase gate
 
