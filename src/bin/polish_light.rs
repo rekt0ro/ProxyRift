@@ -6,9 +6,8 @@ use proxyrift::light_training::{
     persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
 };
 use proxyrift::observation_v2::{
-    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
-    ObservationKey, ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
-    ObservationStore,
+    Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
+    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
     ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
@@ -7223,12 +7222,12 @@ mod phase4_observation_capture_tests {
         create_light_observation_record, create_light_publication_record,
         light_observation_decision, workflow_run_group_id, ProxyMetrics,
     };
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
     use proxyrift::observation_v2::{
         EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
         ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
     };
-    use base64::engine::general_purpose::STANDARD;
-    use base64::Engine;
     use proxyrift::validator::TargetHealthEvidence;
     use std::collections::{HashMap, HashSet};
     use std::fs;
@@ -7369,7 +7368,8 @@ mod phase4_observation_capture_tests {
         let followup =
             append_observation_run_id_suffix("51670408798_1", "stability_followup").unwrap();
         assert_eq!(workflow_run_group_id(&followup), "51670408798_1");
-    } 
+    }
+
     #[test]
     fn vmess_presentation_aliases_share_one_light_observation_chain() {
         let first_payload = serde_json::json!({
@@ -7398,7 +7398,10 @@ mod phase4_observation_capture_tests {
             (second.clone(), source_identity),
         ]);
         let key = ObservationKey::from_secret(&"g".repeat(48)).unwrap();
-        assert_eq!(key.candidate_fingerprint(&first), key.candidate_fingerprint(&second));
+        assert_eq!(
+            key.candidate_fingerprint(&first),
+            key.candidate_fingerprint(&second)
+        );
 
         let groups = build_light_observation_candidate_groups(
             [&first, &second],
@@ -7545,7 +7548,10 @@ mod phase4_observation_capture_tests {
         .unwrap();
 
         let records = vec![precheck, strict, stability, stream, reconnect, publication];
-        assert_eq!(store.append(records.clone(), observed_at).unwrap(), records.len());
+        assert_eq!(
+            store.append(records.clone(), observed_at).unwrap(),
+            records.len()
+        );
         assert_eq!(store.read(observed_at).unwrap(), records);
 
         let path = store.path().to_path_buf();
@@ -7556,5 +7562,4 @@ mod phase4_observation_capture_tests {
         let _ = fs::remove_file(path);
         let _ = fs::remove_file(lock_path);
     }
-
 }
