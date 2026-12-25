@@ -7220,7 +7220,8 @@ mod phase4_observation_capture_tests {
     use super::{
         append_observation_run_id_suffix, build_light_observation_candidate_groups,
         create_light_observation_record, create_light_publication_record,
-        light_observation_decision, workflow_run_group_id, ProxyMetrics,
+        light_observation_decision, stability_followup_candidates_by_age, workflow_run_group_id,
+        ProxyMetrics,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -7368,6 +7369,126 @@ mod phase4_observation_capture_tests {
         let followup =
             append_observation_run_id_suffix("51670408798_1", "stability_followup").unwrap();
         assert_eq!(workflow_run_group_id(&followup), "51670408798_1");
+    }
+
+    #[test]
+    fn restored_nine_mib_pass_becomes_one_delayed_reconnect_followup() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = std::env::temp_dir().join(format!(
+            "proxyrift-light-stability-followup-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let key = ObservationKey::from_secret(&"s".repeat(48)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let observed_at = 1_800_000_000;
+        let base_run_id = "123456789_1";
+        let current_run_id = "987654321_1";
+        let candidate = "socks5://node.example:1080".to_string();
+        let source_identity = "source-identity".to_string();
+        let metrics = ProxyMetrics {
+            successes: 2,
+            attempts: 2,
+            median_ms: 100.0,
+            min_ms: 90.0,
+            jitter_ms: 10.0,
+            throughput_kbps: 1200.0,
+            bytes_transferred: 9 * 1_048_576,
+            successful_targets: vec![
+                "https://target-a.invalid/".to_string(),
+                "https://target-b.invalid/".to_string(),
+            ],
+        };
+        let base = create_light_observation_record(
+            &store,
+            &candidate,
+            Some(&source_identity),
+            base_run_id,
+            observed_at - 3600,
+            ObservationStage::SustainedStream9MiB,
+            TargetProfile::SustainedStreamTargetPool,
+            Some(ProbeProfile::SustainedStream9MiB),
+            true,
+            Some(&metrics),
+            &healthy_targets(),
+            Some(9 * 1_048_576),
+            None,
+        )
+        .unwrap();
+        assert_eq!(base.outcome, ObservationOutcome::Pass);
+        assert_eq!(base.evidence_kind, Some(EvidenceKind::DirectProbe));
+        assert_eq!(store.append([base], observed_at).unwrap(), 1);
+
+        let candidates = vec![candidate.clone()];
+        let source_identities =
+            HashMap::from([(candidate.clone(), source_identity.clone())]);
+        let records = store.read(observed_at).unwrap();
+        assert_eq!(
+            stability_followup_candidates_by_age(
+                &candidates,
+                &source_identities,
+                &store,
+                &records,
+                observed_at,
+                current_run_id,
+            ),
+            candidates
+        );
+
+        let reconnect_run_id =
+            append_observation_run_id_suffix(current_run_id, "stability_followup").unwrap();
+        let reconnect_metrics = ProxyMetrics {
+            successes: 1,
+            attempts: 1,
+            median_ms: 100.0,
+            min_ms: 100.0,
+            jitter_ms: 0.0,
+            throughput_kbps: 0.0,
+            bytes_transferred: 0,
+            successful_targets: vec!["https://target-a.invalid/".to_string()],
+        };
+        let reconnect = create_light_observation_record(
+            &store,
+            &candidate,
+            Some(&source_identity),
+            &reconnect_run_id,
+            observed_at,
+            ObservationStage::Reconnect,
+            TargetProfile::None,
+            Some(ProbeProfile::Reconnect),
+            true,
+            Some(&reconnect_metrics),
+            &healthy_targets(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(reconnect.outcome, ObservationOutcome::Pass);
+        assert_eq!(reconnect.evidence_kind, Some(EvidenceKind::DirectProbe));
+        assert_eq!(store.append([reconnect], observed_at).unwrap(), 1);
+
+        let records = store.read(observed_at).unwrap();
+        assert!(
+            stability_followup_candidates_by_age(
+                &candidates,
+                &source_identities,
+                &store,
+                &records,
+                observed_at + 1,
+                "111111111_1",
+            )
+            .is_empty()
+        );
+
+        let path = store.path().to_path_buf();
+        let lock_path = path.with_file_name(format!(
+            "{}.lock",
+            path.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(lock_path);
     }
 
     #[test]

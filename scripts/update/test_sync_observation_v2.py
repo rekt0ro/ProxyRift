@@ -74,11 +74,12 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         branch: str = "main",
         expired: bool = False,
         size: int = 2600,
+        name: str | None = None,
     ) -> dict[str, object]:
         timestamp = datetime.fromtimestamp(created_at, timezone.utc).isoformat().replace("+00:00", "Z")
         return {
             "id": run_id + 3000,
-            "name": f"ml-intelligence-v2-{run_id}-1",
+            "name": name or f"ml-intelligence-v2-{run_id}-1",
             "size_in_bytes": size,
             "expired": expired,
             "created_at": timestamp,
@@ -129,6 +130,76 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             ),
         )
         self.assertEqual(api.call_count, 1)
+
+    def test_restore_accepts_current_readable_artifact_names(self) -> None:
+        run_id = 51786152657
+        run_number = 2391
+        attempt = 2
+        env = dict(self.env, GITHUB_RUN_ID="51792656972")
+        observation_name = (
+            f"ProxyRift • Run #{run_number} • 03 Observation V2 history • Attempt {attempt}"
+        )
+        report_name = (
+            f"ProxyRift • Run #{run_number} • 04 ML Intelligence V2 shadow • Attempt {attempt}"
+        )
+        observation = self.artifact(
+            run_id,
+            self.now - 60,
+            name=observation_name,
+        )
+        report = self.report_artifact(
+            run_id,
+            self.now - 60,
+            name=report_name,
+        )
+        artifacts = [observation, report]
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b'{"schema_version":2,"record":"restored-modern-name"}\n',
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertEqual(
+            target.read_bytes(),
+            b'{"schema_version":2,"record":"restored-modern-name"}\n',
+        )
+        self.assertEqual(download.call_args.args[0], observation["archive_download_url"])
+
+    def test_restore_does_not_pair_modern_artifacts_from_different_attempts(self) -> None:
+        run_id = 51786152657
+        env = dict(self.env, GITHUB_RUN_ID="51792656972")
+        observation = self.artifact(
+            run_id,
+            self.now - 60,
+            name="ProxyRift • Run #2391 • 03 Observation V2 history • Attempt 2",
+        )
+        report = self.report_artifact(
+            run_id,
+            self.now - 60,
+            name="ProxyRift • Run #2391 • 04 ML Intelligence V2 shadow • Attempt 1",
+        )
+        with patch.object(sync, "_github_json", return_value={"artifacts": [observation, report]}):
+            with patch.object(sync, "_download_artifact") as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        download.assert_not_called()
+        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
+
+    def test_restore_rejects_a_legacy_filename_with_a_mismatched_workflow_run_id(self) -> None:
+        env = dict(self.env, GITHUB_RUN_ID="600")
+        observation = self.artifact(599, self.now - 60, name="observation-v2-598-1")
+        report = self.report_artifact(599, self.now - 60)
+        with patch.object(sync, "_github_json", return_value={"artifacts": [observation, report]}):
+            with patch.object(sync, "_download_artifact") as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        download.assert_not_called()
+        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
 
     def test_restore_prefers_newest_complete_artifact_even_when_smaller(self) -> None:
         env = dict(self.env, GITHUB_RUN_ID="51392613137")

@@ -20,12 +20,39 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 API_ROOT = "https://api.github.com"
 API_VERSION = "2022-11-28"
 KEY_ID_MESSAGE = b"ProxyRift observation V2 key identifier"
-ARTIFACT_NAME = re.compile(r"observation-v2-(\d+)-(\d+)\Z")
-REPORT_ARTIFACT_NAME = re.compile(r"ml-intelligence-v2-(\d+)-(\d+)\Z")
+ARTIFACT_NAME = re.compile(
+    r"(?:observation-v2-(?P<legacy_run_id>\d+)-(?P<legacy_attempt>\d+)|"
+    r"ProxyRift • Run #(?P<run_number>[1-9]\d*) • 03 Observation V2 history • Attempt "
+    r"(?P<display_attempt>[1-9]\d*))\Z"
+)
+REPORT_ARTIFACT_NAME = re.compile(
+    r"(?:ml-intelligence-v2-(?P<legacy_run_id>\d+)-(?P<legacy_attempt>\d+)|"
+    r"ProxyRift • Run #(?P<run_number>[1-9]\d*) • 04 ML Intelligence V2 shadow • Attempt "
+    r"(?P<display_attempt>[1-9]\d*))\Z"
+)
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_STORE_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
 ARTIFACT_PAGES = 10
+
+
+def _artifact_run_attempt(
+    match: re.Match[str],
+    workflow_run_id: int,
+) -> tuple[int, int] | None:
+    if workflow_run_id <= 0:
+        return None
+    groups = match.groupdict()
+    legacy_run_id = groups.get("legacy_run_id")
+    if legacy_run_id is not None and int(legacy_run_id) != workflow_run_id:
+        return None
+    attempt_text = groups.get("legacy_attempt") or groups.get("display_attempt")
+    if attempt_text is None:
+        return None
+    attempt = int(attempt_text)
+    if attempt <= 0:
+        return None
+    return workflow_run_id, attempt
 
 
 def observation_key_id(secret: str) -> str:
@@ -124,9 +151,11 @@ def _previous_artifacts_latest_first(
                 continue
             try:
                 artifact_match = match or report_match
-                artifact_run_id = int(artifact_match.group(1))
-                artifact_attempt = int(artifact_match.group(2))
                 workflow_run_id = int(workflow_run.get("id", -1))
+                run_attempt = _artifact_run_attempt(artifact_match, workflow_run_id)
+                if run_attempt is None:
+                    continue
+                artifact_run_id, artifact_attempt = run_attempt
                 repository_id = int(workflow_run.get("repository_id", -1))
                 head_repository_id = int(workflow_run.get("head_repository_id", -2))
                 created_at = _utc_timestamp(str(artifact["created_at"]))
