@@ -7,7 +7,8 @@ use proxyrift::light_training::{
 };
 use proxyrift::observation_v2::{
     Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput,
-    ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore,
+    ObservationKey, ObservationMetadata, ObservationOutcome, ObservationRecord, ObservationStage,
+    ObservationStore,
     ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
@@ -4244,6 +4245,59 @@ fn stability_followup_candidates_by_age(
     eligible
 }
 
+#[derive(Clone, Debug)]
+struct LightObservationCandidateGroup {
+    configs: Vec<String>,
+    source_identity: Option<String>,
+}
+
+impl LightObservationCandidateGroup {
+    fn contains(&self, candidates: &HashSet<String>) -> bool {
+        self.configs
+            .iter()
+            .any(|config| candidates.contains(config))
+    }
+
+    fn find<'a, T>(&self, values: &'a HashMap<String, T>) -> Option<&'a T> {
+        self.configs.iter().find_map(|config| values.get(config))
+    }
+}
+
+fn build_light_observation_candidate_groups<'a>(
+    candidate_configs: impl IntoIterator<Item = &'a String>,
+    source_identities: &HashMap<String, String>,
+    observation_key: &ObservationKey,
+    max_candidates: usize,
+) -> Vec<LightObservationCandidateGroup> {
+    let mut groups = Vec::new();
+    let mut group_indices = HashMap::<(String, Option<String>), usize>::new();
+
+    for config in candidate_configs {
+        let fingerprint = observation_key.candidate_fingerprint(config);
+        let source_identity = source_identities.get(config).cloned();
+        let group_key = (fingerprint, source_identity.clone());
+
+        if let Some(index) = group_indices.get(&group_key).copied() {
+            if !groups[index].configs.contains(config) {
+                groups[index].configs.push(config.clone());
+            }
+            continue;
+        }
+
+        if groups.len() >= max_candidates {
+            continue;
+        }
+
+        group_indices.insert(group_key, groups.len());
+        groups.push(LightObservationCandidateGroup {
+            configs: vec![config.clone()],
+            source_identity,
+        });
+    }
+
+    groups
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn persist_light_observation_v2(
     discovery_candidates: &[String],
@@ -4292,26 +4346,24 @@ async fn persist_light_observation_v2(
         inspect_target_health(LIGHT_STRICT_VALIDATION_TARGETS)
     );
 
-    let mut candidate_order = Vec::new();
-    let mut seen_candidates = HashSet::new();
-    for config in discovery_candidates
-        .iter()
-        .chain(global_metadata.keys())
-        .chain(stability_tested.iter())
-        .chain(stream_tested.iter())
-        .chain(strict_tested.iter())
-        .chain(selected.iter())
-    {
-        if seen_candidates.insert(config.clone()) {
-            candidate_order.push(config.clone());
-            if candidate_order.len() >= MAX_OBSERVATION_CANDIDATES {
-                break;
-            }
-        }
-    }
+    let candidate_groups = build_light_observation_candidate_groups(
+        discovery_candidates
+            .iter()
+            .chain(global_metadata.keys())
+            .chain(precheck_tested.iter())
+            .chain(precheck_reused.iter())
+            .chain(stability_tested.iter())
+            .chain(stream_tested.iter())
+            .chain(strict_tested.iter())
+            .chain(selected.iter()),
+        &source_identities,
+        store.key(),
+        MAX_OBSERVATION_CANDIDATES,
+    );
 
-    let speed_prior_scores = candidate_order
+    let speed_prior_scores = candidate_groups
         .iter()
+        .filter_map(|group| group.configs.first())
         .map(|config| {
             (
                 store.key().candidate_fingerprint(config),
@@ -4330,15 +4382,18 @@ async fn persist_light_observation_v2(
     }
 
     let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    let mut records = Vec::with_capacity(candidate_order.len().saturating_mul(6));
+    let mut records = Vec::with_capacity(candidate_groups.len().saturating_mul(6));
     let stability_required_bytes = LIGHT_TRANSFER_STABILITY_BYTES as u64;
     let stream_required_bytes =
         (STREAM_CONTINUITY_SEGMENTS * STREAM_CONTINUITY_SEGMENT_BYTES) as u64;
 
-    for config in &candidate_order {
-        let source_identity = source_identities.get(config).map(String::as_str);
-        let precheck_metrics = global_metadata.get(config);
-        let precheck_attempted = precheck_tested.contains(config) || precheck_metrics.is_some();
+    for group in &candidate_groups {
+        let Some(config) = group.configs.first() else {
+            continue;
+        };
+        let source_identity = group.source_identity.as_deref();
+        let precheck_metrics = group.find(global_metadata);
+        let precheck_attempted = group.contains(precheck_tested) || precheck_metrics.is_some();
         let precheck_profile = match precheck_metrics {
             Some(metrics)
                 if metrics
@@ -4364,14 +4419,14 @@ async fn persist_light_observation_v2(
             precheck_metrics,
             &precheck_target_health,
             None,
-            precheck_reused
-                .contains(config)
+            group
+                .contains(precheck_reused)
                 .then_some(EvidenceKind::ReusedPrecheck),
         )?;
         let precheck_passed = precheck.outcome == ObservationOutcome::Pass;
         records.push(precheck);
 
-        let strict_metrics = strict_verified.get(config);
+        let strict_metrics = group.find(strict_verified);
         records.push(create_light_observation_record(
             &store,
             config,
@@ -4381,14 +4436,14 @@ async fn persist_light_observation_v2(
             ObservationStage::StrictValidation,
             TargetProfile::None,
             Some(ProbeProfile::HttpHandshake204),
-            strict_tested.contains(config),
+            group.contains(strict_tested),
             strict_metrics,
             &strict_target_health,
             None,
             None,
         )?);
 
-        let stability_metrics = stability_verified.get(config);
+        let stability_metrics = group.find(stability_verified);
         let stability = create_light_observation_record(
             &store,
             config,
@@ -4398,7 +4453,7 @@ async fn persist_light_observation_v2(
             ObservationStage::Stability1MiB,
             TargetProfile::TransferStabilityPool,
             Some(ProbeProfile::Stability1MiB),
-            stability_tested.contains(config),
+            group.contains(stability_tested),
             stability_metrics,
             &transfer_target_health,
             Some(stability_required_bytes),
@@ -4407,7 +4462,7 @@ async fn persist_light_observation_v2(
         let stability_passed = stability.outcome == ObservationOutcome::Pass;
         records.push(stability);
 
-        let stream_metrics = stream_verified.get(config);
+        let stream_metrics = group.find(stream_verified);
         let stream = create_light_observation_record(
             &store,
             config,
@@ -4417,7 +4472,7 @@ async fn persist_light_observation_v2(
             ObservationStage::SustainedStream9MiB,
             TargetProfile::SustainedStreamTargetPool,
             Some(ProbeProfile::SustainedStream9MiB),
-            stream_tested.contains(config),
+            group.contains(stream_tested),
             stream_metrics,
             &transfer_target_health,
             Some(stream_required_bytes),
@@ -4448,7 +4503,7 @@ async fn persist_light_observation_v2(
             source_identity,
             run_id,
             observed_at,
-            selected.contains(config),
+            group.contains(&selected),
             precheck_passed && stability_passed && stream_passed,
         )?);
     }
