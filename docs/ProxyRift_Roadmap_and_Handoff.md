@@ -1,6 +1,6 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-25
+Last roadmap revision: 2026-12-26
 Repository: `rekt0ro/ProxyRift`
 
 This document is the project-level execution plan and canonical continuity record. The authoritative copy is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test` only. **All handoff, roadmap, run-ledger, phase-tracking, and continuity documents belong exclusively on `test`**; keep the entire `docs/` directory there. Never create, copy, commit, cherry-pick, or merge any of these documents to `main`, `phase4-ml-monitoring`, or any other branch. Implementation and monitoring branches may contain the code and tests they own, but must not contain handoff or tracking Markdown files. Record their run IDs, artifacts, results, blockers, and decisions in this canonical handoff on `test`. Every future promotion must explicitly exclude `docs/` and all handoff material. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Historical repository facts in this document are audit snapshots, not claims about the current live state.
@@ -2815,3 +2815,63 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup quality, sufficient Stability samples, and policy review all pass. Production SpeedRanking remains separate and active.
 - Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
 
+
+
+### 14.51 Phase 4 Observation V2 successful-snapshot restore production verification — 2026-12-26
+
+#### PR #393 merge and production run boundary
+
+- PR #393, [Restore Observation V2 from successful workflow snapshots](https://github.com/rekt0ro/ProxyRift/pull/393), was merged by the repository owner on 2026-12-25 at 18:58:35 UTC. Merge commit: `92c27add68efaa677d6f34e2d5ae86ad6d3bc627`. The change verifies the exact GitHub workflow attempt before accepting a history snapshot, excludes cancelled/failed/unverifiable attempts, and merges missing records across retained successful snapshots.
+- The six Update Configs runs #2396–#2401 all completed successfully. Runs #2396, #2397, and #2398 started before the merge; #2398 started at 18:30 UTC, before the 18:58:35 UTC merge, even though it completed afterward. Run #2399, started at 19:30 UTC, is the first run that started after the merge and used the fix.
+- Run-level results:
+
+| Run | Workflow run ID | Started (UTC) | Head SHA | Light published | Signed Light summaries | Delayed reconnect appended | ML observations loaded |
+|---|---:|---|---|---:|---:|---:|---:|
+| #2396 | 51814854065 | Dec 25 16:30 | `a0c67dd719088c6728f7b1fdf6a8c4e027155ad4` | 115 | 6,000 | 10 | 19,627 |
+| #2397 | 51822209282 | Dec 25 17:30 | `5ca3729cf5e07705033f562e0bb6b48d0d8e38ff` | 122 | 6,000 | 13 | 27,819 |
+| #2398 | 51829536871 | Dec 25 18:30 | `f049ed2565f24d3f90512bd8d2e3893b56fc100f` | 120 | 6,000 | 20 | 36,007 |
+| #2399 | 51836762095 | Dec 25 19:30 | `31ae0e987756c5057ae9053e584820b1237204d7` | 131 | 6,000 | 24 | 95,325 |
+| #2400 | 51843825663 | Dec 25 20:30 | `255688c95b9718bdf1404647812f5e2caba3ade1` | 95 | 6,000 | 18 | 103,508 |
+| #2401 | 51850840364 | Dec 25 21:30 | `32998db9e67f481e2b66c56a0cf4b901f89a64a7` | 76 | 6,000 | 22 | 111,746 |
+
+- Every run passed the publication gate: 2,000 All configs, Clash/Mihomo validation, and Light counts of 115/122/120/131/95/76 against the minimum of 50. All six appended 6,000 signed Light stage summaries. None reported a Light stage capture failure or Observation V2 capture-failure warning.
+- The Light ceiling of 200 is a maximum, not a fill target. The lower Light counts in #2400 and #2401 are not publication failures: both remained above the minimum and passed the normal quality gates.
+
+#### Production verification of snapshot restore and cancelled-attempt exclusion
+
+- The signed Observation V2 artifact from pre-fix run #2398 contained 36,007 unique observation IDs. It included 1,340 records from cancelled Update Configs run #2394 (`51807418512_1`) and contained no records from successful runs #2391 (`51786152657_1`), #2392 (`51792656972_1`), or #2393 (`51799988925_1`). This confirms the defect described in §14.50 was still present in #2398 because that run started before PR #393 merged.
+- The first post-merge run, #2399, logged: `Restored merged key-matched signed corpus | snapshots: 18 | records: 87128 | excluded unsuccessful attempts: 1`. Its final signed artifact contained 95,325 unique records, including the missing successful history: 8,013 records from #2391, 8,085 from #2392, and 7,918 from #2393. It contained zero records from cancelled #2394.
+- Runs #2400 and #2401 carried the now-merged corpus forward from one successful snapshot each. #2400 restored 95,325 records and finished with 103,508; #2401 restored 103,508 and finished with 111,746. Each artifact had unique observation IDs throughout and retained the same HMAC key ID (`73a757bfa969aae3`).
+- Signed artifact stage totals grew consistently: #2399 had 8,000 records in each of LightPrecheck, StrictValidation, Stability1MiB, SustainedStream9MiB, and PublicationEligibility; #2400 had 9,000 in each; #2401 had 10,000 in each. Reconnect totals were 8,067, 9,085, and 10,107 respectively, including the applicable not-tested and direct outcome states.
+- This is production confirmation that PR #393 restored successful history across snapshots and excluded the cancelled #2394 attempt. The later one-snapshot restore messages are expected: the latest successful artifact now carries the already-merged corpus forward.
+
+#### Delayed cross-run Reconnect evidence
+
+- The new run-specific delayed follow-ups produced:
+  - #2399: 24 direct Reconnect records — 16 pass and 8 unknown.
+  - #2400: 18 direct Reconnect records — 11 pass and 7 unknown.
+  - #2401: 22 direct Reconnect records — 17 pass and 5 unknown.
+- Across these three runs, 64 direct Reconnect records were appended: 44 pass and 20 unknown. The ML Stability classifier's accepted positive sample count increased from 39 to 47 to 59. These counts are not expected to match raw direct-pass totals one-for-one because the model also applies its evidence and intervening-observation eligibility rules.
+- In #2401, the Stability evidence covered 56 distinct candidates, 43 sources, and 7 runs. The current split still had only 23 eligible training rows/candidates and zero calibration and test rows.
+
+#### Light output and separate production SpeedRanking
+
+- #2399 published 131 Light configs; all passed sing-box 10 MiB validation. Fresh-family coverage was 98/131 (74.8%), above the 70% floor. Production SpeedRanking MAE was 0.562 versus a 0.611 baseline (7.9% lower), with 1.45x top-20% lift.
+- #2400 published 95 Light configs; all passed sing-box 10 MiB validation. Fresh-family coverage was 73/95 (76.8%). Production SpeedRanking MAE was 0.574 versus a 0.626 baseline (8.3% lower), with 1.43x top-20% lift.
+- #2401 published 76 Light configs; all passed sing-box 10 MiB validation. Fresh-family coverage was 57/76 (75.0%). Production SpeedRanking MAE was 0.592 versus a 0.641 baseline (7.7% lower), with 1.43x top-20% lift.
+- The SpeedRanking measurements above belong to the existing production ranking track. They do not demonstrate ML Intelligence V2 acceptance; production SpeedRanking remains separate and active.
+
+#### Current ML readiness and phase gate
+
+- All three ML shadow reports (#2399–#2401) verified that Observation V2 records loaded and remained in `shadow_only` mode. Phase 4 acceptance remained `not_accepted_requires_representative_live_evidence`.
+- Connectivity classification was `shadow_ready`. Throughput, median-latency, and jitter regressors were all `shadow_ready` (3/3).
+- Strict Usability classification remained `not_ready`: accepted sample counts were 31, 35, and 44, all positive, with zero negative labels. Sustained Transfer classification also remained `not_ready`: accepted sample counts were 1,101, 1,228, and 1,349, again all positive with zero negative labels. Both need representative negative outcomes and adequate independent train/calibration/test partitions.
+- Stability classification remained `not_ready_waiting_for_cross_run_followups`. It had positive accepted samples but no negative samples, and the available evidence did not yet populate independent calibration and test partitions. The #2401 report excluded ambiguous intervening evidence and non-direct/unspecified evidence rather than treating those observations as labels.
+- Runner-vantage coverage was still empty: zero opt-in records and zero distinct country, region, or network-type groups. No geographic or ISP coverage claim is supported.
+- ML Intelligence V2 remains shadow-only. Phase 4 remains IN PROGRESS / NOT ACCEPTED; Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE. No ML score or readiness state changes production publication or the existing SpeedRanking behavior.
+
+#### Conclusion
+
+- PR #393's production purpose is verified by #2399–#2401: successful historical snapshots are merged, cancelled attempts are excluded, and delayed cross-run Reconnect evidence is now being generated.
+- No further Observation V2 restore or Light stage-capture defect was observed in these six runs. Continue normal production Update Configs runs to accumulate evidence, but do not use run count or total record count as an acceptance proxy. Phase 4 requires representative negative labels, independent candidate/source/run partitions, calibration/test evidence, sufficient Stability outcomes, runner-vantage coverage where claimed, and the remaining formal acceptance checks.
+- No source code, workflow, threshold, model policy, or publication behavior was changed as part of this checkpoint; this section is a documentation-only record on `test`.
