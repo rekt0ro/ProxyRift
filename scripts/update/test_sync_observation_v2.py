@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import json
+import re
 import tempfile
 import unittest
 import zipfile
@@ -45,6 +47,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         run_id: int,
         created_at: float,
         *,
+        attempt: int = 1,
         branch: str = "main",
         expired: bool = False,
         size: int = 128,
@@ -52,10 +55,10 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
     ) -> dict[str, object]:
         timestamp = datetime.fromtimestamp(created_at, timezone.utc).isoformat().replace("+00:00", "Z")
         return {
-            "id": run_id + 1000,
-            "name": name or f"observation-v2-{run_id}-1",
+            "id": run_id + attempt * 1000,
+            "name": name or f"observation-v2-{run_id}-{attempt}",
             "size_in_bytes": size,
-            "archive_download_url": f"https://api.github.com/repos/rekt0ro/ProxyRift/actions/artifacts/{run_id + 1000}/zip",
+            "archive_download_url": f"https://api.github.com/repos/rekt0ro/ProxyRift/actions/artifacts/{run_id + attempt * 1000}/zip",
             "expired": expired,
             "created_at": timestamp,
             "workflow_run": {
@@ -66,30 +69,70 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             },
         }
 
-    def report_artifact(
+    def workflow_run(
         self,
         run_id: int,
-        created_at: float,
         *,
+        attempt: int = 1,
         branch: str = "main",
-        expired: bool = False,
-        size: int = 2600,
-        name: str | None = None,
+        status: str = "completed",
+        conclusion: str | None = "success",
+        path: str = ".github/workflows/update.yml",
+        name: str = "Update Configs",
     ) -> dict[str, object]:
-        timestamp = datetime.fromtimestamp(created_at, timezone.utc).isoformat().replace("+00:00", "Z")
         return {
-            "id": run_id + 3000,
-            "name": name or f"ml-intelligence-v2-{run_id}-1",
-            "size_in_bytes": size,
-            "expired": expired,
-            "created_at": timestamp,
-            "workflow_run": {
-                "id": run_id,
-                "repository_id": 1386252617,
-                "head_repository_id": 1386252617,
-                "head_branch": branch,
-            },
+            "id": run_id,
+            "name": name,
+            "path": path,
+            "run_attempt": attempt,
+            "status": status,
+            "conclusion": conclusion,
+            "head_branch": branch,
+            "repository": {"id": 1386252617},
+            "head_repository": {"id": 1386252617},
         }
+
+    def api(self, artifacts: list[dict[str, object]], runs: dict[tuple[int, int], dict[str, object]] | None = None):
+        run_data = {} if runs is None else runs
+
+        def response(url: str, token: str) -> dict[str, object]:
+            if "/actions/artifacts?" in url:
+                return {"artifacts": artifacts}
+            match = re.search(r"/actions/runs/(\d+)/attempts/(\d+)\Z", url)
+            if match is None:
+                raise AssertionError(f"Unexpected GitHub API request: {url}")
+            pair = (int(match.group(1)), int(match.group(2)))
+            return run_data.get(pair, self.workflow_run(pair[0], attempt=pair[1]))
+
+        return patch.object(sync, "_github_json", side_effect=response)
+
+    def observation_record(
+        self,
+        run_id: int,
+        marker: str,
+        *,
+        attempt: int = 1,
+        observed_at: int | None = None,
+    ) -> bytes:
+        record = {
+            "schema_version": 2,
+            "key_id": self.key_id,
+            "observation_id": hashlib.sha256(marker.encode("utf-8")).hexdigest(),
+            "run_id": f"{run_id}_{attempt}",
+            "observed_at": int(self.now - 60 if observed_at is None else observed_at),
+            "marker": marker,
+        }
+        return json.dumps(record, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
+
+    def snapshot(self, *records: bytes) -> bytes:
+        return self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b"".join(records),
+        )
+
+    def restored_records(self) -> list[dict[str, object]]:
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        return [json.loads(line) for line in target.read_text(encoding="utf-8").splitlines()]
 
     def test_key_id_matches_the_rust_hmac_domain(self) -> None:
         expected = hmac.new(
@@ -99,199 +142,218 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         ).digest()[:8].hex()
         self.assertEqual(sync.observation_key_id(self.secret), expected)
 
-    def test_restore_prefers_newest_previous_main_artifact(self) -> None:
-        artifacts = [
-            self.artifact(501, self.now - 60),
-            self.artifact(500, self.now - 120),
-            self.artifact(499, self.now - 180, branch="test"),
-            self.artifact(498, self.now - 240, expired=True),
-            self.artifact(497, self.now - sync.RETENTION_SECONDS - 60),
-            self.artifact(496, self.now - 3600, size=1024),
-            self.artifact(495, self.now - 7200, size=2048),
-            self.report_artifact(496, self.now - 3600),
-            self.report_artifact(495, self.now - 7200),
-        ]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"signed"}\n',
+    def test_restore_merges_successful_snapshots_and_excludes_cancelled_run_data(self) -> None:
+        env = dict(self.env, GITHUB_RUN_ID="200")
+        latest = self.artifact(104, self.now - 60)
+        cancelled = self.artifact(103, self.now - 90)
+        previous = self.artifact(102, self.now - 120)
+        oldest = self.artifact(101, self.now - 180)
+        artifacts = [latest, cancelled, previous, oldest]
+        runs = {
+            (103, 1): self.workflow_run(103, status="completed", conclusion="cancelled")
+        }
+        payloads = {
+            latest["archive_download_url"]: self.snapshot(
+                self.observation_record(104, "latest", observed_at=int(self.now - 10)),
+                self.observation_record(103, "cancelled-partial", observed_at=int(self.now - 20)),
+                self.observation_record(900, "shared-legacy", observed_at=int(self.now - 300)),
+            ),
+            previous["archive_download_url"]: self.snapshot(
+                self.observation_record(102, "previous", observed_at=int(self.now - 40)),
+                self.observation_record(900, "shared-legacy", observed_at=int(self.now - 300)),
+            ),
+            oldest["archive_download_url"]: self.snapshot(
+                self.observation_record(101, "oldest", observed_at=int(self.now - 50)),
+            ),
+        }
+        with self.api(artifacts, runs):
+            with patch.object(
+                sync,
+                "_download_artifact",
+                side_effect=lambda url, token: payloads[url],
+            ) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        records = self.restored_records()
+        markers = {record["marker"] for record in records}
+        self.assertEqual(markers, {"latest", "previous", "oldest", "shared-legacy"})
+        self.assertEqual(len(records), 4)
+        self.assertEqual(download.call_count, 3)
+        self.assertEqual(
+            [record["marker"] for record in records],
+            ["shared-legacy", "oldest", "previous", "latest"],
         )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}) as api:
-            with patch.object(sync, "_download_artifact", return_value=payload) as download:
-                self.assertEqual(sync.restore(self.env, self.now), 0)
+
+
+    def test_restore_excludes_records_when_workflow_attempt_status_cannot_be_verified(self) -> None:
+        latest = self.artifact(104, self.now - 60)
+        unknown = self.artifact(103, self.now - 90)
+        payload = self.snapshot(
+            self.observation_record(104, "latest"),
+            self.observation_record(103, "unverified-partial"),
+        )
+
+        def api_response(url: str, token: str) -> dict[str, object]:
+            if "/actions/artifacts?" in url:
+                return {"artifacts": [latest, unknown]}
+            if url.endswith("/actions/runs/104/attempts/1"):
+                return self.workflow_run(104)
+            raise URLError("workflow attempt metadata unavailable")
+
+        with patch.object(sync, "_github_json", side_effect=api_response):
+            with patch.object(sync, "_download_artifact", return_value=payload):
+                self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["latest"],
+        )
+
+
+    def test_restore_rejects_observation_id_collisions_across_snapshots(self) -> None:
+        latest = self.artifact(104, self.now - 60)
+        previous = self.artifact(103, self.now - 90)
+        first = json.loads(self.observation_record(104, "first"))
+        second = dict(first, run_id="103_1", marker="different-content")
+        payloads = {
+            latest["archive_download_url"]: self.snapshot(
+                json.dumps(first, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            ),
+            previous["archive_download_url"]: self.snapshot(
+                json.dumps(second, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            ),
+        }
+        with self.api([latest, previous]):
+            with patch.object(
+                sync,
+                "_download_artifact",
+                side_effect=lambda url, token: payloads[url],
+            ):
+                self.assertEqual(self.restore_with_run_id("200"), 0)
 
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
-        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"signed"}\n')
-        self.assertEqual(
-            download.call_args.args[0],
-            next(
-                artifact["archive_download_url"]
-                for artifact in artifacts
-                if artifact["name"] == "observation-v2-496-1"
-            ),
-        )
-        self.assertEqual(api.call_count, 1)
+        self.assertFalse(target.exists())
 
-    def test_restore_accepts_current_readable_artifact_names(self) -> None:
+    def test_restore_accepts_current_readable_artifact_names_and_actual_workflow_run_id(self) -> None:
         run_id = 51786152657
-        run_number = 2391
-        attempt = 2
-        env = dict(self.env, GITHUB_RUN_ID="51792656972")
-        observation_name = (
-            f"ProxyRift • Run #{run_number} • 03 Observation V2 history • Attempt {attempt}"
-        )
-        report_name = (
-            f"ProxyRift • Run #{run_number} • 04 ML Intelligence V2 shadow • Attempt {attempt}"
-        )
-        observation = self.artifact(
+        artifact = self.artifact(
             run_id,
             self.now - 60,
-            name=observation_name,
-        )
-        report = self.report_artifact(
-            run_id,
-            self.now - 60,
-            name=report_name,
-        )
-        artifacts = [observation, report]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"restored-modern-name"}\n',
-        )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
-            with patch.object(sync, "_download_artifact", return_value=payload) as download:
-                self.assertEqual(sync.restore(env, self.now), 0)
-
-        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
-        self.assertEqual(
-            target.read_bytes(),
-            b'{"schema_version":2,"record":"restored-modern-name"}\n',
-        )
-        self.assertEqual(download.call_args.args[0], observation["archive_download_url"])
-
-    def test_restore_does_not_pair_modern_artifacts_from_different_attempts(self) -> None:
-        run_id = 51786152657
-        env = dict(self.env, GITHUB_RUN_ID="51792656972")
-        observation = self.artifact(
-            run_id,
-            self.now - 60,
+            attempt=2,
             name="ProxyRift • Run #2391 • 03 Observation V2 history • Attempt 2",
         )
-        report = self.report_artifact(
+        env = dict(self.env, GITHUB_RUN_ID="51792656972")
+        payload = self.snapshot(
+            self.observation_record(run_id, "restored-modern-name", attempt=2)
+        )
+        with self.api([artifact]):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["restored-modern-name"],
+        )
+        self.assertEqual(download.call_args.args[0], artifact["archive_download_url"])
+
+    def test_restore_rejects_artifact_when_workflow_attempt_metadata_differs(self) -> None:
+        run_id = 51786152657
+        artifact = self.artifact(
             run_id,
             self.now - 60,
-            name="ProxyRift • Run #2391 • 04 ML Intelligence V2 shadow • Attempt 1",
+            attempt=2,
+            name="ProxyRift • Run #2391 • 03 Observation V2 history • Attempt 2",
         )
-        with patch.object(sync, "_github_json", return_value={"artifacts": [observation, report]}):
+        runs = {(run_id, 2): self.workflow_run(run_id, attempt=1)}
+        env = dict(self.env, GITHUB_RUN_ID="51792656972")
+        with self.api([artifact], runs):
             with patch.object(sync, "_download_artifact") as download:
                 self.assertEqual(sync.restore(env, self.now), 0)
 
         download.assert_not_called()
-        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
+
+    def test_restore_excludes_cancelled_attempt_without_dropping_successful_prior_attempt(self) -> None:
+        run_id = 499
+        successful = self.artifact(run_id, self.now - 120, attempt=1)
+        cancelled = self.artifact(run_id, self.now - 60, attempt=2)
+        runs = {
+            (run_id, 1): self.workflow_run(run_id, attempt=1),
+            (run_id, 2): self.workflow_run(
+                run_id,
+                attempt=2,
+                status="completed",
+                conclusion="cancelled",
+            ),
+        }
+        payload = self.snapshot(
+            self.observation_record(run_id, "successful-attempt", attempt=1),
+            self.observation_record(run_id, "cancelled-attempt", attempt=2),
+        )
+        with self.api([cancelled, successful], runs):
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(dict(self.env, GITHUB_RUN_ID="600"), self.now), 0)
+
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["successful-attempt"],
+        )
+        self.assertEqual(download.call_count, 1)
+        self.assertEqual(download.call_args.args[0], successful["archive_download_url"])
 
     def test_restore_rejects_a_legacy_filename_with_a_mismatched_workflow_run_id(self) -> None:
-        env = dict(self.env, GITHUB_RUN_ID="600")
-        observation = self.artifact(599, self.now - 60, name="observation-v2-598-1")
-        report = self.report_artifact(599, self.now - 60)
-        with patch.object(sync, "_github_json", return_value={"artifacts": [observation, report]}):
+        artifact = self.artifact(599, self.now - 60, name="observation-v2-598-1")
+        with self.api([artifact]):
             with patch.object(sync, "_download_artifact") as download:
-                self.assertEqual(sync.restore(env, self.now), 0)
+                self.assertEqual(sync.restore(dict(self.env, GITHUB_RUN_ID="600"), self.now), 0)
 
         download.assert_not_called()
-        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
-
-    def test_restore_prefers_newest_complete_artifact_even_when_smaller(self) -> None:
-        env = dict(self.env, GITHUB_RUN_ID="51392613137")
-        artifacts = [
-            self.artifact(51318789012, self.now - 7200, size=8_189_894),
-            self.artifact(51331089467, self.now - 3600, size=8_109_610),
-            self.artifact(51337557489, self.now - 60, size=8_055_880),
-            self.artifact(51340000000, self.now - 30, size=8_500_000),
-            self.report_artifact(51318789012, self.now - 7200),
-            self.report_artifact(51331089467, self.now - 3600),
-            self.report_artifact(51337557489, self.now - 60),
-        ]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"newest"}\\n',
-        )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
-            with patch.object(sync, "_download_artifact", return_value=payload) as download:
-                self.assertEqual(sync.restore(env, self.now), 0)
-
-        self.assertEqual(
-            download.call_args.args[0],
-            artifacts[2]["archive_download_url"],
-        )
-
-    def test_restore_ignores_larger_observation_artifact_without_ml_report(self) -> None:
-        env = dict(self.env, GITHUB_RUN_ID="513100")
-        artifacts = [
-            self.artifact(513040, self.now - 60, size=4_898_232),
-            self.artifact(512189, self.now - 7200, size=4_729_412),
-            self.artifact(512926, self.now - 3600, size=4_725_588),
-            self.report_artifact(512189, self.now - 7200),
-            self.report_artifact(512926, self.now - 3600),
-        ]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"complete"}\\n',
-        )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
-            with patch.object(sync, "_download_artifact", return_value=payload) as download:
-                self.assertEqual(sync.restore(env, self.now), 0)
-
-        self.assertEqual(
-            download.call_args.args[0],
-            artifacts[2]["archive_download_url"],
-        )
 
     def test_restore_uses_only_the_current_test_branch_history(self) -> None:
         env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="600")
-        artifacts = [
-            self.artifact(599, self.now - 60, branch="main"),
-            self.artifact(598, self.now - 120, branch="test"),
-            self.artifact(597, self.now - 180, branch="main"),
-            self.report_artifact(598, self.now - 120, branch="test"),
-        ]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"test-branch"}\n',
-        )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+        main_artifact = self.artifact(599, self.now - 60, branch="main")
+        test_artifact = self.artifact(598, self.now - 120, branch="test")
+        other_artifact = self.artifact(597, self.now - 180, branch="main")
+        runs = {(598, 1): self.workflow_run(598, branch="test")}
+        payload = self.snapshot(self.observation_record(598, "test-branch"))
+        with self.api([main_artifact, test_artifact, other_artifact], runs):
             with patch.object(sync, "_download_artifact", return_value=payload) as download:
                 self.assertEqual(sync.restore(env, self.now), 0)
 
-        target = Path(env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
-        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"test-branch"}\n')
-        self.assertEqual(download.call_args.args[0], artifacts[1]["archive_download_url"])
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["test-branch"],
+        )
+        self.assertEqual(
+            download.call_args.args[0],
+            test_artifact["archive_download_url"],
+        )
 
     def test_restore_rejects_an_artifact_from_another_hmac_key(self) -> None:
-        artifacts = [
-            self.artifact(499, self.now - 60),
-            self.report_artifact(499, self.now - 60),
-        ]
+        artifact = self.artifact(499, self.now - 60)
         payload = self.archive("observations-v2.jsonl.0000000000000000", b"unrelated\n")
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+        with self.api([artifact]):
             with patch.object(sync, "_download_artifact", return_value=payload):
-                self.assertEqual(sync.restore(self.env, self.now), 0)
+                self.assertEqual(self.restore_with_run_id("600"), 0)
 
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
 
     def test_restore_rejects_zip_path_traversal(self) -> None:
-        artifacts = [
-            self.artifact(499, self.now - 60),
-            self.report_artifact(499, self.now - 60),
-        ]
+        artifact = self.artifact(499, self.now - 60)
         payload = self.archive(f"../observations-v2.jsonl.{self.key_id}", b"untrusted\n")
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
+        with self.api([artifact]):
             with patch.object(sync, "_download_artifact", return_value=payload):
-                self.assertEqual(sync.restore(self.env, self.now), 0)
+                self.assertEqual(self.restore_with_run_id("600"), 0)
 
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
+
+    def restore_with_run_id(self, run_id: str) -> int:
+        return sync.restore(dict(self.env, GITHUB_RUN_ID=run_id), self.now)
 
     def test_restore_skips_when_a_local_store_already_exists(self) -> None:
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
@@ -303,7 +365,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"already-restored\n")
 
     def test_restore_skips_without_an_available_previous_artifact(self) -> None:
-        with patch.object(sync, "_github_json", return_value={"artifacts": []}):
+        with self.api([]):
             self.assertEqual(sync.restore(self.env, self.now), 0)
         self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
 
@@ -328,41 +390,49 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             self.assertEqual(sync.restore(missing, self.now), 0)
         api.assert_not_called()
 
-
     def test_extract_store_accepts_a_store_above_the_previous_96_mib_limit(self) -> None:
         store = b"x" * (100 * 1024 * 1024)
         payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
         self.assertEqual(sync._extract_store(payload, self.key_id), store)
 
     def test_extract_store_rejects_a_store_above_the_configured_limit(self) -> None:
-        store = b"x" * 65
-        payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
+        payload = self.archive(
+            f"observations-v2.jsonl.{self.key_id}",
+            b"x" * 65,
+        )
         with patch.object(sync, "MAX_STORE_BYTES", 64):
             with self.assertRaisesRegex(ValueError, "invalid size"):
                 sync._extract_store(payload, self.key_id)
 
     def test_observation_store_and_archive_limits_cover_live_history(self) -> None:
+        self.assertEqual(sync.MAX_RECORDS, 384_000)
         self.assertEqual(sync.MAX_STORE_BYTES, 512 * 1024 * 1024)
         self.assertEqual(sync.MAX_ARCHIVE_BYTES, sync.MAX_STORE_BYTES + 1024 * 1024)
 
     def test_restore_falls_back_when_the_newest_artifact_is_invalid(self) -> None:
-        artifacts = [
-            self.artifact(499, self.now - 7200, size=2048),
-            self.artifact(498, self.now - 3600, size=1024),
-            self.report_artifact(499, self.now - 7200),
-            self.report_artifact(498, self.now - 3600),
-        ]
-        payload = self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b'{"schema_version":2,"record":"fallback"}\\n',
-        )
-        with patch.object(sync, "_github_json", return_value={"artifacts": artifacts}):
-            with patch.object(sync, "_download_artifact", side_effect=[b"invalid zip", payload]) as download:
-                self.assertEqual(sync.restore(self.env, self.now), 0)
+        newest = self.artifact(498, self.now - 60, size=1024)
+        older = self.artifact(499, self.now - 7200, size=2048)
+        invalid_url = newest["archive_download_url"]
+        payloads = {
+            invalid_url: b"invalid zip",
+            older["archive_download_url"]: self.snapshot(
+                self.observation_record(499, "fallback")
+            ),
+        }
+        with self.api([newest, older]):
+            with patch.object(
+                sync,
+                "_download_artifact",
+                side_effect=lambda url, token: payloads[url],
+            ) as download:
+                self.assertEqual(self.restore_with_run_id("600"), 0)
 
-        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
-        self.assertEqual(target.read_bytes(), b'{"schema_version":2,"record":"fallback"}\\n')
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["fallback"],
+        )
         self.assertEqual(download.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
