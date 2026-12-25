@@ -2698,3 +2698,29 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - This PR corrects the missing Light evidence producer; it does not by itself satisfy Phase 4 acceptance. Phase 4 remains IN PROGRESS / NOT ACCEPTED / shadow-only until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass.
 - Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
 - Next: verify the final CodeQL Rust result for the exact signed PR head, keep the PR unmerged pending owner review, and after owner merge delete `phase4-ml-monitoring`. Continue handoff edits only on `test`.
+
+### 14.47 Phase 4 Light Observation V2 persistence failure fix PR — 2026-12-25
+
+#### Root cause and implementation
+
+- Production Update Configs run #2389 (51770811476, attempt 1) completed successfully on main, but Light stage capture still failed. The Light pipeline itself measured 1 MiB Stability 359/409 and 9 MiB sustained transfer 223/290; the ML shadow report still loaded 4,206 pre-existing signed Observation V2 rows and reported zero ready classifiers/regressors. These are pre-fix production observations, not proof the new fix has run.
+- Root cause found in the Observation V2 record validator: Pass unconditionally required successes greater than zero, while the Light producer correctly represents PublicationEligibility as derived selection evidence with zero probe attempts and zero probe successes. That contradiction rejected derived PublicationEligibility records and caused the entire Light stage batch append to fail, leaving no Light-stage rows.
+- The fix permits zero-attempt/zero-success Pass only when evidence_kind is DerivedSelection; the record's stage validation already restricts that evidence kind to PublicationEligibility. Direct-probe Pass records still require actual successful probe evidence, and derived records are rejected if they carry probe attempts or successes.
+- Added a unit regression test for validator semantics and an end-to-end Light publication regression test covering record creation, signed append, and read-back. The Light capture warning now includes the returned error text, preserving the existing non-blocking subscription-output behavior while exposing the failure reason without logging proxy config or credentials.
+- No model readiness threshold, label semantics, production ranking, candidate selection, eligibility, quota, validation, or publication policy was relaxed or changed.
+
+#### PR and verification
+
+- PR #390: https://github.com/rekt0ro/ProxyRift/pull/390 — Fix Light Observation V2 derived publication persistence, source branch fix/ml-light-observation-persistence, target main.
+- Latest PR head: 73ba9f1ba09f3dc7ffc3f9a901d7fa58829a69f3; GitHub commit signature is verified. The PR is open, unmerged, and mergeable at this checkpoint.
+- Exact-head CI run 51775398521 completed successfully. The validate job passed cargo fmt --all -- --check, cargo test --release --all-targets, cargo clippy --release --all-targets -- -D warnings, whitespace checks, Python tests, repository runtime/workflow contracts, and the remaining configured validation steps.
+- Exact-head CodeQL run 51775398557 completed successfully for Rust, Python, Ruby, and Actions. Signing run 51775396806 completed successfully.
+- The final PR diff contains only src/bin/polish_light.rs and src/observation_v2.rs. The branch is three commits ahead and one production snapshot commit behind current main; the comparison reports only these two source paths as changed, and GitHub reports the PR mergeable. Do not copy production subscription/state files into test.
+- No PR merge was performed. No direct source-code write was made to main or test. The canonical handoff update is recorded on test only.
+
+#### Next action and phase gate
+
+- After PR #390 is merged, allow a subsequent normal Update Configs run on main to exercise the corrected producer. Inspect its signed Observation V2 artifact and confirm LightPrecheck, StrictValidation, Stability1MiB, SustainedStream9MiB, PublicationEligibility, and any eligible cross-run Reconnect evidence are present. Check the warning/error output and stage counts; a green workflow alone is not sufficient.
+- Keep ML Intelligence V2 shadow-only and Phase 4 IN PROGRESS / NOT ACCEPTED until representative labels, independent candidate/source/endpoint/run holdouts, calibration, matched-baseline lift, subgroup checks, delayed Stability outcomes, and policy review all pass. Production SpeedRanking results remain a separate model track.
+- Phase 5 remains NOT STARTED and blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE.
+
