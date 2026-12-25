@@ -718,7 +718,9 @@ impl ObservationRecord {
 
         match self.outcome {
             ObservationOutcome::Pass => {
-                if self.successes == 0
+                let derived_selection = self.evidence_kind == Some(EvidenceKind::DerivedSelection);
+                if (self.successes == 0 && !derived_selection)
+                    || (derived_selection && (self.attempts != 0 || self.successes != 0))
                     || !matches!(
                         self.target_health,
                         TargetHealth::Healthy | TargetHealth::NotEvaluated
@@ -727,7 +729,7 @@ impl ObservationRecord {
                     || self.target_success_count == Some(0)
                 {
                     return Err(
-                        "Pass observations require success evidence and no failure category"
+                        "Pass observations require probe success or zero-attempt derived selection evidence, and no failure category"
                             .to_string(),
                     );
                 }
@@ -2871,6 +2873,44 @@ mod tests {
         input.bytes_transferred = None;
         input.duration_ms = None;
         assert!(key.create_record(input).is_ok());
+    }
+
+    #[test]
+    fn derived_publication_eligibility_pass_does_not_require_probe_successes() {
+        let key = test_key(&"d".repeat(48));
+        let mut input = test_input("socks5://node.example:1080", 1_800_000_000);
+        input.stage = ObservationStage::PublicationEligibility;
+        input.probe_profile = None;
+        input.target_profile = TargetProfile::None;
+        input.target_health = TargetHealth::NotEvaluated;
+        input.attempts = 0;
+        input.successes = 0;
+        input.median_latency_ms = None;
+        input.jitter_ms = None;
+        input.throughput_kbps = None;
+        input.bytes_transferred = None;
+        input.duration_ms = None;
+
+        let metadata = ObservationMetadata {
+            evidence_kind: Some(super::EvidenceKind::DerivedSelection),
+            ..ObservationMetadata::default()
+        };
+        let record = key
+            .create_record_with_metadata(input, metadata)
+            .expect("derived publication eligibility should not require a direct probe");
+
+        assert_eq!(record.outcome, ObservationOutcome::Pass);
+        assert_eq!(record.stage, ObservationStage::PublicationEligibility);
+        assert_eq!(record.attempts, 0);
+        assert_eq!(record.successes, 0);
+        assert_eq!(
+            record.evidence_kind,
+            Some(super::EvidenceKind::DerivedSelection)
+        );
+        assert!(
+            key.create_record(input).is_err(),
+            "a direct-probe pass must still require successful probe evidence"
+        );
     }
 
     #[test]

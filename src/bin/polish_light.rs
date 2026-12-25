@@ -5504,7 +5504,7 @@ async fn main() -> Result<(), String> {
     );
     let (strict_verified, strict_tested) =
         validate_light_strict_shadow_sample(&xray, &singbox, &strict_candidates, workers).await;
-    if persist_light_observation_v2(
+    if let Err(error) = persist_light_observation_v2(
         &discovery_candidates,
         &observation_run_id(run_timestamp),
         &selected,
@@ -5523,9 +5523,10 @@ async fn main() -> Result<(), String> {
         workers,
     )
     .await
-    .is_err()
     {
-        println!("[WARN] [Observation V2] Light stage capture failed; continuing with the existing subscription output");
+        println!(
+            "[WARN] [Observation V2] Light stage capture failed; continuing with the existing subscription output: {error}"
+        );
     }
 
     let mut protocol_counts = BTreeMap::<String, usize>::new();
@@ -7150,13 +7151,16 @@ mod tests {
 #[cfg(test)]
 mod phase4_observation_capture_tests {
     use super::{
-        append_observation_run_id_suffix, light_observation_decision, workflow_run_group_id,
-        ProxyMetrics,
+        append_observation_run_id_suffix, create_light_publication_record,
+        light_observation_decision, workflow_run_group_id, ProxyMetrics,
     };
     use proxyrift::observation_v2::{
-        EvidenceKind, FailureCategory, ObservationOutcome, TargetHealth,
+        EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
+        ObservationStore, TargetHealth,
     };
     use proxyrift::validator::TargetHealthEvidence;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn healthy_targets() -> TargetHealthEvidence {
         TargetHealthEvidence {
@@ -7168,6 +7172,45 @@ mod phase4_observation_capture_tests {
             rate_limited_count: 0,
             target_identity: None,
         }
+    }
+
+    #[test]
+    fn selected_light_publication_is_persisted_as_derived_evidence() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base_path = std::env::temp_dir().join(format!(
+            "proxyrift-light-publication-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let key = ObservationKey::from_secret(&"k".repeat(48)).unwrap();
+        let store = ObservationStore::with_key(&base_path, key).unwrap();
+        let observed_at = 1_800_000_000;
+        let record = create_light_publication_record(
+            &store,
+            "socks5://node.example:1080",
+            None,
+            "123456789_1",
+            observed_at,
+            true,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(record.stage, ObservationStage::PublicationEligibility);
+        assert_eq!(record.outcome, ObservationOutcome::Pass);
+        assert_eq!(record.evidence_kind, Some(EvidenceKind::DerivedSelection));
+        assert_eq!(store.append([record.clone()], observed_at).unwrap(), 1);
+        assert_eq!(store.read(observed_at).unwrap(), vec![record]);
+
+        let path = store.path().to_path_buf();
+        let lock_path = path.with_file_name(format!(
+            "{}.lock",
+            path.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(lock_path);
     }
 
     #[test]
