@@ -285,6 +285,13 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
+      - name: Audit Rust 2024 edition migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fix --edition --all-targets --allow-dirty --allow-staged
+          git diff -- Cargo.toml src
+
       - name: Format check
         run: cargo fmt --all -- --check
 

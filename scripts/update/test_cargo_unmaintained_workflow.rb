@@ -5,6 +5,13 @@ workflow = YAML.load_file(workflow_path)
 steps = workflow.dig("jobs", "validate", "steps") || []
 install = steps.find { |step| step["name"] == "Install cargo-unmaintained" }
 scan = steps.find { |step| step["name"] == "Report unmaintained Cargo dependencies" }
+edition_audit = steps.find { |step| step["name"] == "Audit Rust 2024 edition migration" }
+
+abort "CI must run the Rust 2024 migration audit across all targets" unless
+  edition_audit &&
+    edition_audit["shell"] == "bash" &&
+    edition_audit["run"].include?("cargo fix --edition --all-targets --allow-dirty --allow-staged") &&
+    edition_audit["run"].include?("git diff -- Cargo.toml src")
 
 abort "CI must install the pinned cargo-unmaintained release with its lockfile" unless
   install &&
