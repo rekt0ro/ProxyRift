@@ -3000,3 +3000,47 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 | 5. CI, security, maintenance | CONTINUOUS | Maintain stable toolchains, immutable action pins, exact-SHA CI, dependency and security audits |
 
 This five-workstream roadmap is a planning update only. It does not mark any formal phase complete, accept ML Intelligence V2, authorize a production rollout, lift the all-phases deployment freeze, or change the protected-main promotion process.
+
+
+### 14.53 Phase 4 ML evidence acceleration checkpoint — PR #394 (2026-12-26)
+
+#### Branch comparison and review state
+
+- Continued implementation on the existing dedicated branch `phase4-ml-evidence-acceleration`; no implementation files were changed on `main` or `test`.
+- Pull request [#394 — feat: harden ML failure evidence and CI toolchain pins](https://github.com/rekt0ro/ProxyRift/pull/394) targets `main` and remains OPEN, unmerged, and undeployed for review.
+- Latest PR head: `12d7cd853314321b94ef269589ade7327abbb2f1`. Its GPG signature is verified (`verification.verified=true`, reason `valid`).
+- At this checkpoint, the branch is 11 commits ahead and 1 commit behind `main`, with merge base `690a00a808559f8b847de21f733833b765f11d7e`. The one commit behind is the independently generated production-state update on `main`; it was not merged into the feature branch as part of this work.
+- The PR contains 16 changed files (+1,165 / -248). The changes are limited to validation/evidence code, core-pin automation and tests, workflow/composite-action references, and the Ruby toolchain pin. The handoff remains test-only.
+
+#### Evidence classification and ML-data safety
+
+- Xray and sing-box validation now retain per-candidate probe attempts, candidate failures, successful probes, and target-side errors. Evidence from different validation paths is aggregated without changing sing-box-only publication eligibility.
+- A negative Observation V2 outcome is permitted only when direct probes were actually attempted, no probe succeeded, candidate failures were observed, and no target-side errors contaminate the evidence.
+- HTTP target responses, rate limits, cooling-down endpoints, and target/core errors are treated conservatively as target-side or ambiguous evidence rather than candidate negatives. In particular, non-success HTTP responses cannot manufacture a negative candidate label.
+- Regression tests cover candidate-versus-target failure classification, evidence merging, incomplete/unknown outcomes, and the observation decision boundaries.
+- This is an evidence-quality and false-negative prevention improvement. It does not activate ML Intelligence V2, promote shadow predictions into ranking or publication, or relax formal Phase 4 acceptance.
+
+#### CI, security, and toolchain work
+
+- All 52 external GitHub Action references found in the audited workflow and composite-action set are pinned to immutable 40-character commit SHAs, with stable release-version comments retained for review and automated maintenance. Local composite-action references remain local.
+- The core-pin updater now resolves stable release tags to immutable commit SHAs, including lightweight and annotated/nested annotated tags; validates the version comment paired with a SHA; detects SHA-only pin changes; and reports both version and commit changes in its update summary.
+- The corresponding Python and Ruby policy tests were updated for SHA pins, and the updater tests cover immutable pin parsing/updating and annotated-tag resolution.
+- Ruby moved from 4.0.10 to stable 4.1.0, with `ruby/setup-ruby` updated to v1.351.0. Rust 1.101.0 and Python 3.15.3 remain pinned.
+- Exact-head CI run #3219 (`51937311174`) completed successfully. The Python suite and publishing/export integration checks passed; Rust formatting passed; Rust tests passed (106 passed, 0 failed); Clippy passed; and whitespace validation passed.
+- Exact-head CodeQL run #400 (`51937311098`) completed successfully across Rust, Python, Ruby, and GitHub Actions analysis.
+- Commit-signing run #1065 (`51937308370`) completed successfully. The final PR head is GPG-verified. GitHub reports the PR as mergeable with a clean merge state.
+- The PR description records these exact-head validation results. No merge was performed; retain the PR open until the normal review and promotion decision.
+
+#### Relationship to the five workstreams and next ML tranche
+
+- **Workstream 1 — ML Intelligence V2 activation:** improved evidence capture/classification and regression coverage are in place, but overall Phase 4 remains IN PROGRESS / NOT ACCEPTED and ML Intelligence V2 remains `shadow_only`. Representative negative labels, independent candidate/source/target/endpoint/run partitions, mature delayed Stability evidence, calibration/test coverage, and the remaining formal acceptance checks are still required.
+- **Workstream 2 — Production ML improvement:** the existing native Rust SpeedRanking remains a separate active production track. This PR does not conflate SpeedRanking quality with ML Intelligence V2 acceptance.
+- **Workstream 3 — Performance optimization:** continue measured, repeatable profiling; do not trade validation quality, evidence provenance, candidate diversity, or publication safety for runtime.
+- **Workstream 4 — GitHub-only infrastructure:** unchanged and binding. cron-job.org remains the permanent external scheduler/dispatcher for production Update Configs and continues to invoke GitHub Actions by `workflow_dispatch`. Do not migrate that cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML work, data processing, and CI remain exclusively on GitHub-hosted Actions runners; durable state remains GitHub-native.
+- **Workstream 5 — CI/security/maintenance:** this PR completes the current immutable-action-pin and Ruby stable-toolchain tranche, with exact-head CI and CodeQL green. Continue auditing dependencies, action pins, permissions, signing, and required checks.
+- For the next ML activation tranche, create a **fresh dedicated feature branch**, separate from both `main` and `test`, and submit a separate PR. Do not mix that tranche into the current PR or use `test` for implementation. Keep the existing formal Phase 0–8 dependencies and deployment freeze intact.
+- At the end of each implementation tranche, update this handoff only on `test`. Do not copy roadmap/handoff changes to `main` or feature branches.
+
+#### Checkpoint conclusion
+
+PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a clean mergeable state. It remains open and unmerged pending review. Phase 4 is still not accepted; ML Intelligence V2 is not fully active. The next work should proceed through a separate feature branch and PR, with this handoff updated on `test` after that tranche.
