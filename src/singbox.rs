@@ -1607,12 +1607,13 @@ async fn check_batch_targets(
 
         let mut clients = Vec::with_capacity(batch_entries.len());
         for (index, _) in batch_entries.iter().enumerate() {
-            match client_for_port(
+            let client_result = client_for_port(
                 local_ports[index],
                 request_timeout,
                 policy.fresh_connections_each_request
                     || policy.stability_attempts >= STRICT_STABILITY_ATTEMPTS,
-            ) {
+            );
+            match client_result {
                 Ok(client) => clients.push(client),
                 Err(error) => {
                     let _ = child.kill();
@@ -2053,7 +2054,8 @@ async fn check_batch(
         let mut client_error = None;
 
         for (index, (config, _)) in batch_entries.iter().enumerate() {
-            match client_for_port(local_ports[index], request_timeout, false) {
+            let client_result = client_for_port(local_ports[index], request_timeout, false);
+            match client_result {
                 Ok(client) => active.push((config.clone(), client)),
                 Err(error) => {
                     client_error = Some(error);

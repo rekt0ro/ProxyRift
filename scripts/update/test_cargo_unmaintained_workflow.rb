@@ -10,6 +10,7 @@ abort "CI must install the pinned cargo-unmaintained release with its lockfile a
   install &&
     install["env"] == {
       "CARGO_INSTALL_ROOT" => "${{ runner.temp }}/cargo-tools",
+      "CARGO_TARGET_DIR" => "target/cargo-unmaintained",
       "RUST_TOOLCHAIN_VERSION" => "${{ steps.rust-toolchain.outputs.version }}"
     } &&
     install["run"].include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
@@ -33,5 +34,8 @@ abort "The maintenance scanner must run after installation and before the normal
 permissions = workflow["permissions"]
 abort "Maintenance scanning must retain read-only workflow permissions" unless
   permissions == { "contents" => "read" }
+
+abort "The temporary dependency refresh command must not remain in CI" if
+  steps.any? { |step| step["name"] == "Refresh pinned async dependency" }
 
 puts "CI runs a pinned, non-blocking unmaintained dependency report while preserving scanner failure visibility."

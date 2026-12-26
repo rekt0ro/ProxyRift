@@ -4142,7 +4142,11 @@ pub(crate) async fn read_response_body_limited_to(
 ) -> Result<Vec<u8>, ()> {
     let mut body = Vec::with_capacity(limit.min(16_384));
 
-    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+    loop {
+        let next_chunk = response.chunk().await.map_err(|_| ())?;
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         if !append_limited_response_chunk_to(&mut body, &chunk, limit) {
             return Err(());
         }
@@ -5818,7 +5822,8 @@ async fn check_batch_targets(
 
         let mut clients = Vec::with_capacity(batch_entries.len());
         for (index, _) in batch_entries.iter().enumerate() {
-            match client_for_port(local_ports[index], timeout_seconds, true) {
+            let client_result = client_for_port(local_ports[index], timeout_seconds, true);
+            match client_result {
                 Ok(client) => clients.push(client),
                 Err(error) => {
                     let _ = child.kill();

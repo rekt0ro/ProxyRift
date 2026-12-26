@@ -135,6 +135,7 @@ jobs:
       - name: Install cargo-unmaintained
         env:
           CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
+          CARGO_TARGET_DIR: target/cargo-unmaintained
           RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         run: |
           cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
@@ -285,13 +286,6 @@ jobs:
 
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
-
-      - name: Refresh pinned async dependency
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo update -p pin-project-lite --precise 0.2.19
-          git diff --unified=5 -- Cargo.lock
 
       - name: Format check
         run: cargo fmt --all -- --check

@@ -1466,7 +1466,11 @@ async fn audit_cutoff_readme_yield(
     let mut probe_failures = 0usize;
     let mut candidates = Vec::new();
 
-    while let Some(result) = probes.next().await {
+    loop {
+        let next_result = probes.next().await;
+        let Some(result) = next_result else {
+            break;
+        };
         match result {
             Ok(found) => {
                 successful_readmes += 1;
@@ -1912,7 +1916,11 @@ async fn discover_from_repos(
 
     let mut all = Vec::new();
     let mut repository_probe_failures = 0usize;
-    while let Some(result) = stream.next().await {
+    loop {
+        let next_result = stream.next().await;
+        let Some(result) = next_result else {
+            break;
+        };
         match result {
             Ok(candidates) => {
                 all.extend(candidates);
@@ -1981,7 +1989,11 @@ async fn discover_from_repos(
         let mut tree_expected_skips = 0usize;
         let mut tree_probe_failures = 0usize;
 
-        while let Some((repo, result)) = tree_stream.next().await {
+        loop {
+            let next_result = tree_stream.next().await;
+            let Some((repo, result)) = next_result else {
+                break;
+            };
             match result {
                 Ok(candidates) => all.extend(candidates),
                 Err(error) if error.to_string().contains("HTTP 404 Not Found") => {
@@ -3199,7 +3211,11 @@ async fn read_limited_body(
     let mut response = response;
     let mut body = Vec::with_capacity(max_bytes.min(64 * 1024));
 
-    while let Some(chunk) = response.chunk().await? {
+    loop {
+        let next_chunk = response.chunk().await?;
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         if body.len().saturating_add(chunk.len()) > max_bytes {
             return Err("GitHub discovery response exceeds size limit".into());
         }
