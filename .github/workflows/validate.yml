@@ -287,10 +287,12 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
-      - name: Capture Rust 2024 formatting
+      - name: Capture Rust 2024 formatting and Clippy fixes
         shell: bash
         run: |
           set -euo pipefail
+          cargo fmt --all
+          cargo clippy --fix --allow-dirty --allow-staged --release --all-targets
           cargo fmt --all
           git -c color.ui=false diff --no-ext-diff --unified=3 -- src
           cargo fmt --all -- --check
