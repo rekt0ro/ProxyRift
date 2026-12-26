@@ -3088,3 +3088,36 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - The next ML Intelligence V2 completion/activation tranche must use a **fresh dedicated feature branch distinct from both `main` and `test`**, with its own PR and exact-head CI validation. Keep it separate from PR #394 unless the normal review/promotion process explicitly changes the base.
 - The canonical roadmap/handoff remains maintained **only on `test`**. Do not copy this document update to `main` or any implementation feature branch.
 
+### 14.55 Phase 4 ML evidence acceleration — PR #394 merged (2026-12-26)
+
+#### Merge confirmation
+
+- Pull request [#394 — feat: harden ML failure evidence and CI toolchain pins](https://github.com/rekt0ro/ProxyRift/pull/394) was merged on 2026-12-26 at 11:31:45 UTC.
+- Merge commit: `6e454184fd2c318e4042fe0552e348c7a0908790`. GitHub reports the merge commit signature as verified (`verification.verified=true`, reason `valid`); `main` points to this merge commit at this checkpoint.
+- Final PR head: `b23dbc1feebb001b4265bd43217366f0c608d4cc`. The implementation branch `phase4-ml-evidence-acceleration` has been deleted after merge.
+- PR #394 merged 15 files (+1,215 / -254). The implementation includes Xray/sing-box candidate evidence, target-error and ambiguous-error separation; conservative negative Observation V2 labeling; regression tests; immutable SHA pins for external GitHub Actions; annotated/lightweight tag resolution in core-pin automation; and Ruby 4.1.0.
+- The previous §14.54 is retained as a historical pre-merge checkpoint. This section supersedes its OPEN / UNMERGED state.
+
+#### Exact-head validation
+
+- CI run #3227 (`51940640933`) completed successfully on the final PR head. Its `validate` job passed all configured checks, including Python and Ruby checks, workflow/action validation, Observation V2 runtime wiring, core-pin and Dependabot policy tests, Light validation/publishing tests, sing-box and Mihomo export validation, Rust formatting, 106 Rust tests (0 failed), Clippy, and whitespace validation.
+- CodeQL run #408 (`51940640919`) completed successfully on the same head across Rust, Python, Ruby, and GitHub Actions.
+- Commit-signing run #1075 (`51940635501`) completed successfully. GitHub reports the final PR head as GPG-verified.
+- GitHub's PR state is CLOSED / MERGED. The `main` branch is at the verified merge commit; no unmerged PR work remains from this tranche.
+
+#### Five-workstream status after merge
+
+| Workstream | State after PR #394 | Next action |
+|---|---|---|
+| 1. ML Intelligence V2 activation | **IN PROGRESS / SHADOW ONLY / NOT ACCEPTED**. Evidence classification is safer, but the formal Phase 4 gate is not satisfied. | Gather representative negative labels; maintain independent candidate/source/target/endpoint/run partitions; collect mature delayed Stability outcomes and calibration/test coverage; complete formal Phase 4 acceptance. |
+| 2. Production ML improvement | **ACTIVE, separate from V2**. Native Rust SpeedRanking remains the production ranking model. | Continue independent holdout MAE/lift, coverage, drift, fallback, and quality evaluation. |
+| 3. Performance optimization | **IN PROGRESS**. PR #394 did not claim or establish a runtime optimization. | Profile repeated comparable production runs and optimize only without weakening validation, diversity, data quality, or publication safety. |
+| 4. GitHub-only infrastructure | **PERMANENT CONSTRAINT; unchanged**. | cron-job.org remains the permanent production Update Configs scheduler/dispatcher and calls GitHub Actions via `workflow_dispatch` only. Do not migrate that cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML, processing, and CI stay on GitHub-hosted runners; durable state remains GitHub-native. |
+| 5. CI, security, and maintenance | **CONTINUOUS**. Exact-head code CI, CodeQL, immutable action-pin review, and GPG signing passed for this tranche. | Continue exact-SHA validation and dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
+
+#### Next ML completion tranche
+
+- The next ML Intelligence V2 completion/activation tranche must use a **new dedicated feature branch distinct from both `main` and `test`**, with its own PR. Do not implement that work directly on `main`, `test`, or the deleted PR #394 branch.
+- Continue to keep ML Intelligence V2 in `shadow_only` until representative evidence, independent partitions, calibration/test quality, delayed Stability maturity, and all other formal Phase 4 acceptance requirements pass.
+- Phase 5 remains blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE. PR #394 does not authorize V2 production ranking, eligibility, validation, selection, quota, or publication influence.
+- The canonical roadmap/handoff remains maintained **only on `test`** after each implementation tranche. No implementation or production subscription files are changed by this documentation update.
