@@ -100,8 +100,8 @@ const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
 const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
-const STRICT_OBSERVATION_BUDGET: usize = 32;
-const STABILITY_FOLLOWUP_BUDGET: usize = 24;
+const STRICT_OBSERVATION_BUDGET: usize = 64;
+const STABILITY_FOLLOWUP_BUDGET: usize = 48;
 const STABILITY_FOLLOWUP_MIN_AGE_SECS: u64 = 25 * 60;
 const STABILITY_FOLLOWUP_MAX_AGE_SECS: u64 = 24 * 60 * 60;
 const STRICT_OBSERVATION_WORKERS_MAX: usize = 4;
@@ -4714,6 +4714,7 @@ async fn persist_light_observation_v2(
         observed_at,
         run_id,
     );
+    let followup_eligible_count = followup_candidates.len();
     let followup_candidates = select_observation_sample(
         &followup_candidates,
         STABILITY_FOLLOWUP_BUDGET,
@@ -4724,9 +4725,10 @@ async fn persist_light_observation_v2(
     }
 
     println!(
-        "[INFO] [Observation V2] Delayed Stability shadow follow-up | Eligible: {} | Selected: {}",
+        "[INFO] [Observation V2] Delayed Stability shadow follow-up | Eligible: {} | Selected: {} | Budget: {}",
+        followup_eligible_count,
         followup_candidates.len(),
-        followup_candidates.len()
+        STABILITY_FOLLOWUP_BUDGET
     );
     let (reconnect_metrics, reconnect_tested, reconnect_failed) =
         validate_light_strict_shadow_sample(xray, singbox, &followup_candidates, workers).await;
@@ -5749,6 +5751,12 @@ async fn main() -> Result<(), String> {
         &discovery_candidates,
         STRICT_OBSERVATION_BUDGET,
         recheck_exploration_seed(0),
+    );
+    println!(
+        "[INFO] [Observation V2] Strict shadow sample | Eligible: {} | Selected: {} | Budget: {}",
+        discovery_candidates.len(),
+        strict_candidates.len(),
+        STRICT_OBSERVATION_BUDGET
     );
     let (strict_verified, strict_tested, strict_failed) =
         validate_light_strict_shadow_sample(&xray, &singbox, &strict_candidates, workers).await;
@@ -7455,8 +7463,9 @@ mod phase4_observation_capture_tests {
     use super::{
         append_observation_run_id_suffix, build_light_observation_candidate_groups,
         create_light_observation_record, create_light_publication_record,
-        light_observation_decision, stability_followup_candidates_by_age, workflow_run_group_id,
-        ProxyMetrics,
+        light_observation_decision, select_observation_sample,
+        stability_followup_candidates_by_age, workflow_run_group_id, ProxyMetrics,
+        STABILITY_FOLLOWUP_BUDGET, STRICT_OBSERVATION_BUDGET,
     };
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
@@ -7604,6 +7613,63 @@ mod phase4_observation_capture_tests {
         let followup =
             append_observation_run_id_suffix("51670408798_1", "stability_followup").unwrap();
         assert_eq!(workflow_run_group_id(&followup), "51670408798_1");
+    }
+
+    #[test]
+    fn shadow_observation_samples_respect_budgets_and_are_reproducible() {
+        assert_eq!(STRICT_OBSERVATION_BUDGET, 64);
+        assert_eq!(STABILITY_FOLLOWUP_BUDGET, 48);
+
+        let candidates = (0..256)
+            .map(|index| {
+                format!(
+                    "socks5://node-{index}.example:{}?source={index}",
+                    10_000 + index
+                )
+            })
+            .collect::<Vec<_>>();
+
+        let strict = select_observation_sample(
+            &candidates,
+            STRICT_OBSERVATION_BUDGET,
+            0x5354_5249_4354,
+        );
+        assert_eq!(strict.len(), STRICT_OBSERVATION_BUDGET);
+        assert_eq!(
+            strict.iter().collect::<HashSet<_>>().len(),
+            strict.len(),
+            "strict shadow sample must not contain duplicate configs"
+        );
+        assert_eq!(
+            strict,
+            select_observation_sample(
+                &candidates,
+                STRICT_OBSERVATION_BUDGET,
+                0x5354_5249_4354,
+            ),
+            "strict shadow sample must be reproducible for a fixed seed"
+        );
+
+        let stability = select_observation_sample(
+            &candidates,
+            STABILITY_FOLLOWUP_BUDGET,
+            0x5354_4142_494c,
+        );
+        assert_eq!(stability.len(), STABILITY_FOLLOWUP_BUDGET);
+        assert_eq!(
+            stability.iter().collect::<HashSet<_>>().len(),
+            stability.len(),
+            "Stability follow-up sample must not contain duplicate configs"
+        );
+        assert_eq!(
+            stability,
+            select_observation_sample(
+                &candidates,
+                STABILITY_FOLLOWUP_BUDGET,
+                0x5354_4142_494c,
+            ),
+            "Stability follow-up sample must be reproducible for a fixed seed"
+        );
     }
 
     #[test]
