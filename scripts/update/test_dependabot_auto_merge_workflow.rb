@@ -9,6 +9,20 @@ end
 
 path = ".github/workflows/dependabot-auto-merge.yml"
 workflow = YAML.load_file(path)
+triggers = workflow["on"] || workflow[true]
+workflow_run = triggers&.fetch("workflow_run")
+expected_workflow_run_branches = [
+  "dependabot/github_actions/**",
+  "dependabot/cargo/**",
+  "automation/update-core-pins"
+]
+abort "Auto-merge must only run after CI on Dependabot or core-pin update branches" unless
+  triggers && triggers.keys.sort == %w[workflow_dispatch workflow_run] &&
+    workflow_run &&
+    workflow_run["workflows"] == ["CI"] &&
+    workflow_run["types"] == ["completed"] &&
+    workflow_run["branches"] == expected_workflow_run_branches &&
+    triggers.key?("workflow_dispatch")
 steps = workflow.dig("jobs", "merge", "steps")
 
 concurrency = workflow["concurrency"]
