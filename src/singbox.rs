@@ -1494,9 +1494,8 @@ fn record_singbox_probe_evidence(
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
         Err(error)
-            if error.contains("429")
+            if error.contains("target returned HTTP ")
                 || error.contains("cooling down")
-                || error.contains("target returned HTTP 5")
                 || error.contains("response body is shorter")
                 || error.contains("response body stalled")
                 || error.contains("response body exceeds")
@@ -2938,9 +2937,14 @@ mod tests {
             &Err("target returned HTTP 429".to_string()),
             1000.0,
         );
-        assert_eq!(evidence.attempts, 2);
+        record_singbox_probe_evidence(
+            &mut evidence,
+            &Err("target returned HTTP 404".to_string()),
+            1000.0,
+        );
+        assert_eq!(evidence.attempts, 3);
         assert_eq!(evidence.candidate_failures, 0);
-        assert_eq!(evidence.target_errors, 2);
+        assert_eq!(evidence.target_errors, 3);
         assert!(!evidence.is_definite_failure());
 
         let mut candidate_failure = CandidateProbeEvidence::default();

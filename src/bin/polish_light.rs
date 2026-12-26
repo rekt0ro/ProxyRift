@@ -1427,7 +1427,6 @@ fn write_light_lines(output: &str, values: &[String]) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 async fn validate_light_transfer_batch(
     xray: &str,
     singbox: &str,
@@ -3974,7 +3973,6 @@ fn target_identity_for_observation(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn create_light_observation_record(
     store: &ObservationStore,

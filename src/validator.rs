@@ -4163,11 +4163,7 @@ async fn probe_request_with_minimum_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(if response.status().is_server_error() {
-            ProbeError::TargetError
-        } else {
-            ProbeError::Failed
-        });
+        return Err(ProbeError::TargetError);
     }
 
     let throughput_target = is_throughput_target(url.as_str());
@@ -4263,11 +4259,7 @@ async fn probe_request_sustained_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(if response.status().is_server_error() {
-            ProbeError::TargetError
-        } else {
-            ProbeError::Failed
-        });
+        return Err(ProbeError::TargetError);
     }
 
     let body = read_response_body_at_least_with_max_idle(response, required_bytes, max_idle_gap)
@@ -6174,6 +6166,56 @@ pub fn write_metadata(path: &str, metadata: &HashMap<String, ProxyMetrics>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_probe_evidence_separates_candidate_and_target_failures() {
+        let mut candidate_failure = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut candidate_failure,
+            &Err(ProbeError::Failed),
+            1_000.0,
+        );
+        assert_eq!(candidate_failure.attempts, 1);
+        assert_eq!(candidate_failure.candidate_failures, 1);
+        assert!(candidate_failure.is_definite_failure());
+
+        let mut target_failure = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut target_failure,
+            &Err(ProbeError::RateLimited),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut target_failure,
+            &Err(ProbeError::TargetCoolingDown),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut target_failure,
+            &Err(ProbeError::TargetError),
+            1_000.0,
+        );
+        assert_eq!(target_failure.attempts, 3);
+        assert_eq!(target_failure.candidate_failures, 0);
+        assert_eq!(target_failure.target_errors, 3);
+        assert!(!target_failure.is_definite_failure());
+
+        let mut passing = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut passing,
+            &Ok(ProbeSample {
+                latency_ms: 20.0,
+                bytes: 1_024,
+            }),
+            1_000.0,
+        );
+        assert_eq!(passing.candidate_successes, 1);
+        assert!(!passing.is_definite_failure());
+
+        candidate_failure.merge(target_failure);
+        assert!(!candidate_failure.is_definite_failure());
+        assert_eq!(candidate_failure.attempts, 4);
+    }
 
     #[test]
     fn candidate_probe_evidence_rejects_ambiguous_or_mixed_outcomes() {
