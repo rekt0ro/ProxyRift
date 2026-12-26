@@ -146,15 +146,32 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-
 
+      - name: Restore cargo-unmaintained binary cache
+        id: cargo-unmaintained-binary-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ steps.rust-toolchain.outputs.version }}
+
       - name: Install cargo-unmaintained
+        if: steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'
         env:
           CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
           CARGO_TARGET_DIR: target/cargo-unmaintained
           RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-        run: |
-          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
-          cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
-          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+        run: cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
+
+      - name: Add cargo-unmaintained to PATH
+        shell: bash
+        run: echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Save cargo-unmaintained binary cache
+        if: steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ steps.rust-toolchain.outputs.version }}
 
       - name: Report unmaintained Cargo dependencies
         env:
