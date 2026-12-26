@@ -1493,8 +1493,18 @@ fn record_singbox_probe_evidence(
         Ok(_) => {
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
-        Err(_) => {
+        Err(error)
+            if error.contains("target returned HTTP ")
+                || error.contains("cooling down")
+                || error.contains("response body is shorter")
+                || error.contains("response body stalled")
+                || error.contains("response body exceeds")
+                || error.contains("response body is empty") =>
+        {
             evidence.target_errors = evidence.target_errors.saturating_add(1);
+        }
+        Err(_) => {
+            evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
         }
     }
 }
@@ -1876,7 +1886,7 @@ async fn check_batch_targets(
         if child.try_wait().ok().flatten().is_some() {
             for evidence in &mut candidate_evidence {
                 if evidence.attempts > 0 {
-                    evidence.target_errors = evidence.target_errors.saturating_add(1);
+                    evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
                 }
             }
         }
@@ -2912,7 +2922,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn singbox_probe_evidence_keeps_unattributed_request_errors_ambiguous() {
+    fn singbox_probe_evidence_separates_target_and_unattributed_errors() {
         let mut evidence = CandidateProbeEvidence::default();
         for error in [
             "target returned HTTP 500",
@@ -2921,15 +2931,12 @@ mod tests {
             "connection refused",
             "error sending request for url",
         ] {
-            record_singbox_probe_evidence(
-                &mut evidence,
-                &Err(error.to_string()),
-                1000.0,
-            );
+            record_singbox_probe_evidence(&mut evidence, &Err(error.to_string()), 1000.0);
         }
         assert_eq!(evidence.attempts, 5);
         assert_eq!(evidence.candidate_failures, 0);
-        assert_eq!(evidence.target_errors, 5);
+        assert_eq!(evidence.target_errors, 3);
+        assert_eq!(evidence.ambiguous_errors, 2);
         assert!(!evidence.is_definite_failure());
 
         let mut measured_candidate_failure = CandidateProbeEvidence::default();
@@ -2943,6 +2950,7 @@ mod tests {
         );
         assert_eq!(measured_candidate_failure.candidate_failures, 1);
         assert_eq!(measured_candidate_failure.target_errors, 0);
+        assert_eq!(measured_candidate_failure.ambiguous_errors, 0);
         assert!(measured_candidate_failure.is_definite_failure());
 
         let mut passing = CandidateProbeEvidence::default();

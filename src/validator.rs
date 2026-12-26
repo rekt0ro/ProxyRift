@@ -353,6 +353,7 @@ pub struct CandidateProbeEvidence {
     pub candidate_successes: usize,
     pub candidate_failures: usize,
     pub target_errors: usize,
+    pub ambiguous_errors: usize,
 }
 
 impl CandidateProbeEvidence {
@@ -361,6 +362,7 @@ impl CandidateProbeEvidence {
             && self.candidate_successes == 0
             && self.candidate_failures > 0
             && self.target_errors == 0
+            && self.ambiguous_errors == 0
     }
 
     pub fn merge(&mut self, other: Self) {
@@ -372,6 +374,7 @@ impl CandidateProbeEvidence {
             .candidate_failures
             .saturating_add(other.candidate_failures);
         self.target_errors = self.target_errors.saturating_add(other.target_errors);
+        self.ambiguous_errors = self.ambiguous_errors.saturating_add(other.ambiguous_errors);
     }
 }
 
@@ -523,6 +526,7 @@ pub(crate) enum ProbeError {
     RateLimited,
     TargetCoolingDown,
     TargetError,
+    Ambiguous,
 }
 
 pub(crate) fn record_probe_evidence(
@@ -540,6 +544,9 @@ pub(crate) fn record_probe_evidence(
         }
         Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError) => {
             evidence.target_errors = evidence.target_errors.saturating_add(1);
+        }
+        Err(ProbeError::Ambiguous) => {
+            evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
         }
     }
 }
@@ -4140,7 +4147,7 @@ async fn probe_request_with_minimum_mode(
     if is_throughput_target(url.as_str()) || minimum_body_bytes.is_some() {
         request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
     }
-    let response = request.send().await.map_err(|_| ProbeError::TargetError)?;
+    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4236,7 +4243,7 @@ async fn probe_request_sustained_mode(
 
     let mut request = client.get(url.as_str());
     request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|_| ProbeError::TargetError)?;
+    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4399,7 +4406,8 @@ pub(crate) async fn validate_clients_with_target_pool(
                     Ok(_)
                     | Err(
                         | ProbeError::TargetCoolingDown
-                        | ProbeError::TargetError,
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
                     ) => {}
                 }
             }
@@ -4689,7 +4697,8 @@ async fn check_batch(
                     Err(
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
-                        | ProbeError::TargetError,
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
                     ) => {}
                 }
             }
@@ -5837,7 +5846,8 @@ async fn check_batch_targets(
                     Err(
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
-                        | ProbeError::TargetError,
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
                     ) => late_streak[entry_index] = 0,
                 }
             }
@@ -5975,7 +5985,7 @@ async fn check_batch_targets(
         if child.try_wait().ok().flatten().is_some() {
             for evidence in &mut candidate_evidence {
                 if evidence.attempts > 0 {
-                    evidence.target_errors = evidence.target_errors.saturating_add(1);
+                    evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
                 }
             }
         }
@@ -6153,7 +6163,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn record_probe_evidence_separates_measured_candidate_failures_from_ambiguous_errors() {
+    fn record_probe_evidence_separates_measured_candidate_target_and_ambiguous_errors() {
         let mut candidate_failure = CandidateProbeEvidence::default();
         record_probe_evidence(
             &mut candidate_failure,
@@ -6166,20 +6176,35 @@ mod tests {
         assert_eq!(candidate_failure.attempts, 1);
         assert_eq!(candidate_failure.candidate_failures, 1);
         assert_eq!(candidate_failure.target_errors, 0);
+        assert_eq!(candidate_failure.ambiguous_errors, 0);
         assert!(candidate_failure.is_definite_failure());
 
-        let mut target_failure = CandidateProbeEvidence::default();
-        record_probe_evidence(&mut target_failure, &Err(ProbeError::RateLimited), 1_000.0);
+        let mut non_candidate_errors = CandidateProbeEvidence::default();
         record_probe_evidence(
-            &mut target_failure,
+            &mut non_candidate_errors,
+            &Err(ProbeError::RateLimited),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut non_candidate_errors,
             &Err(ProbeError::TargetCoolingDown),
             1_000.0,
         );
-        record_probe_evidence(&mut target_failure, &Err(ProbeError::TargetError), 1_000.0);
-        assert_eq!(target_failure.attempts, 3);
-        assert_eq!(target_failure.candidate_failures, 0);
-        assert_eq!(target_failure.target_errors, 3);
-        assert!(!target_failure.is_definite_failure());
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::TargetError),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::Ambiguous),
+            1_000.0,
+        );
+        assert_eq!(non_candidate_errors.attempts, 4);
+        assert_eq!(non_candidate_errors.candidate_failures, 0);
+        assert_eq!(non_candidate_errors.target_errors, 3);
+        assert_eq!(non_candidate_errors.ambiguous_errors, 1);
+        assert!(!non_candidate_errors.is_definite_failure());
 
         let mut passing = CandidateProbeEvidence::default();
         record_probe_evidence(
@@ -6193,9 +6218,10 @@ mod tests {
         assert_eq!(passing.candidate_successes, 1);
         assert!(!passing.is_definite_failure());
 
-        candidate_failure.merge(target_failure);
+        candidate_failure.merge(non_candidate_errors);
         assert!(!candidate_failure.is_definite_failure());
-        assert_eq!(candidate_failure.attempts, 4);
+        assert_eq!(candidate_failure.attempts, 5);
+        assert_eq!(candidate_failure.ambiguous_errors, 1);
     }
 
     #[test]
@@ -6205,6 +6231,7 @@ mod tests {
             candidate_successes: 0,
             candidate_failures: 2,
             target_errors: 0,
+            ambiguous_errors: 0,
         }
         .is_definite_failure());
 
@@ -6213,6 +6240,7 @@ mod tests {
             candidate_successes: 1,
             candidate_failures: 1,
             target_errors: 0,
+            ambiguous_errors: 0,
         }
         .is_definite_failure());
 
@@ -6221,6 +6249,16 @@ mod tests {
             candidate_successes: 0,
             candidate_failures: 1,
             target_errors: 1,
+            ambiguous_errors: 0,
+        }
+        .is_definite_failure());
+
+        assert!(!CandidateProbeEvidence {
+            attempts: 1,
+            candidate_successes: 0,
+            candidate_failures: 1,
+            target_errors: 0,
+            ambiguous_errors: 1,
         }
         .is_definite_failure());
 
@@ -6229,6 +6267,7 @@ mod tests {
             candidate_successes: 0,
             candidate_failures: 0,
             target_errors: 0,
+            ambiguous_errors: 0,
         }
         .is_definite_failure());
     }
