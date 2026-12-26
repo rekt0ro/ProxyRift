@@ -7629,11 +7629,8 @@ mod phase4_observation_capture_tests {
             })
             .collect::<Vec<_>>();
 
-        let strict = select_observation_sample(
-            &candidates,
-            STRICT_OBSERVATION_BUDGET,
-            0x5354_5249_4354,
-        );
+        let strict =
+            select_observation_sample(&candidates, STRICT_OBSERVATION_BUDGET, 0x5354_5249_4354);
         assert_eq!(strict.len(), STRICT_OBSERVATION_BUDGET);
         assert_eq!(
             strict.iter().collect::<HashSet<_>>().len(),
@@ -7642,19 +7639,12 @@ mod phase4_observation_capture_tests {
         );
         assert_eq!(
             strict,
-            select_observation_sample(
-                &candidates,
-                STRICT_OBSERVATION_BUDGET,
-                0x5354_5249_4354,
-            ),
+            select_observation_sample(&candidates, STRICT_OBSERVATION_BUDGET, 0x5354_5249_4354,),
             "strict shadow sample must be reproducible for a fixed seed"
         );
 
-        let stability = select_observation_sample(
-            &candidates,
-            STABILITY_FOLLOWUP_BUDGET,
-            0x5354_4142_494c,
-        );
+        let stability =
+            select_observation_sample(&candidates, STABILITY_FOLLOWUP_BUDGET, 0x5354_4142_494c);
         assert_eq!(stability.len(), STABILITY_FOLLOWUP_BUDGET);
         assert_eq!(
             stability.iter().collect::<HashSet<_>>().len(),
@@ -7663,11 +7653,7 @@ mod phase4_observation_capture_tests {
         );
         assert_eq!(
             stability,
-            select_observation_sample(
-                &candidates,
-                STABILITY_FOLLOWUP_BUDGET,
-                0x5354_4142_494c,
-            ),
+            select_observation_sample(&candidates, STABILITY_FOLLOWUP_BUDGET, 0x5354_4142_494c,),
             "Stability follow-up sample must be reproducible for a fixed seed"
         );
     }
