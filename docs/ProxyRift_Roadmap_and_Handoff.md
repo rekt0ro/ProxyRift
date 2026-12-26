@@ -3291,3 +3291,27 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - The canonical roadmap/handoff is maintained **only on `test`**. This is a documentation-only checkpoint; the implementation remains exclusively on the feature branch.
 - ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**; formal Phase 4 gates remain unsatisfied, Phase 5 remains blocked, and the all-phases deployment freeze remains **ACTIVE**.
 
+
+
+### 14.60 Post-merge handoff — PR #398 (2026-12-26)
+
+#### Merge record
+
+- Pull request [#398 — build: migrate to Rust 2024 and audit dependencies](https://github.com/rekt0ro/ProxyRift/pull/398) is **MERGED**. GitHub records the merge at **2026-12-26 17:37:54 UTC**.
+- The merged PR head is `53f790736f4bfb1163d08475138558314c3ebfff`. The resulting merge commit is `3689745a2f283f072fe2c12bd1a5148c246d3aba`, which is the `main` branch HEAD at this checkpoint.
+- GitHub reports both the final PR-head commit and the merge commit as verified (`verification.verified=true`, reason `valid`).
+- This post-merge record supersedes the pre-merge **OPEN / UNMERGED** status statements in §§14.58 and 14.59. Those entries remain as historical checkpoints; this section is the authoritative current status for PR #398.
+
+#### Final exact-head verification
+
+- CI run [#3272](https://github.com/rekt0ro/ProxyRift/actions/runs/51983169331) completed successfully on the exact final PR head `53f790736f4bfb1163d08475138558314c3ebfff`. The run covered the repository's configured formatting, Rust tests, Clippy, whitespace, Python/Ruby, workflow, core-export, dependency-scan, and related validation checks.
+- Commit-signing run [#1133](https://github.com/rekt0ro/ProxyRift/actions/runs/51983163373) completed successfully on that same exact PR head. GitHub reports the commit signature as verified.
+- The final CI and signing runs completed before the PR merge. No checks from an earlier PR head are being used as evidence for the final head.
+- The dependency-scan caveats recorded in §14.59 remain applicable: the transitive `cfg-if` **1.0.5** dependency still points to an archived upstream repository; the remaining yanked-package notices belong to the `cargo-unmaintained` tool's own upstream lockfile, not ProxyRift's lockfile. These findings are maintenance signals, not vulnerability claims.
+
+#### Branch ownership and operational boundaries
+
+- The PR implementation is now integrated into `main`. No implementation files were copied to `test`.
+- The canonical roadmap/handoff remains maintained **only on `test`**. This entry is a documentation-only post-merge record on that branch; it does not merge or synchronize the substantially divergent `test` and `main` histories.
+- PR #398 does not dispatch Update Configs, run production workloads, or change production scheduling. cron-job.org remains the permanent production scheduler/dispatcher and continues to trigger GitHub Actions through `workflow_dispatch` only. All ProxyRift execution, builds, validation, processing, and CI remain on GitHub-hosted Actions runners.
+- This maintenance PR does not satisfy or waive the ML Intelligence V2 acceptance criteria. The prior state remains **SHADOW ONLY / NOT ACCEPTED**; formal Phase 4 gates remain unsatisfied, Phase 5 remains blocked, and the all-phases deployment freeze remains **ACTIVE**.
