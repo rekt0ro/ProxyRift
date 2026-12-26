@@ -23,7 +23,7 @@ abort "CI must persist cargo-unmaintained's 30-day on-disk metadata cache betwee
     cache_restore["with"] == {
       "path" => cache_path,
       "key" => cache_key,
-      "restore-keys" => "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-"
+      "restore-keys" => "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-\n"
     } &&
     cache_save &&
     cache_save["uses"] == "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" &&
