@@ -1497,7 +1497,7 @@ async fn validate_light_transfer_batch(
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
 
-    let mut singbox_result = match singbox_result {
+    let singbox_result = match singbox_result {
         Ok(result) => result,
         Err(error) => {
             println!("[WARN] Sing-box sustained transfer failed for this batch; preserving Xray results: {error}");
@@ -1611,7 +1611,7 @@ async fn validate_light_transfer_stability_batch(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let mut singbox_result = singbox_result?;
+    let singbox_result = singbox_result?;
     let mut xray_result = xray_result?;
 
     let fallback_retry = fallback_candidates
@@ -4273,7 +4273,7 @@ async fn validate_light_strict_shadow_sample(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let mut singbox_result = match singbox_result {
+    let singbox_result = match singbox_result {
         Ok(result) => result,
         Err(_) => {
             println!(
@@ -5903,8 +5903,9 @@ mod tests {
         adaptive_stability_pool_target, adaptive_stability_target,
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
-        final_publication_limit, has_disabled_tls_verification, history_fingerprint, light_backend,
-        light_observation_decision_with_failure, light_training_features,
+        final_publication_limit, has_disabled_tls_verification, healthy_targets,
+        history_fingerprint, initial_transfer_target_states, interleave_repeat_candidates,
+        light_backend, light_observation_decision_with_failure, light_training_features,
         light_validation_report_configuration, mirror_sustained_stream_results,
         normalize_light_config, observation_fingerprint, persist_candidate_ledger,
         rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
