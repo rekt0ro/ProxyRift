@@ -1471,7 +1471,10 @@ fn normalize_xhttp_extra(value: Value) -> Value {
                     };
                     let value = match placement {
                         Some(placement)
-                            if matches!(placement.as_str(), "path" | "cookie" | "header" | "query") =>
+                            if matches!(
+                                placement.as_str(),
+                                "path" | "cookie" | "header" | "query"
+                            ) =>
                         {
                             Value::String(placement)
                         }
