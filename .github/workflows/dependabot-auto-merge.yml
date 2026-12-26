@@ -6,6 +6,10 @@ on:
       - CI
     types:
       - completed
+    branches:
+      - 'dependabot/github_actions/**'
+      - 'dependabot/cargo/**'
+      - 'automation/update-core-pins'
   workflow_dispatch:
 
 concurrency:
