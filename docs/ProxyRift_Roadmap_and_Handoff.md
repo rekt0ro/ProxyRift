@@ -3251,3 +3251,43 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - The canonical roadmap/handoff remains maintained **only on `test`**. This section records the feature-branch PR and its verification; it does not copy implementation changes to `test` or `main`.
 - ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**; formal Phase 4 gates remain unsatisfied, Phase 5 remains blocked, and the all-phases deployment freeze remains **ACTIVE**.
 
+### 14.59 Rust 2024 migration and dependency maintenance audit — PR #398 (2026-12-26)
+
+#### Branch and review state
+
+- Pull request [#398 — build: migrate to Rust 2024 and audit dependencies](https://github.com/rekt0ro/ProxyRift/pull/398) targets `main` and remains **OPEN / UNMERGED**. No merge or auto-merge was performed.
+- The implementation remains on the dedicated feature branch `cargo-unmaintained-maintenance-audit`, separate from `main` and `test`.
+- Exact final PR head: `8d27593c6810210401bc850d7baf89b280fdd775`. GitHub reports its GPG signature as verified (`verification.verified=true`, reason `valid`).
+- The PR currently changes 21 files (+980 / -733). This section supersedes the initial scanner-only checkpoint in §14.58.
+
+#### Rust 2024 migration
+
+- Migrated the package from Rust edition 2021 to **2024** in `Cargo.toml`, with workspace resolver 3 metadata for the maintenance-scanner configuration.
+- Resolved the Rust 2024 relative temporary drop-order diagnostics in `src/singbox.rs`, `src/source_discovery.rs`, and `src/validator.rs` by making temporary/resource lifetimes explicit, preserving the previous destruction order rather than suppressing the warnings.
+- Updated the macro matcher in `src/lib.rs` from `expr` to `expr_2021` to preserve its pre-2024 matching behavior.
+- Refreshed the project lockfile, including `pin-project-lite` **0.2.19**, so the project no longer pins the previously yanked 0.2.17 release.
+
+#### Dependency maintenance scan and remaining upstream findings
+
+- Kept `cargo-unmaintained` **2.1.0** in the existing CI validation job. The install is version-pinned and uses `--locked` plus an explicit `+1.101.0` toolchain selection; the install root is added to the current step's PATH before installation, removing the rustup override and Cargo PATH notices.
+- The all-target scan completed successfully over **162 packages and 102 repositories**. Findings are informational and non-blocking; scanner, network, token, or API failures remain fatal.
+- The scanner's repository-matching heuristic incorrectly classified the generated Microsoft `windows-rs` target package family as missing from the upstream repository tree. Added a narrow nine-name workspace allowlist for `windows-targets` and its architecture-specific packages. The integration test asserts the exact list and ensures `cfg-if` is not allowlisted.
+- The only project dependency finding remaining in the scan is `cfg-if` **1.0.5**, whose upstream repository is archived. This is a transitive dependency shared by several active dependencies; no arbitrary fork or broad suppression was introduced. It remains visible for future dependency-tree remediation and is not reported as a vulnerability.
+- Installing the latest available `cargo-unmaintained` release still emits five yanked-package notices from that tool's own upstream lockfile: `pin-project-lite 0.2.17`, `serde 1.0.229`, `serde_core 1.0.229`, `serde_derive 1.0.229`, and `chacha20 0.10.1`. These versions are not from ProxyRift's `Cargo.lock`; `--locked` is retained for deterministic tool installation, and no newer upstream scanner release was available at this checkpoint.
+- Audited all six repository workflows and both referenced composite actions. Action pins were checked against current official releases; the signing workflow's checkout action is pinned to the verified immutable SHA for `actions/checkout v7.0.1`.
+
+#### Exact-head validation and security
+
+- CI run #3266 (`51977598765`) completed successfully on exact head `8d27593c6810210401bc850d7baf89b280fdd775`. This includes the dependency scan, `cargo metadata --locked`, Ruby/Python/shell/workflow checks, sing-box and Mihomo export validation, formatting, Clippy, whitespace validation, and all Rust test targets.
+- Rust tests reported **612 passed, 0 failed** across the configured targets. `cargo fmt --all -- --check` and `cargo clippy --release --all-targets -- -D warnings` also passed.
+- CodeQL run #447 (`51977598755`) completed successfully on the same head across Rust, Python, Ruby, and GitHub Actions.
+- Commit-signing run #1125 (`51977592634`) completed successfully; GitHub reports the final head as GPG-verified.
+- All build, scan, test, and validation work ran on GitHub-hosted Actions runners. No local or external compute was used.
+
+#### Operational boundary and handoff ownership
+
+- PR #398 remains open for normal review. Green CI does not merge it; no merge or auto-merge is authorized by this checkpoint.
+- The migration and dependency audit do not dispatch Update Configs, run production workloads, or change production scheduling. cron-job.org remains the permanent production scheduler/dispatcher and continues to trigger GitHub Actions through `workflow_dispatch` only.
+- The canonical roadmap/handoff is maintained **only on `test`**. This is a documentation-only checkpoint; the implementation remains exclusively on the feature branch.
+- ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**; formal Phase 4 gates remain unsatisfied, Phase 5 remains blocked, and the all-phases deployment freeze remains **ACTIVE**.
+
