@@ -287,8 +287,13 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
-      - name: Format check
-        run: cargo fmt --all -- --check
+      - name: Capture Rust 2024 formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          git -c color.ui=false diff --no-ext-diff --unified=3 -- src
+          cargo fmt --all -- --check
 
       - name: Run Rust tests
         run: cargo test --release --all-targets
