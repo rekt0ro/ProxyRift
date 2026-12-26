@@ -3217,3 +3217,37 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 
 - The canonical roadmap/handoff remains maintained **only on `test`**. This section is a documentation-only record of the completed merge; implementation remains on `main`.
 - Phase 4 is not accepted by this merge. Preserve all remaining formal Phase 4 gates, Phase 5 dependency, and the active deployment freeze.
+
+### 14.58 Rust dependency maintenance scan — PR #398 (2026-12-26)
+
+#### Branch and review state
+
+- Created the dedicated feature branch `cargo-unmaintained-maintenance-audit` from the then-current `main` commit `37911569ba26f921241be40cf9d941efe45cffe0`. It is separate from both `main` and `test`.
+- Pull request [#398 — ci: report unmaintained Rust dependencies](https://github.com/rekt0ro/ProxyRift/pull/398) targets `main` and remains **OPEN / UNMERGED**. No merge or auto-merge was performed.
+- Final PR head: `19e894f65b1a1fc9732a86253906738fd62e6e9e`. GitHub reports its GPG signature as verified (`verification.verified=true`, reason `valid`).
+- The PR changes four files (+58 / -1): the existing CI workflow, the commit-signing workflow, the signing-workflow regression test, and a new cargo-unmaintained integration test.
+
+#### Maintenance scan integration
+
+- Added `cargo-unmaintained` **2.1.0** to the existing `CI` validation job rather than creating a separate workflow.
+- CI installs the pinned release with `cargo install --locked --version 2.1.0 cargo-unmaintained` into the GitHub-hosted runner's temporary tool directory.
+- The scan runs across all targets with `--all-targets --no-exit-code --tree --color never`. Unmaintained-package findings are reported with dependency paths but do not by themselves fail CI. Installation, scanner, network, or API errors remain fatal; the scan is not configured with `continue-on-error`.
+- The archived-repository metadata check uses the workflow's read-only `github.token`, written to a temporary file with mode `600` and passed through `GITHUB_TOKEN_PATH`. A shell trap removes the temporary file when the step exits.
+- Both installation and the scan completed successfully on the exact final PR head. The separate integration test validates the pinned installation, scan flags, temporary-token handling, read-only workflow permissions, and step ordering.
+- No project runtime dependency was added, and `Cargo.toml` / `Cargo.lock` were not changed. The heuristic report is a maintenance signal for review, not proof that a package is vulnerable or deprecated; findings do not trigger automatic dependency replacement.
+- Also replaced the floating `actions/checkout@v7` reference in the signing workflow with the verified immutable SHA for `actions/checkout v7.0.1`, and updated its regression test.
+
+#### Exact-head validation and security
+
+- CI run #3248 (`51961161671`) completed successfully on exact head `19e894f65b1a1fc9732a86253906738fd62e6e9e`. The cargo-unmaintained install and scan, workflow integration test, `cargo metadata --locked`, Rust formatting, Rust tests, Clippy, whitespace check, and the repository's configured Python/Ruby, workflow, core-export, and other validation checks all passed.
+- CodeQL run #429 (`51961161695`) completed successfully on the same head across Rust, Python, Ruby, and GitHub Actions.
+- Commit-signing run #1105 (`51961155031`) completed successfully. GitHub reports the final head as GPG-verified.
+- All build, scan, test, and validation work ran on GitHub-hosted Actions runners. No local or external compute was used.
+
+#### Operational boundary and next action
+
+- PR #398 remains open pending normal review. Green CI does not merge it; no merge or auto-merge is authorized by this checkpoint.
+- The change does not dispatch Update Configs, run production workloads, alter production scheduling, or change application behavior. cron-job.org remains the permanent production scheduler/dispatcher and continues to trigger GitHub Actions through `workflow_dispatch` only.
+- The canonical roadmap/handoff remains maintained **only on `test`**. This section records the feature-branch PR and its verification; it does not copy implementation changes to `test` or `main`.
+- ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**; formal Phase 4 gates remain unsatisfied, Phase 5 remains blocked, and the all-phases deployment freeze remains **ACTIVE**.
+
