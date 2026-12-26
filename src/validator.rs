@@ -8243,7 +8243,10 @@ mod tests {
                 "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=tcp&public_key=public-key&short_id={short_id}"
             );
             let parsed = parse_config(&config).expect("valid REALITY shortId should parse");
-            assert_eq!(parsed["streamSettings"]["realitySettings"]["shortId"], short_id);
+            assert_eq!(
+                parsed["streamSettings"]["realitySettings"]["shortId"],
+                short_id
+            );
         }
     }
 
