@@ -15,8 +15,8 @@ abort "CI must install the pinned cargo-unmaintained release with its lockfile a
       "RUST_TOOLCHAIN_VERSION" => "${{ steps.rust-toolchain.outputs.version }}"
     } &&
     install_script.include?('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') &&
-    install_script.index('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') < install_script.index('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
     install_script.include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
+    install_script.index('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') < install_script.index('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
     install_script.include?('echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"')
 
 abort "The unmaintained dependency scan must use the read-only workflow token via a temporary file" unless
