@@ -1493,18 +1493,8 @@ fn record_singbox_probe_evidence(
         Ok(_) => {
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
-        Err(error)
-            if error.contains("target returned HTTP ")
-                || error.contains("cooling down")
-                || error.contains("response body is shorter")
-                || error.contains("response body stalled")
-                || error.contains("response body exceeds")
-                || error.contains("response body is empty") =>
-        {
-            evidence.target_errors = evidence.target_errors.saturating_add(1);
-        }
         Err(_) => {
-            evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
+            evidence.target_errors = evidence.target_errors.saturating_add(1);
         }
     }
 }
@@ -2922,35 +2912,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn singbox_probe_evidence_keeps_target_errors_out_of_candidate_failures() {
+    fn singbox_probe_evidence_keeps_unattributed_request_errors_ambiguous() {
         let mut evidence = CandidateProbeEvidence::default();
-        record_singbox_probe_evidence(
-            &mut evidence,
-            &Err("target returned HTTP 500".to_string()),
-            1000.0,
-        );
-        record_singbox_probe_evidence(
-            &mut evidence,
-            &Err("target returned HTTP 429".to_string()),
-            1000.0,
-        );
-        record_singbox_probe_evidence(
-            &mut evidence,
-            &Err("target returned HTTP 404".to_string()),
-            1000.0,
-        );
-        assert_eq!(evidence.attempts, 3);
+        for error in [
+            "target returned HTTP 500",
+            "target returned HTTP 429",
+            "target returned HTTP 404",
+            "connection refused",
+            "error sending request for url",
+        ] {
+            record_singbox_probe_evidence(
+                &mut evidence,
+                &Err(error.to_string()),
+                1000.0,
+            );
+        }
+        assert_eq!(evidence.attempts, 5);
         assert_eq!(evidence.candidate_failures, 0);
-        assert_eq!(evidence.target_errors, 3);
+        assert_eq!(evidence.target_errors, 5);
         assert!(!evidence.is_definite_failure());
 
-        let mut candidate_failure = CandidateProbeEvidence::default();
+        let mut measured_candidate_failure = CandidateProbeEvidence::default();
         record_singbox_probe_evidence(
-            &mut candidate_failure,
-            &Err("connection refused".to_string()),
+            &mut measured_candidate_failure,
+            &Ok(crate::validator::ProbeSample {
+                latency_ms: 1_500.0,
+                bytes: 1024,
+            }),
             1000.0,
         );
-        assert!(candidate_failure.is_definite_failure());
+        assert_eq!(measured_candidate_failure.candidate_failures, 1);
+        assert_eq!(measured_candidate_failure.target_errors, 0);
+        assert!(measured_candidate_failure.is_definite_failure());
 
         let mut passing = CandidateProbeEvidence::default();
         record_singbox_probe_evidence(

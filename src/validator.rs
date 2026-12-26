@@ -520,7 +520,6 @@ pub(crate) fn throughput_kbps(values: &[f64]) -> f64 {
 
 #[derive(Debug)]
 pub(crate) enum ProbeError {
-    Failed,
     RateLimited,
     TargetCoolingDown,
     TargetError,
@@ -536,7 +535,7 @@ pub(crate) fn record_probe_evidence(
         Ok(sample) if sample.latency_ms <= max_latency_ms => {
             evidence.candidate_successes = evidence.candidate_successes.saturating_add(1);
         }
-        Ok(_) | Err(ProbeError::Failed) => {
+        Ok(_) => {
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
         Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError) => {
@@ -4141,7 +4140,7 @@ async fn probe_request_with_minimum_mode(
     if is_throughput_target(url.as_str()) || minimum_body_bytes.is_some() {
         request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
     }
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request.send().await.map_err(|_| ProbeError::TargetError)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4237,7 +4236,7 @@ async fn probe_request_sustained_mode(
 
     let mut request = client.get(url.as_str());
     request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request.send().await.map_err(|_| ProbeError::TargetError)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4399,7 +4398,6 @@ pub(crate) async fn validate_clients_with_target_pool(
                     }
                     Ok(_)
                     | Err(
-                        ProbeError::Failed
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError,
                     ) => {}
@@ -4689,7 +4687,6 @@ async fn check_batch(
                         }
                     }
                     Err(
-                        ProbeError::Failed
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError,
@@ -5838,7 +5835,6 @@ async fn check_batch_targets(
                         }
                     }
                     Err(
-                        ProbeError::Failed
                         | ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError,
@@ -6157,11 +6153,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn record_probe_evidence_separates_candidate_and_target_failures() {
+    fn record_probe_evidence_separates_measured_candidate_failures_from_ambiguous_errors() {
         let mut candidate_failure = CandidateProbeEvidence::default();
-        record_probe_evidence(&mut candidate_failure, &Err(ProbeError::Failed), 1_000.0);
+        record_probe_evidence(
+            &mut candidate_failure,
+            &Ok(ProbeSample {
+                latency_ms: 1_500.0,
+                bytes: 1_024,
+            }),
+            1_000.0,
+        );
         assert_eq!(candidate_failure.attempts, 1);
         assert_eq!(candidate_failure.candidate_failures, 1);
+        assert_eq!(candidate_failure.target_errors, 0);
         assert!(candidate_failure.is_definite_failure());
 
         let mut target_failure = CandidateProbeEvidence::default();
