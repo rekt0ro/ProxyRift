@@ -4405,7 +4405,7 @@ pub(crate) async fn validate_clients_with_target_pool(
                     }
                     Ok(_)
                     | Err(
-                        | ProbeError::TargetCoolingDown
+                        ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
                         | ProbeError::Ambiguous,
                     ) => {}
@@ -4695,7 +4695,7 @@ async fn check_batch(
                         }
                     }
                     Err(
-                        | ProbeError::RateLimited
+                        ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
                         | ProbeError::Ambiguous,
@@ -5844,7 +5844,7 @@ async fn check_batch_targets(
                         }
                     }
                     Err(
-                        | ProbeError::RateLimited
+                        ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
                         | ProbeError::Ambiguous,
