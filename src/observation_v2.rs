@@ -1,5 +1,5 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1152,25 +1152,23 @@ pub fn structural_profile_from_config(
     let mut security = None;
     let mut port = None;
 
-    if let Some((scheme, rest)) = config.split_once("://") {
-        if scheme.eq_ignore_ascii_case("vmess") {
-            let encoded = rest.split('#').next().unwrap_or(rest);
-            let decoded = STANDARD
-                .decode(encoded)
-                .or_else(|_| URL_SAFE.decode(encoded))
-                .or_else(|_| URL_SAFE_NO_PAD.decode(encoded));
-            if let Ok(decoded) = decoded {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) {
-                    transport =
-                        transport_profile(value.get("net").and_then(serde_json::Value::as_str));
-                    security =
-                        security_profile(value.get("tls").and_then(serde_json::Value::as_str));
-                    port = value
-                        .get("port")
-                        .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
-                        .and_then(|value| u16::try_from(value).ok());
-                }
-            }
+    if let Some((scheme, rest)) = config.split_once("://")
+        && scheme.eq_ignore_ascii_case("vmess")
+    {
+        let encoded = rest.split('#').next().unwrap_or(rest);
+        let decoded = STANDARD
+            .decode(encoded)
+            .or_else(|_| URL_SAFE.decode(encoded))
+            .or_else(|_| URL_SAFE_NO_PAD.decode(encoded));
+        if let Ok(decoded) = decoded
+            && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded)
+        {
+            transport = transport_profile(value.get("net").and_then(serde_json::Value::as_str));
+            security = security_profile(value.get("tls").and_then(serde_json::Value::as_str));
+            port = value
+                .get("port")
+                .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
+                .and_then(|value| u16::try_from(value).ok());
         }
     }
 
@@ -1767,13 +1765,13 @@ fn hex_encode(value: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_component, append_jsonl, append_optional_f64, append_optional_u64, backend_as_str,
-        failure_category_as_str, FailureCategory, ObservationInput, ObservationKey,
-        ObservationMetadata, ObservationOutcome, ObservationStage, ProbeProfile, TargetHealth,
-        TargetProfile, MAX_RECORDS, MAX_STORE_BYTES, RETENTION_SECONDS, SCHEMA_VERSION,
+        FailureCategory, MAX_RECORDS, MAX_STORE_BYTES, ObservationInput, ObservationKey,
+        ObservationMetadata, ObservationOutcome, ObservationStage, ProbeProfile, RETENTION_SECONDS,
+        SCHEMA_VERSION, TargetHealth, TargetProfile, append_component, append_jsonl,
+        append_optional_f64, append_optional_u64, backend_as_str, failure_category_as_str,
     };
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use serde_json::Value;
     use std::fs;
     use std::path::PathBuf;
@@ -2157,8 +2155,8 @@ mod tests {
         failed_input.outcome = ObservationOutcome::Fail;
         failed_input.successes = 0;
         failed_input.failure_category = Some(FailureCategory::ProxyTimeout);
-        assert!(key
-            .create_record_with_metadata(
+        assert!(
+            key.create_record_with_metadata(
                 failed_input,
                 super::ObservationMetadata {
                     target_count: Some(2),
@@ -2166,11 +2164,12 @@ mod tests {
                     ..super::ObservationMetadata::default()
                 },
             )
-            .is_ok());
+            .is_ok()
+        );
 
         let invalid_pass = test_input(config, 1_800_000_000);
-        assert!(key
-            .create_record_with_metadata(
+        assert!(
+            key.create_record_with_metadata(
                 invalid_pass,
                 super::ObservationMetadata {
                     target_count: Some(2),
@@ -2178,7 +2177,8 @@ mod tests {
                     ..super::ObservationMetadata::default()
                 },
             )
-            .is_err());
+            .is_err()
+        );
 
         let invalid = key.create_record_with_metadata(
             test_input(config, 1_800_000_000),
@@ -2265,11 +2265,13 @@ mod tests {
         skipped_handshake_input.median_latency_ms = None;
         skipped_handshake_input.jitter_ms = None;
         let skipped_handshake = key.create_record(skipped_handshake_input).unwrap();
-        assert!(super::validate_stage_transitions(&[
-            unknown_transport.clone(),
-            skipped_handshake.clone()
-        ])
-        .is_ok());
+        assert!(
+            super::validate_stage_transitions(&[
+                unknown_transport.clone(),
+                skipped_handshake.clone()
+            ])
+            .is_ok()
+        );
 
         let mut invalid_advance_input = test_input(config, 1_800_000_004);
         invalid_advance_input.stage = ObservationStage::HttpHandshake;
@@ -2323,14 +2325,16 @@ mod tests {
         publication_pass_input.jitter_ms = None;
         let publication_pass = key.create_record(publication_pass_input).unwrap();
 
-        assert!(super::validate_stage_transitions(&[
-            strict_unknown.clone(),
-            stability_pass.clone(),
-            stream_pass.clone(),
-            reconnect_failure.clone(),
-            publication_pass.clone(),
-        ])
-        .is_ok());
+        assert!(
+            super::validate_stage_transitions(&[
+                strict_unknown.clone(),
+                stability_pass.clone(),
+                stream_pass.clone(),
+                reconnect_failure.clone(),
+                publication_pass.clone(),
+            ])
+            .is_ok()
+        );
 
         let mut incompatible_input = test_input(config, 1_800_000_004);
         incompatible_input.stage = ObservationStage::LightConsumerCompatibility;
@@ -2379,12 +2383,12 @@ mod tests {
         blocking_precheck_input.failure_category = Some(FailureCategory::HardValidationFailed);
         blocking_precheck_input.successes = 0;
         let blocking_precheck = key.create_record(blocking_precheck_input).unwrap();
-        assert!(super::validate_stage_transitions(&[
-            blocking_precheck,
-            strict_unknown,
-            stability_pass,
-        ])
-        .is_err());
+        assert!(
+            super::validate_stage_transitions(
+                &[blocking_precheck, strict_unknown, stability_pass,]
+            )
+            .is_err()
+        );
 
         let mut regressed_input = test_input(config, 1_800_000_011);
         regressed_input.stage = ObservationStage::TransportReachability;
@@ -2858,9 +2862,10 @@ mod tests {
             ..ObservationMetadata::default()
         };
         assert!(key.create_record(input).is_err());
-        assert!(key
-            .create_record_with_metadata(input, outage_metadata.clone())
-            .is_ok());
+        assert!(
+            key.create_record_with_metadata(input, outage_metadata.clone())
+                .is_ok()
+        );
 
         input.outcome = ObservationOutcome::NotTested;
         input.target_health = TargetHealth::NotEvaluated;
@@ -2946,14 +2951,16 @@ mod tests {
             target_success_count: Some(0),
             ..ObservationMetadata::default()
         };
-        assert!(key
-            .create_record_with_metadata(input, outage_metadata.clone())
-            .is_err());
+        assert!(
+            key.create_record_with_metadata(input, outage_metadata.clone())
+                .is_err()
+        );
 
         input.successes = 0;
-        assert!(key
-            .create_record_with_metadata(input, outage_metadata)
-            .is_ok());
+        assert!(
+            key.create_record_with_metadata(input, outage_metadata)
+                .is_ok()
+        );
     }
 
     #[test]

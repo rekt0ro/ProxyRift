@@ -1,11 +1,11 @@
 use crate::observation_v2::TargetHealth;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use blake2::{digest::consts::U32, Blake2b, Digest};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use blake2::{Blake2b, Digest, digest::consts::U32};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::net::IpAddr;
@@ -1511,14 +1511,13 @@ fn normalize_xhttp_extra(value: Value) -> Value {
             if number.as_i64().is_some() {
                 return Value::Number(number);
             }
-            if let Some(value) = number.as_f64() {
-                if value.is_finite()
-                    && value.fract() == 0.0
-                    && value >= i64::MIN as f64
-                    && value <= i64::MAX as f64
-                {
-                    return json!(value as i64);
-                }
+            if let Some(value) = number.as_f64()
+                && value.is_finite()
+                && value.fract() == 0.0
+                && value >= i64::MIN as f64
+                && value <= i64::MAX as f64
+            {
+                return json!(value as i64);
             }
             Value::Number(number)
         }
@@ -1563,12 +1562,11 @@ fn xhttp_extra_value(url: &Url) -> Result<Option<Value>, String> {
 
             if decoded.contains('+') {
                 let plus_as_space = decoded.replace('+', " ");
-                if plus_as_space != decoded {
-                    if let Ok(value) = serde_json::from_str::<Value>(&plus_as_space) {
-                        if value.is_object() {
-                            return Ok(Some(normalize_xhttp_extra(value)));
-                        }
-                    }
+                if plus_as_space != decoded
+                    && let Ok(value) = serde_json::from_str::<Value>(&plus_as_space)
+                    && value.is_object()
+                {
+                    return Ok(Some(normalize_xhttp_extra(value)));
                 }
             }
 
@@ -1761,6 +1759,15 @@ fn stream_settings(url: &Url, host: &str) -> Result<Value, String> {
             reality["fingerprint"] = json!(fp);
         }
         if !sid.is_empty() {
+            if sid.len() > 16
+                || sid.len() % 2 != 0
+                || !sid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(
+                    "invalid REALITY shortId: expected an even number of hexadecimal characters up to 16"
+                        .to_string(),
+                );
+            }
             reality["shortId"] = json!(sid);
         }
         if spx.starts_with('/') {
@@ -2075,10 +2082,10 @@ fn parse_vmess(config: &str) -> Result<Value, String> {
         ("path", "path"),
         ("allowInsecure", "insecure"),
     ] {
-        if let Some(value) = json_text(value.get(source)) {
-            if !value.is_empty() {
-                q.push((destination.to_string(), value));
-            }
+        if let Some(value) = json_text(value.get(source))
+            && !value.is_empty()
+        {
+            q.push((destination.to_string(), value));
         }
     }
 
@@ -3729,6 +3736,50 @@ fn xray_rejects_unencrypted_vless(value: &Value) -> bool {
     encryption.is_empty() || encryption.eq_ignore_ascii_case("none")
 }
 
+fn xray_ip_is_private_or_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            address.is_private() || address.is_loopback() || address.is_link_local()
+        }
+        IpAddr::V6(address) => {
+            if let Some(ipv4) = address.to_ipv4() {
+                ipv4.is_private() || ipv4.is_loopback() || ipv4.is_link_local()
+            } else {
+                let segments = address.segments();
+                address.is_loopback()
+                    || segments[0] & 0xfe00 == 0xfc00
+                    || segments[0] & 0xffc0 == 0xfe80
+            }
+        }
+    }
+}
+
+fn xray_rejects_unencrypted_trojan(value: &Value) -> bool {
+    if !value
+        .get("protocol")
+        .and_then(Value::as_str)
+        .is_some_and(|protocol| protocol.eq_ignore_ascii_case("trojan"))
+    {
+        return false;
+    }
+
+    let security = value
+        .get("streamSettings")
+        .and_then(|settings| settings.get("security"))
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    if !security.is_empty() && !security.eq_ignore_ascii_case("none") {
+        return false;
+    }
+
+    value
+        .get("settings")
+        .and_then(|settings| settings.get("address"))
+        .and_then(Value::as_str)
+        .and_then(|address| address.parse::<IpAddr>().ok())
+        .is_some_and(|address| !xray_ip_is_private_or_local(address))
+}
+
 fn xray_compatibility_filter(
     parsed: Vec<ParsedConfig>,
 ) -> (Vec<ParsedConfig>, Vec<RejectedConfig>) {
@@ -3756,6 +3807,11 @@ fn xray_compatibility_filter(
             rejected.push((
                 config,
                 "Xray rejects public VLESS without TLS/REALITY or VLESS encryption; use sing-box when supported".to_string(),
+            ));
+        } else if xray_rejects_unencrypted_trojan(&value) {
+            rejected.push((
+                config,
+                "Xray rejects Trojan without TLS for public IP endpoints".to_string(),
             ));
         } else {
             supported.push((config, value));
@@ -4142,7 +4198,11 @@ pub(crate) async fn read_response_body_limited_to(
 ) -> Result<Vec<u8>, ()> {
     let mut body = Vec::with_capacity(limit.min(16_384));
 
-    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+    loop {
+        let next_chunk = response.chunk().await.map_err(|_| ())?;
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         if !append_limited_response_chunk_to(&mut body, &chunk, limit) {
             return Err(());
         }
@@ -4636,21 +4696,20 @@ async fn check_batch(
                     CORE_START_TIMEOUT.as_secs()
                 ),
             };
-            if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
-                if let Some((rejected_config, outbound_index, diagnostic)) =
+            if exit_status.as_ref().and_then(|status| status.code()) == Some(23)
+                && let Some((rejected_config, outbound_index, diagnostic)) =
                     isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
-                {
-                    println!(
-                        "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
-                        config_label(&rejected_config),
-                        outbound_index,
-                        diagnostic
-                    );
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = fs::remove_dir_all(&work);
-                    continue;
-                }
+            {
+                println!(
+                    "[INFO] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                    config_label(&rejected_config),
+                    outbound_index,
+                    diagnostic
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(&work);
+                continue;
             }
             core_failures += 1;
             let _ = child.kill();
@@ -4763,10 +4822,10 @@ async fn check_batch(
                 if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                     println!(
                         "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
-                    core_failures,
-                    batch_entries.len(),
-                    failure_state,
-                    xray_log_tail(&log_path)
+                        core_failures,
+                        batch_entries.len(),
+                        failure_state,
+                        xray_log_tail(&log_path)
                     );
                     let _ = fs::remove_dir_all(&work);
                     break;
@@ -5755,21 +5814,20 @@ async fn check_batch_targets(
                     CORE_START_TIMEOUT.as_secs()
                 ),
             };
-            if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
-                if let Some((rejected_config, outbound_index, diagnostic)) =
+            if exit_status.as_ref().and_then(|status| status.code()) == Some(23)
+                && let Some((rejected_config, outbound_index, diagnostic)) =
                     isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
-                {
-                    println!(
-                        "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
-                        config_label(&rejected_config),
-                        outbound_index,
-                        diagnostic
-                    );
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = fs::remove_dir_all(&work);
-                    continue;
-                }
+            {
+                println!(
+                    "[INFO] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                    config_label(&rejected_config),
+                    outbound_index,
+                    diagnostic
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(&work);
+                continue;
             }
             core_failures += 1;
             let _ = child.kill();
@@ -5818,7 +5876,8 @@ async fn check_batch_targets(
 
         let mut clients = Vec::with_capacity(batch_entries.len());
         for (index, _) in batch_entries.iter().enumerate() {
-            match client_for_port(local_ports[index], timeout_seconds, true) {
+            let client_result = client_for_port(local_ports[index], timeout_seconds, true);
+            match client_result {
                 Ok(client) => clients.push(client),
                 Err(error) => {
                     let _ = child.kill();
@@ -5862,10 +5921,10 @@ async fn check_batch_targets(
                 if core_failures >= MAX_CORE_FAILURES_PER_VALIDATION {
                     println!(
                         "[WARN] [Xray] Core failure budget exhausted | Failures: {} | Batch configs: {} | State: {} | Xray log tail: {}",
-                    core_failures,
-                    batch_entries.len(),
-                    failure_state,
-                    xray_log_tail(&log_path)
+                        core_failures,
+                        batch_entries.len(),
+                        failure_state,
+                        xray_log_tail(&log_path)
                     );
                     let _ = fs::remove_dir_all(&work);
                     break;
@@ -6340,50 +6399,60 @@ mod tests {
 
     #[test]
     fn candidate_probe_evidence_rejects_ambiguous_or_mixed_outcomes() {
-        assert!(CandidateProbeEvidence {
-            attempts: 2,
-            candidate_successes: 0,
-            candidate_failures: 2,
-            target_errors: 0,
-            ambiguous_errors: 0,
-        }
-        .is_definite_failure());
+        assert!(
+            CandidateProbeEvidence {
+                attempts: 2,
+                candidate_successes: 0,
+                candidate_failures: 2,
+                target_errors: 0,
+                ambiguous_errors: 0,
+            }
+            .is_definite_failure()
+        );
 
-        assert!(!CandidateProbeEvidence {
-            attempts: 2,
-            candidate_successes: 1,
-            candidate_failures: 1,
-            target_errors: 0,
-            ambiguous_errors: 0,
-        }
-        .is_definite_failure());
+        assert!(
+            !CandidateProbeEvidence {
+                attempts: 2,
+                candidate_successes: 1,
+                candidate_failures: 1,
+                target_errors: 0,
+                ambiguous_errors: 0,
+            }
+            .is_definite_failure()
+        );
 
-        assert!(!CandidateProbeEvidence {
-            attempts: 2,
-            candidate_successes: 0,
-            candidate_failures: 1,
-            target_errors: 1,
-            ambiguous_errors: 0,
-        }
-        .is_definite_failure());
+        assert!(
+            !CandidateProbeEvidence {
+                attempts: 2,
+                candidate_successes: 0,
+                candidate_failures: 1,
+                target_errors: 1,
+                ambiguous_errors: 0,
+            }
+            .is_definite_failure()
+        );
 
-        assert!(!CandidateProbeEvidence {
-            attempts: 1,
-            candidate_successes: 0,
-            candidate_failures: 1,
-            target_errors: 0,
-            ambiguous_errors: 1,
-        }
-        .is_definite_failure());
+        assert!(
+            !CandidateProbeEvidence {
+                attempts: 1,
+                candidate_successes: 0,
+                candidate_failures: 1,
+                target_errors: 0,
+                ambiguous_errors: 1,
+            }
+            .is_definite_failure()
+        );
 
-        assert!(!CandidateProbeEvidence {
-            attempts: 0,
-            candidate_successes: 0,
-            candidate_failures: 0,
-            target_errors: 0,
-            ambiguous_errors: 0,
-        }
-        .is_definite_failure());
+        assert!(
+            !CandidateProbeEvidence {
+                attempts: 0,
+                candidate_successes: 0,
+                candidate_failures: 0,
+                target_errors: 0,
+                ambiguous_errors: 0,
+            }
+            .is_definite_failure()
+        );
     }
 
     use base64::engine::general_purpose::STANDARD;
@@ -6409,12 +6478,16 @@ mod tests {
         assert!(STRICT_THROUGHPUT_TARGETS.contains(&WOBCOM_SPEEDTEST_100MB_TARGET));
         assert!(STRICT_THROUGHPUT_TARGETS.contains(&TRUEFILESIZE_SPEEDTEST_100MB_TARGET));
         assert!(STRICT_THROUGHPUT_TARGETS.contains(&CACHEFLY_SPEEDTEST_100MB_TARGET));
-        assert!(!STRICT_THROUGHPUT_TARGETS
-            .iter()
-            .any(|target| { target.contains("arvancloud") || target.contains("mobinhost") }));
-        assert!(STRICT_THROUGHPUT_TARGETS
-            .iter()
-            .all(|target| is_throughput_target(target)));
+        assert!(
+            !STRICT_THROUGHPUT_TARGETS
+                .iter()
+                .any(|target| { target.contains("arvancloud") || target.contains("mobinhost") })
+        );
+        assert!(
+            STRICT_THROUGHPUT_TARGETS
+                .iter()
+                .all(|target| is_throughput_target(target))
+        );
     }
 
     #[test]
@@ -6644,9 +6717,44 @@ mod tests {
 
         assert!(supported.is_empty());
         assert_eq!(rejected.len(), 1);
-        assert!(rejected[0]
-            .1
-            .contains("without TLS/REALITY or VLESS encryption"));
+        assert!(
+            rejected[0]
+                .1
+                .contains("without TLS/REALITY or VLESS encryption")
+        );
+    }
+
+    #[test]
+    fn xray_rejects_public_unencrypted_trojan_before_starting_core() {
+        for config in [
+            "trojan://password@203.0.113.1:443?security=none",
+            "trojan://password@[2001:4860:4860::8888]:443?security=none",
+        ] {
+            let parsed = parse_config(config).expect("Trojan configuration should parse");
+            let (supported, rejected) =
+                xray_compatibility_filter(vec![(config.to_string(), parsed)]);
+
+            assert!(supported.is_empty());
+            assert_eq!(rejected.len(), 1);
+            assert!(rejected[0].1.contains("without TLS for public IP"));
+        }
+    }
+
+    #[test]
+    fn xray_keeps_private_or_tls_protected_trojan_endpoints() {
+        for config in [
+            "trojan://password@192.168.1.1:443?security=none",
+            "trojan://password@127.0.0.1:443?security=none",
+            "trojan://password@203.0.113.1:443?security=tls",
+            "trojan://password@example.com:443?security=none",
+        ] {
+            let parsed = parse_config(config).expect("Trojan configuration should parse");
+            let (supported, rejected) =
+                xray_compatibility_filter(vec![(config.to_string(), parsed)]);
+
+            assert_eq!(supported.len(), 1);
+            assert!(rejected.is_empty());
+        }
     }
 
     #[test]
@@ -6821,9 +6929,11 @@ mod tests {
                 &vec![0_u8; STRICT_THROUGHPUT_BYTES]
             ));
         }
-        assert!(!STRICT_THROUGHPUT_TARGETS
-            .iter()
-            .any(|target| { target.contains("arvancloud") || target.contains("mobinhost") }));
+        assert!(
+            !STRICT_THROUGHPUT_TARGETS
+                .iter()
+                .any(|target| { target.contains("arvancloud") || target.contains("mobinhost") })
+        );
     }
 
     #[test]
@@ -6910,9 +7020,11 @@ mod tests {
             ))
             .expect("VLESS TLS should parse");
 
-            assert!(config["streamSettings"]["tlsSettings"]
-                .get("allowInsecure")
-                .is_none());
+            assert!(
+                config["streamSettings"]["tlsSettings"]
+                    .get("allowInsecure")
+                    .is_none()
+            );
         }
     }
 
@@ -7147,14 +7259,12 @@ mod tests {
 
     #[test]
     fn ignores_invalid_xhttp_extra() {
-        let invalid_json =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=none&type=xhttp&extra=not-json";
+        let invalid_json = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=none&type=xhttp&extra=not-json";
         let parsed =
             parse_config(invalid_json).expect("invalid optional XHTTP extra should be ignored");
         assert_eq!(parsed["streamSettings"]["xhttpSettings"].get("extra"), None);
 
-        let non_object =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=none&type=xhttp&extra=%5B1%2C2%5D";
+        let non_object = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=none&type=xhttp&extra=%5B1%2C2%5D";
         let parsed =
             parse_config(non_object).expect("non-object optional XHTTP extra should be ignored");
         assert_eq!(parsed["streamSettings"]["xhttpSettings"].get("extra"), None);
@@ -7162,23 +7272,20 @@ mod tests {
 
     #[test]
     fn accepts_string_wrapped_xhttp_extra() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=xhttp&extra=%22%7B%5C%22mode%5C%22%3A%5C%22auto%5C%22%7D%22";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=xhttp&extra=%22%7B%5C%22mode%5C%22%3A%5C%22auto%5C%22%7D%22";
         parse_config(config).expect("JSON-string-wrapped XHTTP extra should parse");
     }
 
     #[test]
     fn accepts_xhttp_extra_with_plus_and_double_encoding() {
-        let single_encoded =
-            "vless://00000000-0000-0000-0000-000000000001@darsadgir.ir:2087?security=tls&type=xhttp&extra=%7B%22mode%22%3A%22auto%22%2C%22xPaddingKey%22%3A%22a%2Bb%22%7D";
+        let single_encoded = "vless://00000000-0000-0000-0000-000000000001@darsadgir.ir:2087?security=tls&type=xhttp&extra=%7B%22mode%22%3A%22auto%22%2C%22xPaddingKey%22%3A%22a%2Bb%22%7D";
         let parsed = parse_config(single_encoded).expect("single-encoded XHTTP extra should parse");
         assert_eq!(
             parsed["streamSettings"]["xhttpSettings"]["extra"]["xPaddingKey"],
             "a+b"
         );
 
-        let double_encoded =
-            "vless://00000000-0000-0000-0000-000000000001@darsadgir.ir:2087?security=tls&type=xhttp&extra=%257B%2522mode%2522%253A%2522auto%2522%252C%2522xPaddingKey%2522%253A%2522a%252Bb%2522%257D";
+        let double_encoded = "vless://00000000-0000-0000-0000-000000000001@darsadgir.ir:2087?security=tls&type=xhttp&extra=%257B%2522mode%2522%253A%2522auto%2522%252C%2522xPaddingKey%2522%253A%2522a%252Bb%2522%257D";
         let parsed = parse_config(double_encoded).expect("double-encoded XHTTP extra should parse");
         assert_eq!(
             parsed["streamSettings"]["xhttpSettings"]["extra"]["xPaddingKey"],
@@ -8120,6 +8227,30 @@ mod tests {
     }
 
     #[test]
+    fn reality_short_id_requires_even_hex_up_to_sixteen_characters() {
+        for short_id in ["0", "123", "0123456789abcdef0", "zz", "0g"] {
+            let config = format!(
+                "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=tcp&public_key=public-key&short_id={short_id}"
+            );
+            assert!(
+                parse_config(&config).is_err(),
+                "invalid REALITY shortId was accepted: {short_id}"
+            );
+        }
+
+        for short_id in ["a0", "ABCDEF0123456789"] {
+            let config = format!(
+                "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=tcp&public_key=public-key&short_id={short_id}"
+            );
+            let parsed = parse_config(&config).expect("valid REALITY shortId should parse");
+            assert_eq!(
+                parsed["streamSettings"]["realitySettings"]["shortId"],
+                short_id
+            );
+        }
+    }
+
+    #[test]
     fn cheap_compatibility_accepts_vmess_tls_none_alias() {
         let payload = serde_json::json!({
             "v": "2",
@@ -8291,8 +8422,7 @@ mod tests {
 
     #[test]
     fn cheap_compatibility_treats_explicit_vless_flow_none_as_unset() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?type=ws&security=tls&flow=none";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?type=ws&security=tls&flow=none";
 
         assert_eq!(cheap_compatibility_rejection_reason(config), None);
         assert!(is_cheaply_supported_config(config));
@@ -8639,9 +8769,11 @@ mod tests {
         let config = parse_hy2("hysteria2://password@example.com:443?insecure=1")
             .expect("Hysteria2 TLS should parse");
 
-        assert!(config["streamSettings"]["tlsSettings"]
-            .get("allowInsecure")
-            .is_none());
+        assert!(
+            config["streamSettings"]["tlsSettings"]
+                .get("allowInsecure")
+                .is_none()
+        );
     }
 
     #[test]
@@ -8664,9 +8796,11 @@ mod tests {
             config["streamSettings"]["finalmask"]["quicParams"]["udpHop"]["ports"],
             "1234,5000-6000"
         );
-        assert!(config["streamSettings"]["tlsSettings"]
-            .get("allowInsecure")
-            .is_none());
+        assert!(
+            config["streamSettings"]["tlsSettings"]
+                .get("allowInsecure")
+                .is_none()
+        );
     }
 
     #[test]
@@ -8694,8 +8828,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_grpc_mode() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=guna";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=grpc&serviceName=Tun&mode=guna";
 
         let error = parse_config(config).expect_err("guna is unsupported by Xray");
         assert!(error.contains("unsupported gRPC mode guna"));

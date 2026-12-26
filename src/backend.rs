@@ -1,4 +1,4 @@
-use base64::{engine::general_purpose, Engine as _};
+use base64::{Engine as _, engine::general_purpose};
 use serde_json::Value;
 
 pub fn backend_for_config(config: &str) -> &'static str {
@@ -40,53 +40,53 @@ pub fn backend_for_config(config: &str) -> &'static str {
         return "sing-box";
     }
 
-    if scheme == "vmess" {
-        if let Some(value) = decode_vmess(config) {
-            let network = value
-                .get("net")
+    if scheme == "vmess"
+        && let Some(value) = decode_vmess(config)
+    {
+        let network = value
+            .get("net")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if matches!(network.as_str(), "xhttp" | "splithttp" | "kcp" | "mkcp") {
+            return "xray";
+        }
+        if network == "quic" {
+            return "sing-box";
+        }
+
+        if network == "grpc" {
+            let mode = value
+                .get("type")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_ascii_lowercase();
-
-            if matches!(network.as_str(), "xhttp" | "splithttp" | "kcp" | "mkcp") {
-                return "xray";
-            }
-            if network == "quic" {
-                return "sing-box";
-            }
-
-            if network == "grpc" {
-                let mode = value
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let has_authority = ["authority", "host"].iter().any(|key| {
-                    value
-                        .get(*key)
-                        .and_then(Value::as_str)
-                        .is_some_and(|item| !item.is_empty())
-                });
-
-                if mode == "multi" || has_authority {
-                    return "xray";
-                }
-            }
-
-            let has_certificate_extension = ["pcs", "vcn"].iter().any(|key| {
+            let has_authority = ["authority", "host"].iter().any(|key| {
                 value
                     .get(*key)
                     .and_then(Value::as_str)
                     .is_some_and(|item| !item.is_empty())
             });
-            let ech = value
-                .get("ech")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .replace(' ', "+");
-            if has_certificate_extension || ech.contains("://") {
+
+            if mode == "multi" || has_authority {
                 return "xray";
             }
+        }
+
+        let has_certificate_extension = ["pcs", "vcn"].iter().any(|key| {
+            value
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|item| !item.is_empty())
+        });
+        let ech = value
+            .get("ech")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace(' ', "+");
+        if has_certificate_extension || ech.contains("://") {
+            return "xray";
         }
     }
 
@@ -173,9 +173,9 @@ pub(crate) fn decode_vmess(config: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::backend_for_config;
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
-    use serde_json::{json, Value};
+    use base64::engine::general_purpose::STANDARD;
+    use serde_json::{Value, json};
 
     fn vmess_config(value: Value) -> String {
         format!("vmess://{}", STANDARD.encode(value.to_string()))

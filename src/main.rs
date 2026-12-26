@@ -1,6 +1,6 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use blake2::{digest::consts::U32, Blake2b, Digest};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use blake2::{Blake2b, Digest, digest::consts::U32};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use proxyrift::backend::backend_for_config;
@@ -10,21 +10,21 @@ use proxyrift::observation_v2::{
     ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::source_discovery::{
-    content_fingerprint_changed, load_source_content_fingerprints, CollectionOutcome,
+    CollectionOutcome, content_fingerprint_changed, load_source_content_fingerprints,
 };
 use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
-    cheap_compatibility_rejection_context, cheap_compatibility_rejection_reason, config_label,
-    endpoint, inspect_target_health, is_locally_supported_config, is_public_ip,
-    resolve_public_tcp_host, target_unavailability_failure_category, ProxyMetrics,
-    TargetHealthEvidence, CACHEFLY_SPEEDTEST_100MB_TARGET, GOOGLE_GENERATE_204_TARGET,
-    PRIMARY_TARGET, STRICT_THROUGHPUT_TARGET, TRUEFILESIZE_SPEEDTEST_100MB_TARGET,
-    WOBCOM_SPEEDTEST_100MB_TARGET,
+    CACHEFLY_SPEEDTEST_100MB_TARGET, GOOGLE_GENERATE_204_TARGET, PRIMARY_TARGET, ProxyMetrics,
+    STRICT_THROUGHPUT_TARGET, TRUEFILESIZE_SPEEDTEST_100MB_TARGET, TargetHealthEvidence,
+    WOBCOM_SPEEDTEST_100MB_TARGET, cheap_compatibility_rejection_context,
+    cheap_compatibility_rejection_reason, config_label, endpoint, inspect_target_health,
+    is_locally_supported_config, is_public_ip, resolve_public_tcp_host,
+    target_unavailability_failure_category,
 };
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Endpoint};
 use regex::Regex;
-use reqwest::{header::LOCATION, Client};
+use reqwest::{Client, header::LOCATION};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs;
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::time::{timeout, Duration, Instant};
+use tokio::time::{Duration, Instant, timeout};
 use url::Url;
 use wireguard_sans_io::{
     Config as WireGuardConfig, EntropyError, EntropySource, Now as WireGuardNow, PresharedKey,
@@ -363,14 +363,18 @@ fn write_runtime_observations_with_speed_ranking(
         Ok(Some(store)) => store,
         Ok(None) => return,
         Err(error) => {
-            println!("[ERROR] [Observation V2] Pipeline capture disabled | HMAC store initialization failed: {error}");
+            println!(
+                "[ERROR] [Observation V2] Pipeline capture disabled | HMAC store initialization failed: {error}"
+            );
             return;
         }
     };
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
         Err(error) => {
-            println!("[ERROR] [Observation V2] Pipeline capture disabled | system clock unavailable: {error}");
+            println!(
+                "[ERROR] [Observation V2] Pipeline capture disabled | system clock unavailable: {error}"
+            );
             return;
         }
     };
@@ -502,12 +506,19 @@ fn write_runtime_observations_with_speed_ranking(
         );
     }
     if truncated > 0 {
-        println!("[WARN] [Observation V2] Observation event cap reached | retained: {} | omitted: {truncated}", bounded_events.len());
+        println!(
+            "[WARN] [Observation V2] Observation event cap reached | retained: {} | omitted: {truncated}",
+            bounded_events.len()
+        );
     }
     if let Some((error, skipped_batches)) = append_failure {
-        println!("[ERROR] [Observation V2] Store append halted after {appended_batches} successful batches | appended: {appended} | remaining batches skipped: {skipped_batches} | reason: {error}");
+        println!(
+            "[ERROR] [Observation V2] Store append halted after {appended_batches} successful batches | appended: {appended} | remaining batches skipped: {skipped_batches} | reason: {error}"
+        );
     } else if appended > 0 {
-        println!("[INFO] [Observation V2] Pipeline observations appended: {appended} across {appended_batches} batches");
+        println!(
+            "[INFO] [Observation V2] Pipeline observations appended: {appended} across {appended_batches} batches"
+        );
     }
 }
 fn write_source_health_observations(source_health: &[(String, CollectionOutcome, Option<String>)]) {
@@ -1165,7 +1176,10 @@ fn append_transport_observations(
     }
 
     if rejected > 0 {
-        println!("[WARN] [Observation V2] Rejected {rejected} transport records during normalization | first reason: {}", first_error.unwrap_or_else(|| "unknown normalization error".to_string()));
+        println!(
+            "[WARN] [Observation V2] Rejected {rejected} transport records during normalization | first reason: {}",
+            first_error.unwrap_or_else(|| "unknown normalization error".to_string())
+        );
     }
     if records.is_empty() {
         return;
@@ -1196,14 +1210,18 @@ async fn write_transport_observations(
         Ok(Some(store)) => store,
         Ok(None) => return,
         Err(error) => {
-            println!("[ERROR] [Observation V2] Transport capture disabled | HMAC store initialization failed: {error}");
+            println!(
+                "[ERROR] [Observation V2] Transport capture disabled | HMAC store initialization failed: {error}"
+            );
             return;
         }
     };
     let observed_at = match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(value) => value.as_secs(),
         Err(error) => {
-            println!("[ERROR] [Observation V2] Transport capture disabled | system clock unavailable: {error}");
+            println!(
+                "[ERROR] [Observation V2] Transport capture disabled | system clock unavailable: {error}"
+            );
             return;
         }
     };
@@ -1235,9 +1253,7 @@ async fn write_transport_observations(
     if target_health_capture_enabled && target_health.health != TargetHealth::Healthy {
         println!(
             "[WARN] [Observation V2] Transport negative labels restricted | independent targets: {} | successful: {} | health: {:?}",
-            target_health.target_count,
-            target_health.target_success_count,
-            target_health.health
+            target_health.target_count, target_health.target_success_count, target_health.health
         );
     }
 
@@ -1688,13 +1704,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .join(", ");
             let suffix = if source_count > 8 { ", ..." } else { "" };
 
+            let severity = source_http_status_severity(status_code);
             if matches!(status_code, 404 | 410) {
                 println!(
-                    "[WARN] [Sources] HTTP {status_code} {reason} | Observed: {source_count} | Consecutive confirmation required before quarantine | Samples: {sources}{suffix}"
+                    "[{severity}] [Sources] HTTP {status_code} {reason} | Observed: {source_count} | Consecutive confirmation required before quarantine | Samples: {sources}{suffix}"
                 );
             } else {
                 println!(
-                    "[WARN] [Sources] HTTP {status_code} {reason} | Failed: {source_count} | Samples: {sources}{suffix}"
+                    "[{severity}] [Sources] HTTP {status_code} {reason} | Failed: {source_count} | Samples: {sources}{suffix}"
                 );
             }
         }
@@ -2284,10 +2301,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut light_candidate_http_metrics = serde_json::Map::new();
     for config in &light_candidates {
         let identity = dedup_key(config);
-        if singbox_http_passed_keys.contains(&identity) {
-            if let Some(latency) = http_latency_by_key.get(&identity) {
-                light_candidate_http_metrics.insert(config.clone(), Value::from(*latency));
-            }
+        if singbox_http_passed_keys.contains(&identity)
+            && let Some(latency) = http_latency_by_key.get(&identity)
+        {
+            light_candidate_http_metrics.insert(config.clone(), Value::from(*latency));
         }
     }
     let light_candidate_http_metrics_path = output_dir.join(".light-candidates-http.json");
@@ -2847,11 +2864,11 @@ fn dedup_key(config: &str) -> String {
             .split_once("://")
             .map(|(_, rest)| rest.split('#').next().unwrap_or(rest).trim());
 
-        if let Some(decoded) = encoded.and_then(decode_vmess_payload) {
-            if let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&decoded) {
-                object.remove("ps");
-                return format!("vmess://{}", Value::Object(object));
-            }
+        if let Some(decoded) = encoded.and_then(decode_vmess_payload)
+            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&decoded)
+        {
+            object.remove("ps");
+            return format!("vmess://{}", Value::Object(object));
         }
     }
 
@@ -2940,16 +2957,15 @@ fn compatibility_diagnostic_fields(config: &str) -> Value {
     if config_scheme(config) == "vmess" {
         if let Some(decoded) = config.split_once("://").and_then(|(_, payload)| {
             decode_vmess_payload(payload.split('#').next().unwrap_or(payload))
-        }) {
-            if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&decoded) {
-                for (key, value) in object {
-                    let value = match value {
-                        Value::String(value) => value,
-                        Value::Null => String::new(),
-                        other => other.to_string(),
-                    };
-                    add_field(&key, &value);
-                }
+        }) && let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&decoded)
+        {
+            for (key, value) in object {
+                let value = match value {
+                    Value::String(value) => value,
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                add_field(&key, &value);
             }
         }
     } else if let Ok(url) = Url::parse(config) {
@@ -3382,10 +3398,10 @@ fn normalize_vmess(config: &str) -> Option<String> {
         return None;
     }
 
-    if let Some(path) = object.get("path").and_then(Value::as_str) {
-        if has_invalid_percent_escapes(path) {
-            return None;
-        }
+    if let Some(path) = object.get("path").and_then(Value::as_str)
+        && has_invalid_percent_escapes(path)
+    {
+        return None;
     }
 
     let canonical = STANDARD.encode(decoded.as_bytes());
@@ -3527,11 +3543,11 @@ fn assign_config_names(configs: Vec<String>) -> Vec<String> {
 
     for (index, config) in configs.into_iter().enumerate() {
         let name = format!("ProxyRift {:03}", index + 1);
-        if config_scheme(&config) == "vmess" {
-            if let Some(named_config) = name_vmess_config(&config, &name) {
-                named.push(named_config);
-                continue;
-            }
+        if config_scheme(&config) == "vmess"
+            && let Some(named_config) = name_vmess_config(&config, &name)
+        {
+            named.push(named_config);
+            continue;
         }
         named.push(set_config_fragment(&config, &name));
     }
@@ -3628,20 +3644,37 @@ fn decode_base64_variants(text: &str) -> Vec<String> {
     results
 }
 
+fn source_http_status_severity(status_code: u16) -> &'static str {
+    if matches!(status_code, 404 | 410) {
+        "INFO"
+    } else {
+        "WARN"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        append_limited_chunk, assign_config_names, compatibility_rejection_artifact_record,
-        decode_base64_variants, extract_configs, light_candidate_configs, normalize_config,
-        parse_source_redirect, safe_source_client, safe_source_redirect, select_all_candidates,
-        source_host_label, split_concatenated_configs, tcp_endpoint_groups, transport_probe_key,
-        trim_config, wireguard_key, FailureCategory, ObservationOutcome, ObservationStage,
-        ObservationStore, ProbeProfile, TargetHealth, TransportProbeResult, MAX_SOURCE_BYTES,
+        FailureCategory, MAX_SOURCE_BYTES, ObservationOutcome, ObservationStage, ObservationStore,
+        ProbeProfile, TargetHealth, TransportProbeResult, append_limited_chunk,
+        assign_config_names, compatibility_rejection_artifact_record, decode_base64_variants,
+        extract_configs, light_candidate_configs, normalize_config, parse_source_redirect,
+        safe_source_client, safe_source_redirect, select_all_candidates, source_host_label,
+        split_concatenated_configs, tcp_endpoint_groups, transport_probe_key, trim_config,
+        wireguard_key,
     };
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use std::collections::HashSet;
     use url::Url;
+
+    #[test]
+    fn missing_source_statuses_are_informational_until_confirmation() {
+        assert_eq!(super::source_http_status_severity(404), "INFO");
+        assert_eq!(super::source_http_status_severity(410), "INFO");
+        assert_eq!(super::source_http_status_severity(429), "WARN");
+        assert_eq!(super::source_http_status_severity(500), "WARN");
+    }
 
     #[test]
     fn source_host_label_excludes_credentials_path_and_query() {
@@ -4167,8 +4200,7 @@ mod tests {
 
     #[test]
     fn extracts_concatenated_urls_without_whitespace() {
-        let concatenated =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=nonevless://00000000-0000-0000-0000-000000000002@example.com:443?security=none";
+        let concatenated = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=nonevless://00000000-0000-0000-0000-000000000002@example.com:443?security=none";
         let parts = split_concatenated_configs(concatenated);
 
         assert_eq!(
@@ -4374,9 +4406,11 @@ mod tests {
                 .count(),
             super::MAX_ALL_PER_HOST
         );
-        assert!(selected
-            .iter()
-            .any(|config| config.contains("@other.example.com:")));
+        assert!(
+            selected
+                .iter()
+                .any(|config| config.contains("@other.example.com:"))
+        );
     }
 
     #[test]
@@ -4404,9 +4438,11 @@ mod tests {
                 .count(),
             super::MAX_ALL_PER_IP_NETWORK
         );
-        assert!(selected
-            .iter()
-            .any(|config| config.contains("@203.0.113.1:")));
+        assert!(
+            selected
+                .iter()
+                .any(|config| config.contains("@203.0.113.1:"))
+        );
     }
 
     #[test]
@@ -4467,8 +4503,7 @@ mod tests {
 
     #[test]
     fn retains_vless_with_empty_packet_encoding_value() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&packetEncoding=";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&packetEncoding=";
 
         assert_eq!(normalize_config(config), Some(config.to_string()));
     }
@@ -4483,8 +4518,7 @@ mod tests {
 
     #[test]
     fn rejects_vless_encryption_without_public_key() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&encryption=mlkem768x25519plus.native.1rtt.padding";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&encryption=mlkem768x25519plus.native.1rtt.padding";
 
         assert!(super::normalize_config(config).is_none());
     }
@@ -4568,8 +4602,7 @@ mod tests {
 
     #[test]
     fn preserves_vless_path_that_contains_security_text() {
-        let config =
-            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=ws&path=%2Ffoo%3Fsecurity%3Dtls";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=ws&path=%2Ffoo%3Fsecurity%3Dtls";
 
         assert!(normalize_config(config).is_some());
     }
@@ -4652,10 +4685,12 @@ mod tests {
 
         assert!(normalize_config(base).is_none());
 
-        assert!(normalize_config(&format!(
-            "{base}&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-        ))
-        .is_some());
+        assert!(
+            normalize_config(&format!(
+                "{base}&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            ))
+            .is_some()
+        );
     }
 
     #[test]
@@ -5170,10 +5205,10 @@ fn validation_binary_path(name: &str) -> String {
         "xray" => "PROXYRIFT_XRAY_BINARY",
         _ => "PROXYRIFT_SINGBOX_BINARY",
     };
-    if let Ok(binary) = env::var(variable) {
-        if !binary.trim().is_empty() {
-            return binary;
-        }
+    if let Ok(binary) = env::var(variable)
+        && !binary.trim().is_empty()
+    {
+        return binary;
     }
 
     if let Ok(home) = env::var("HOME") {
@@ -5745,11 +5780,10 @@ async fn start_obfuscation_relay(
                     let Ok(length) = received else {
                         break;
                     };
-                    if let Some(packet_length) = deobfuscate_packet(&mut server_buffer[..length], &obfuscation) {
-                        if let Some(address) = client_address {
+                    if let Some(packet_length) = deobfuscate_packet(&mut server_buffer[..length], &obfuscation)
+                        && let Some(address) = client_address {
                             let _ = relay.send_to(&server_buffer[..packet_length], address).await;
                         }
-                    }
                 }
             }
         }
@@ -6177,12 +6211,11 @@ async fn diagnose_configs(configs: &[String]) {
 #[cfg(test)]
 mod transport_observation_tests {
     use super::{
-        append_http_handshake_not_tested_events, append_light_downstream_not_tested_events,
-        append_transport_observations, classify_http_handshake_observation,
-        classify_transport_observation, dedup_key, http_candidate_is_eligible,
-        tcp_latency_addresses, transport_observation_sample_indices, FailureCategory,
-        HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
-        TransportProbeResult,
+        FailureCategory, HttpHandshakeObservation, RuntimeObservationEvent, TargetHealthEvidence,
+        TransportProbeResult, append_http_handshake_not_tested_events,
+        append_light_downstream_not_tested_events, append_transport_observations,
+        classify_http_handshake_observation, classify_transport_observation, dedup_key,
+        http_candidate_is_eligible, tcp_latency_addresses, transport_observation_sample_indices,
     };
     use proxyrift::observation_v2::{
         ObservationKey, ObservationOutcome, ObservationStage, ObservationStore, ProbeProfile,
@@ -6593,9 +6626,11 @@ mod transport_observation_tests {
 
         let records = store.read(now).unwrap();
         assert_eq!(records.len(), 5);
-        assert!(records
-            .iter()
-            .all(|record| record.stage == ObservationStage::TransportReachability));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.stage == ObservationStage::TransportReachability)
+        );
         assert!(records.iter().all(|record| record.backend.is_none()));
         assert!(records.iter().any(|record| {
             record.outcome == ObservationOutcome::Pass
@@ -6709,9 +6744,11 @@ mod uri_emoji_tests {
         let config = format!("vless://example.com:443?path=/ws{flag}");
         let encoded = percent_encode_emoji_characters(&config);
         assert!(encoded.contains("%F0%9F%87%A8%F0%9F%87%B3"));
-        assert!(!encoded
-            .chars()
-            .any(|character| super::is_emoji_codepoint(character as u32)));
+        assert!(
+            !encoded
+                .chars()
+                .any(|character| super::is_emoji_codepoint(character as u32))
+        );
     }
 }
 
@@ -6729,7 +6766,7 @@ mod http_handshake_timeout_tests {
 #[cfg(test)]
 mod bounded_collection_tests {
     use super::{
-        add_source_config, extract_configs, source_content_fingerprint, MAX_CONFIGS_PER_SOURCE,
+        MAX_CONFIGS_PER_SOURCE, add_source_config, extract_configs, source_content_fingerprint,
     };
     use std::collections::{BinaryHeap, HashMap, HashSet};
 
@@ -6811,7 +6848,7 @@ mod bounded_collection_tests {
 
 #[cfg(test)]
 mod stale_probe_budget_tests {
-    use super::{add_changed_stale_probe_configs, MAX_STALE_PROBE_CONFIGS};
+    use super::{MAX_STALE_PROBE_CONFIGS, add_changed_stale_probe_configs};
     use std::collections::{BinaryHeap, HashMap, HashSet};
 
     fn configs(prefix: &str, count: usize) -> Vec<String> {
@@ -6887,9 +6924,11 @@ mod stale_probe_budget_tests {
 
         assert_eq!(forward, reverse);
         assert_eq!(forward.len(), MAX_STALE_PROBE_CONFIGS);
-        assert!(forward
-            .values()
-            .all(|(_, sources)| sources.iter().all(|source| *source != 3)));
+        assert!(
+            forward
+                .values()
+                .all(|(_, sources)| sources.iter().all(|source| *source != 3))
+        );
     }
 }
 

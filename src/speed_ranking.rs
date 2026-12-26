@@ -231,7 +231,11 @@ impl SpeedRankingScores {
         println!(
             "Speed ranking: {} samples from the last 72 hours across {} candidates. Model: {} ({}).",
             result.training_rows,
-            result.model_report.get("unique_candidates").and_then(Value::as_u64).unwrap_or(0),
+            result
+                .model_report
+                .get("unique_candidates")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
             ranking_label,
             model_status
         );
@@ -1208,52 +1212,52 @@ fn parse_config_features(config: &str) -> ConfigFeatures {
         .map(|value| value.scheme().to_ascii_lowercase())
         .unwrap_or_else(|| "other".to_string());
 
-    if scheme == "vmess" {
-        if let Some(payload) = decode_vmess(config) {
-            let transport = payload
-                .get("net")
+    if scheme == "vmess"
+        && let Some(payload) = decode_vmess(config)
+    {
+        let transport = payload
+            .get("net")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "default".to_string());
+        let tls_enabled = payload.get("tls").map(value_boolish).unwrap_or(false);
+        let security = if tls_enabled {
+            "tls".to_string()
+        } else {
+            "none".to_string()
+        };
+        let port = payload
+            .get("port")
+            .and_then(Value::as_u64)
+            .unwrap_or_default();
+        let has_sni = ["sni", "serverName", "servername"].iter().any(|key| {
+            payload
+                .get(*key)
                 .and_then(Value::as_str)
-                .map(str::to_ascii_lowercase)
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "default".to_string());
-            let tls_enabled = payload.get("tls").map(value_boolish).unwrap_or(false);
-            let security = if tls_enabled {
-                "tls".to_string()
-            } else {
-                "none".to_string()
-            };
-            let port = payload
-                .get("port")
-                .and_then(Value::as_u64)
-                .unwrap_or_default();
-            let has_sni = ["sni", "serverName", "servername"].iter().any(|key| {
-                payload
-                    .get(*key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| !value.trim().is_empty())
-            });
-            let has_host = ["host", "Host"].iter().any(|key| {
-                payload
-                    .get(*key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| !value.trim().is_empty())
-            });
-            let has_path = payload
-                .get("path")
+                .is_some_and(|value| !value.trim().is_empty())
+        });
+        let has_host = ["host", "Host"].iter().any(|key| {
+            payload
+                .get(*key)
                 .and_then(Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty());
+                .is_some_and(|value| !value.trim().is_empty())
+        });
+        let has_path = payload
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
 
-            return finish_features(
-                "vmess".to_string(),
-                transport,
-                security,
-                port,
-                0,
-                has_sni,
-                has_host,
-                has_path,
-            );
-        }
+        return finish_features(
+            "vmess".to_string(),
+            transport,
+            security,
+            port,
+            0,
+            has_sni,
+            has_host,
+            has_path,
+        );
     }
 
     let protocol = normalize_protocol(&scheme);
@@ -1470,11 +1474,11 @@ fn structural_vector(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_speed_training_features, candidate_fingerprint, evaluate_speed_regressor,
-        feature_signature, fit_speed_regression_model, predict_speed_regression,
-        speed_features_for_observation, speed_history_by_key, speed_ranking_score,
-        top_quintile_speed_lift, SpeedObservation, SpeedRankingScores, DEFAULT_SCORE,
-        SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT,
+        DEFAULT_SCORE, SPEED_MODEL_FEATURE_COUNT, STRUCTURAL_FEATURE_COUNT, SpeedObservation,
+        SpeedRankingScores, build_speed_training_features, candidate_fingerprint,
+        evaluate_speed_regressor, feature_signature, fit_speed_regression_model,
+        predict_speed_regression, speed_features_for_observation, speed_history_by_key,
+        speed_ranking_score, top_quintile_speed_lift,
     };
     use serde_json::Value;
     use std::fs;
@@ -1662,9 +1666,11 @@ mod tests {
             r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback","candidate_count":2,"scored_candidate_count":1}}"#,
         )
         .expect("write incomplete score file");
-        assert!(SpeedRankingScores::from_file(&path)
-            .expect_err("incomplete scores must be rejected")
-            .contains("incomplete native Rust speed model candidate score coverage"));
+        assert!(
+            SpeedRankingScores::from_file(&path)
+                .expect_err("incomplete scores must be rejected")
+                .contains("incomplete native Rust speed model candidate score coverage")
+        );
         let _ = fs::remove_file(path);
     }
 
@@ -1676,9 +1682,11 @@ mod tests {
             r#"{"version":6,"trained":false,"training_rows":100,"feature_count":61,"scores":{"candidate":0.8},"model_report":{"ranking_strategy":"historical_stream_speed_prior_fallback"}}"#,
         )
         .expect("write score file without coverage metadata");
-        assert!(SpeedRankingScores::from_file(&path)
-            .expect_err("score coverage metadata is mandatory")
-            .contains("missing candidate score coverage metadata"));
+        assert!(
+            SpeedRankingScores::from_file(&path)
+                .expect_err("score coverage metadata is mandatory")
+                .contains("missing candidate score coverage metadata")
+        );
         let _ = fs::remove_file(path);
     }
 

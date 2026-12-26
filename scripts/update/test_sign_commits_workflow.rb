@@ -20,7 +20,15 @@ abort "Signing workflow must skip Dependabot branches because their events canno
   job_condition == "${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}"
 
 checkout = steps.find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+abort "Signing workflow must pin the latest verified checkout release by full commit SHA" unless
+  checkout && checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 expected_checkout_token = "${{ secrets.CORE_PIN_UPDATE_TOKEN }}"
+abort "Signing checkout must configure Git's initial branch as main" unless
+  checkout &&
+    checkout.dig("env", "GIT_CONFIG_COUNT") == "1" &&
+    checkout.dig("env", "GIT_CONFIG_KEY_0") == "init.defaultBranch" &&
+    checkout.dig("env", "GIT_CONFIG_VALUE_0") == "main"
+
 abort "All non-Dependabot branches must use the owner token so signing does not create approval-required PR CI runs" unless
   checkout &&
     checkout.dig("with", "token") == expected_checkout_token &&

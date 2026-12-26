@@ -1,20 +1,20 @@
 use crate::validator::{
-    adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
+    CandidateProbeEvidence, GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES,
+    MIN_SUCCESSFUL_ATTEMPTS, MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, ProxyMetrics,
+    STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY, STRICT_LATE_SUCCESS_STREAK,
+    STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS, STRICT_RECONNECT_AFTER_ATTEMPTS,
+    STRICT_STABILITY_ATTEMPTS, SUSTAINED_THROUGHPUT_TIMEOUT, ValidationObservationResult,
+    ValidationPolicy, adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
     read_response_body_at_least, read_response_body_at_least_with_max_idle,
     read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
-    target_is_rate_limited, uses_udp_transport, CandidateProbeEvidence, ProxyMetrics,
-    ValidationObservationResult, ValidationPolicy, GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES,
-    MIN_SUCCESSFUL_ATTEMPTS, MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS,
-    STRICT_INTER_ATTEMPT_DELAY, STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS,
-    STRICT_MIN_SUCCESSFUL_TARGETS, STRICT_RECONNECT_AFTER_ATTEMPTS, STRICT_STABILITY_ATTEMPTS,
-    SUSTAINED_THROUGHPUT_TIMEOUT,
+    target_is_rate_limited, uses_udp_transport,
 };
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use futures::stream::{self, StreamExt};
 use percent_encoding::percent_decode_str;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::net::IpAddr;
@@ -186,10 +186,10 @@ fn tls_settings(stream: &Value, insecure: bool) -> Result<Option<Value>, String>
         "enabled": true,
     });
 
-    if let Some(server_name) = xray_tls.get("serverName").and_then(Value::as_str) {
-        if !server_name.is_empty() {
-            tls["server_name"] = json!(server_name);
-        }
+    if let Some(server_name) = xray_tls.get("serverName").and_then(Value::as_str)
+        && !server_name.is_empty()
+    {
+        tls["server_name"] = json!(server_name);
     }
     if insecure {
         tls["insecure"] = json!(true);
@@ -311,10 +311,10 @@ fn transport_settings(stream: &Value) -> Result<Option<Value>, String> {
                 "type": "ws",
             });
 
-            if let Some(path) = settings.get("path").and_then(Value::as_str) {
-                if !path.is_empty() {
-                    transport["path"] = json!(path);
-                }
+            if let Some(path) = settings.get("path").and_then(Value::as_str)
+                && !path.is_empty()
+            {
+                transport["path"] = json!(path);
             }
             if let Some(headers) = settings.get("headers").filter(|value| value.is_object()) {
                 transport["headers"] = headers.clone();
@@ -339,10 +339,10 @@ fn transport_settings(stream: &Value) -> Result<Option<Value>, String> {
             let mut transport = json!({
                 "type": "http",
             });
-            if let Some(path) = settings.get("path").and_then(Value::as_str) {
-                if !path.is_empty() {
-                    transport["path"] = json!(path);
-                }
+            if let Some(path) = settings.get("path").and_then(Value::as_str)
+                && !path.is_empty()
+            {
+                transport["path"] = json!(path);
             }
             if let Some(host) = settings.get("host") {
                 if host.is_array() {
@@ -393,15 +393,15 @@ fn transport_settings(stream: &Value) -> Result<Option<Value>, String> {
                 "type": "httpupgrade",
             });
 
-            if let Some(path) = settings.get("path").and_then(Value::as_str) {
-                if !path.is_empty() {
-                    transport["path"] = json!(path);
-                }
+            if let Some(path) = settings.get("path").and_then(Value::as_str)
+                && !path.is_empty()
+            {
+                transport["path"] = json!(path);
             }
-            if let Some(host) = settings.get("host").and_then(Value::as_str) {
-                if !host.is_empty() {
-                    transport["host"] = json!(host);
-                }
+            if let Some(host) = settings.get("host").and_then(Value::as_str)
+                && !host.is_empty()
+            {
+                transport["host"] = json!(host);
             }
 
             Ok(Some(transport))
@@ -449,15 +449,19 @@ fn singbox_socks_outbound(config: &str) -> Result<Value, String> {
     });
 
     if !url.username().is_empty() {
-        outbound["username"] = json!(percent_decode_str(url.username())
-            .decode_utf8()
-            .map_err(|error| error.to_string())?
-            .into_owned());
-        if let Some(password) = url.password() {
-            outbound["password"] = json!(percent_decode_str(password)
+        outbound["username"] = json!(
+            percent_decode_str(url.username())
                 .decode_utf8()
                 .map_err(|error| error.to_string())?
-                .into_owned());
+                .into_owned()
+        );
+        if let Some(password) = url.password() {
+            outbound["password"] = json!(
+                percent_decode_str(password)
+                    .decode_utf8()
+                    .map_err(|error| error.to_string())?
+                    .into_owned()
+            );
         }
     }
 
@@ -749,9 +753,11 @@ fn singbox_hysteria2_outbound(config: &str) -> Result<Value, String> {
 
     if let Some(ports) = port_spec {
         if ports.len() == 1 && !ports[0].contains('-') {
-            outbound["server_port"] = json!(ports[0]
-                .parse::<u16>()
-                .map_err(|_| "invalid Hysteria2 port".to_string())?);
+            outbound["server_port"] = json!(
+                ports[0]
+                    .parse::<u16>()
+                    .map_err(|_| "invalid Hysteria2 port".to_string())?
+            );
         } else {
             let ports = ports
                 .into_iter()
@@ -987,16 +993,14 @@ fn singbox_outbound(config: &str) -> Result<Value, String> {
                     .unwrap_or("xudp")
                     .to_ascii_lowercase();
 
-                if let Some(extra) = source.get("throneExtra").and_then(Value::as_str) {
-                    if let Ok(extra_url) = Url::parse(&format!("https://example.invalid/?{extra}"))
-                    {
-                        if let Some(explicit) = extra_url.query_pairs().find_map(|(key, value)| {
-                            key.eq_ignore_ascii_case("packetEncoding")
-                                .then_some(value.into_owned())
-                        }) {
-                            value = explicit.to_ascii_lowercase();
-                        }
-                    }
+                if let Some(extra) = source.get("throneExtra").and_then(Value::as_str)
+                    && let Ok(extra_url) = Url::parse(&format!("https://example.invalid/?{extra}"))
+                    && let Some(explicit) = extra_url.query_pairs().find_map(|(key, value)| {
+                        key.eq_ignore_ascii_case("packetEncoding")
+                            .then_some(value.into_owned())
+                    })
+                {
+                    value = explicit.to_ascii_lowercase();
                 }
 
                 match value.as_str() {
@@ -1607,12 +1611,13 @@ async fn check_batch_targets(
 
         let mut clients = Vec::with_capacity(batch_entries.len());
         for (index, _) in batch_entries.iter().enumerate() {
-            match client_for_port(
+            let client_result = client_for_port(
                 local_ports[index],
                 request_timeout,
                 policy.fresh_connections_each_request
                     || policy.stability_attempts >= STRICT_STABILITY_ATTEMPTS,
-            ) {
+            );
+            match client_result {
                 Ok(client) => clients.push(client),
                 Err(error) => {
                     let _ = child.kill();
@@ -2053,7 +2058,8 @@ async fn check_batch(
         let mut client_error = None;
 
         for (index, (config, _)) in batch_entries.iter().enumerate() {
-            match client_for_port(local_ports[index], request_timeout, false) {
+            let client_result = client_for_port(local_ports[index], request_timeout, false);
+            match client_result {
                 Ok(client) => active.push((config.clone(), client)),
                 Err(error) => {
                     client_error = Some(error);
@@ -2743,8 +2749,8 @@ fn subscription_config_name(config: &str, fallback_index: usize) -> String {
         .split_once("://")
         .map(|(scheme, _)| scheme.to_ascii_lowercase())
         .unwrap_or_default();
-    if scheme == "vmess" {
-        if let Some(name) = parse_vmess_raw(config)
+    if scheme == "vmess"
+        && let Some(name) = parse_vmess_raw(config)
             .ok()
             .and_then(|value| {
                 value
@@ -2754,9 +2760,8 @@ fn subscription_config_name(config: &str, fallback_index: usize) -> String {
                     .map(str::to_owned)
             })
             .filter(|name| !name.is_empty())
-        {
-            return name;
-        }
+    {
+        return name;
     }
 
     let fragment = config

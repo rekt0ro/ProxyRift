@@ -1,5 +1,5 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use proxyrift::{clash, singbox};
 use serde_json::Value;
 use std::fs;
@@ -247,8 +247,8 @@ mod tests {
         decode_vmess_payload, ensure_complete_light_render, output_path,
         rename_subscription_configs,
     };
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use serde_json::Value;
     use std::path::Path;
 

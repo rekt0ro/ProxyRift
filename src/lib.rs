@@ -34,7 +34,7 @@ pub fn should_emit_compact_progress(
 
 #[macro_export]
 macro_rules! emit_log_if {
-    ($condition:expr; $($arg:tt)*) => {
+    ($condition:expr_2021; $($arg:tt)*) => {
         if $condition {
             println!($($arg)*);
         }

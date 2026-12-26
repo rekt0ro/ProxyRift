@@ -1,5 +1,5 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -78,7 +78,7 @@ fn b64decode(value: &str) -> Option<Vec<u8>> {
         padded.push('=');
     }
 
-    let decoded = [value, padded.as_str()]
+    [value, padded.as_str()]
         .into_iter()
         .flat_map(|candidate| {
             [
@@ -87,8 +87,7 @@ fn b64decode(value: &str) -> Option<Vec<u8>> {
                 URL_SAFE_NO_PAD.decode(candidate),
             ]
         })
-        .find_map(Result::ok);
-    decoded
+        .find_map(Result::ok)
 }
 
 fn contains_control_characters(value: &str) -> bool {
@@ -679,12 +678,12 @@ fn name_from_config(config: &str, fallback_index: usize) -> String {
         .map(|(_, fragment)| fragment)
         .unwrap_or_default();
 
-    if !fragment.is_empty() {
-        if let Ok(decoded) = decode_component(fragment) {
-            let name = decoded.trim();
-            if !name.is_empty() {
-                return name.to_string();
-            }
+    if !fragment.is_empty()
+        && let Ok(decoded) = decode_component(fragment)
+    {
+        let name = decoded.trim();
+        if !name.is_empty() {
+            return name.to_string();
         }
     }
 
@@ -1219,7 +1218,7 @@ fn convert_hysteria(config: &str, index: usize) -> Result<String, String> {
         ),
         Some(mode) => return Err(format!("unsupported Hysteria obfs mode {mode}")),
         None if obfs_param.is_some() => {
-            return Err("Hysteria obfsParam requires obfs=xplus".to_string())
+            return Err("Hysteria obfsParam requires obfs=xplus".to_string());
         }
         None => None,
     };
@@ -1759,8 +1758,8 @@ mod tests {
 
     #[test]
     fn vmess_tls_aliases_match_compatibility_screening() {
-        use base64::engine::general_purpose::STANDARD;
         use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
 
         for (tls, expected) in [
             (serde_json::json!("tls"), true),
@@ -2069,8 +2068,8 @@ mod tests {
 
     #[test]
     fn skips_vmess_configs_with_control_characters_in_json_values() {
-        use base64::engine::general_purpose::STANDARD;
         use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
 
         let payload = serde_json::json!({
             "add": "vmess.example.com",

@@ -226,15 +226,16 @@ async fn pace_search_request(
 ) {
     let mut interval_ms = GITHUB_SEARCH_MIN_INTERVAL_MS;
 
-    if let (Some(remaining), Some(reset_epoch)) = (remaining, reset_epoch) {
-        if remaining > GITHUB_SEARCH_MIN_REMAINING && remaining <= 8 {
-            let window_ms = reset_epoch.saturating_sub(unix_now()).saturating_mul(1_000);
-            if window_ms > 0 {
-                interval_ms = interval_ms.max(
-                    (window_ms / remaining)
-                        .clamp(GITHUB_SEARCH_MIN_INTERVAL_MS, GITHUB_SEARCH_MAX_INTERVAL_MS),
-                );
-            }
+    if let (Some(remaining), Some(reset_epoch)) = (remaining, reset_epoch)
+        && remaining > GITHUB_SEARCH_MIN_REMAINING
+        && remaining <= 8
+    {
+        let window_ms = reset_epoch.saturating_sub(unix_now()).saturating_mul(1_000);
+        if window_ms > 0 {
+            interval_ms = interval_ms.max(
+                (window_ms / remaining)
+                    .clamp(GITHUB_SEARCH_MIN_INTERVAL_MS, GITHUB_SEARCH_MAX_INTERVAL_MS),
+            );
         }
     }
 
@@ -1466,7 +1467,11 @@ async fn audit_cutoff_readme_yield(
     let mut probe_failures = 0usize;
     let mut candidates = Vec::new();
 
-    while let Some(result) = probes.next().await {
+    loop {
+        let next_result = probes.next().await;
+        let Some(result) = next_result else {
+            break;
+        };
         match result {
             Ok(found) => {
                 successful_readmes += 1;
@@ -1714,10 +1719,10 @@ pub async fn record_collection_results(
         if registry.record_outcome(url, *outcome, now) {
             permanently_failed.insert(url.clone());
         }
-        if let Some(fingerprint) = fingerprint {
-            if registry.record_content_fingerprint(url, fingerprint, now) {
-                changed_content.insert(url.clone());
-            }
+        if let Some(fingerprint) = fingerprint
+            && registry.record_content_fingerprint(url, fingerprint, now)
+        {
+            changed_content.insert(url.clone());
         }
     }
 
@@ -1773,8 +1778,14 @@ pub async fn record_collection_results(
             println!(
                 "[INFO] [Discovery] Permanently dead sources retired | Removed {} | Active {} | Stale probes {}",
                 removed,
-                fs::read_to_string(&sources_path).await.map(|value| value.lines().filter(|line| !line.trim().is_empty()).count()).unwrap_or_default(),
-                fs::read_to_string(&probes_path).await.map(|value| value.lines().filter(|line| !line.trim().is_empty()).count()).unwrap_or_default()
+                fs::read_to_string(&sources_path)
+                    .await
+                    .map(|value| value.lines().filter(|line| !line.trim().is_empty()).count())
+                    .unwrap_or_default(),
+                fs::read_to_string(&probes_path)
+                    .await
+                    .map(|value| value.lines().filter(|line| !line.trim().is_empty()).count())
+                    .unwrap_or_default()
             );
         }
     }
@@ -1912,7 +1923,11 @@ async fn discover_from_repos(
 
     let mut all = Vec::new();
     let mut repository_probe_failures = 0usize;
-    while let Some(result) = stream.next().await {
+    loop {
+        let next_result = stream.next().await;
+        let Some(result) = next_result else {
+            break;
+        };
         match result {
             Ok(candidates) => {
                 all.extend(candidates);
@@ -1981,7 +1996,11 @@ async fn discover_from_repos(
         let mut tree_expected_skips = 0usize;
         let mut tree_probe_failures = 0usize;
 
-        while let Some((repo, result)) = tree_stream.next().await {
+        loop {
+            let next_result = tree_stream.next().await;
+            let Some((repo, result)) = next_result else {
+                break;
+            };
             match result {
                 Ok(candidates) => all.extend(candidates),
                 Err(error) if error.to_string().contains("HTTP 404 Not Found") => {
@@ -2008,9 +2027,7 @@ async fn discover_from_repos(
         if tree_404_skipped > 0 || tree_conflict_skipped > 0 || tree_expected_skips > 0 {
             println!(
                 "[INFO] [Discovery] Tree probes skipped | HTTP 404: {} | HTTP 409: {} | Size limit: {}",
-                tree_404_skipped,
-                tree_conflict_skipped,
-                tree_expected_skips
+                tree_404_skipped, tree_conflict_skipped, tree_expected_skips
             );
         }
         if tree_probe_failures > 0 {
@@ -2629,23 +2646,24 @@ fn extract_source_urls(text: &str, repo: &str, repo_rank: usize) -> Vec<Candidat
             .trim()
             .trim_end_matches(&['.', ',', ';', ':', '!', '?'][..]);
 
-        if let Some(url) = normalize_github_source(raw) {
-            if likely_source_url(&url) && seen_urls.insert(url.clone()) {
-                let source_repo =
-                    source_repository_from_raw_url(&url).unwrap_or_else(|| repo.to_string());
+        if let Some(url) = normalize_github_source(raw)
+            && likely_source_url(&url)
+            && seen_urls.insert(url.clone())
+        {
+            let source_repo =
+                source_repository_from_raw_url(&url).unwrap_or_else(|| repo.to_string());
 
-                if is_self_repository(&source_repo) {
-                    start = end;
-                    continue;
-                }
-
-                candidates.push(Candidate {
-                    url,
-                    repo: source_repo,
-                    repo_rank,
-                    priority: README_CANDIDATE_PRIORITY,
-                });
+            if is_self_repository(&source_repo) {
+                start = end;
+                continue;
             }
+
+            candidates.push(Candidate {
+                url,
+                repo: source_repo,
+                repo_rank,
+                priority: README_CANDIDATE_PRIORITY,
+            });
         }
 
         start = end;
@@ -3199,7 +3217,11 @@ async fn read_limited_body(
     let mut response = response;
     let mut body = Vec::with_capacity(max_bytes.min(64 * 1024));
 
-    while let Some(chunk) = response.chunk().await? {
+    loop {
+        let next_chunk = response.chunk().await?;
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         if body.len().saturating_add(chunk.len()) > max_bytes {
             return Err("GitHub discovery response exceeds size limit".into());
         }
@@ -3451,16 +3473,16 @@ mod tests {
     }
 
     use super::{
+        Candidate, CollectionOutcome, MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND,
+        MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK, MAX_FAILURE_STREAK, MAX_KNOWN_REFRESH_SOURCES,
+        MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS, Registry, Repository, Value,
         build_search_query, deduplicate_candidates, extract_source_urls, is_self_repository,
         is_self_source, is_source_path, likely_source_url, normalize_github_source,
         percent_encode_path, readme_candidates_from_raw_body, search_query_set_for_run,
         search_sort_for_run, search_strategy_for_run, select_new_active_urls, source_path_family,
-        unix_days_to_ymd, validate_no_self_sources, Candidate, CollectionOutcome, Registry,
-        Repository, Value, MAX_ACTIVE_SOURCES, MAX_CONSECUTIVE_NOT_FOUND,
-        MAX_DISCOVERED_CANDIDATES, MAX_EMPTY_STREAK, MAX_FAILURE_STREAK, MAX_KNOWN_REFRESH_SOURCES,
-        MAX_SOURCE_URL_LENGTH, RETIRED_SOURCE_COOLDOWN_SECS,
+        unix_days_to_ymd, validate_no_self_sources,
     };
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use std::collections::HashSet;
 
     #[test]
@@ -3617,9 +3639,11 @@ mod tests {
         assert_eq!(record["last_http_status"], 410);
         assert_eq!(record["permanently_failed"], true);
         assert_eq!(record["retired_at"], 7u64);
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3701,9 +3725,11 @@ mod tests {
             registry.record_outcome(&candidate.url, CollectionOutcome::Success(0), now);
         }
 
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3778,9 +3804,11 @@ mod tests {
         registry.record_outcome(&source.url, CollectionOutcome::Success(500), 2);
         registry.record_outcome(&source.url, CollectionOutcome::Success(600), 3);
 
-        assert!(registry
-            .proven_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .proven_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3803,9 +3831,11 @@ mod tests {
             .expect("source exists")
             .insert("transport_reachable_last_run".into(), Value::from(10u64));
 
-        assert!(registry
-            .proven_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .proven_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3874,9 +3904,11 @@ mod tests {
             .expect("source exists")
             .insert("transport_reachable_last_run".into(), Value::from(500u64));
 
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -4268,9 +4300,11 @@ mod tests {
         );
 
         assert_eq!(selected.len(), MAX_KNOWN_REFRESH_SOURCES);
-        assert!(selected
-            .iter()
-            .any(|candidate| candidate.url == retired.url));
+        assert!(
+            selected
+                .iter()
+                .any(|candidate| candidate.url == retired.url)
+        );
     }
 
     #[test]
@@ -4395,13 +4429,17 @@ mod tests {
         }
 
         registry.add_candidate(&candidate, RETIRED_SOURCE_COOLDOWN_SECS);
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
 
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
 
         assert_eq!(
             registry
@@ -4560,9 +4598,11 @@ mod tests {
                 Value::from(now - super::SOURCE_CONTENT_STALE_SECS - 1),
             );
 
-        assert!(registry
-            .active_urls(1, &HashSet::new(), &HashSet::new())
-            .is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -4983,10 +5023,12 @@ mod tests {
         assert!(
             normalize_github_source("https://raw.githubusercontent.com/example/project").is_none()
         );
-        assert!(normalize_github_source(
-            "https://raw.githubusercontent.com/example/project/main/subscriptions/all.txt"
-        )
-        .is_some());
+        assert!(
+            normalize_github_source(
+                "https://raw.githubusercontent.com/example/project/main/subscriptions/all.txt"
+            )
+            .is_some()
+        );
     }
 
     #[test]
@@ -5001,34 +5043,44 @@ mod tests {
 
     #[test]
     fn rejects_non_source_github_paths_with_refs() {
-        assert!(normalize_github_source(
-            "https://github.com/example/project/commits/refs/heads/main/subscriptions/all.txt"
-        )
-        .is_none());
-        assert!(normalize_github_source(
-            "https://github.com/example/project/tree/refs/heads/main/subscriptions/all.txt"
-        )
-        .is_none());
+        assert!(
+            normalize_github_source(
+                "https://github.com/example/project/commits/refs/heads/main/subscriptions/all.txt"
+            )
+            .is_none()
+        );
+        assert!(
+            normalize_github_source(
+                "https://github.com/example/project/tree/refs/heads/main/subscriptions/all.txt"
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn rejects_nonstandard_raw_github_ports() {
-        assert!(normalize_github_source(
-            "https://raw.githubusercontent.com:8443/example/project/main/subscriptions/all.txt"
-        )
-        .is_none());
+        assert!(
+            normalize_github_source(
+                "https://raw.githubusercontent.com:8443/example/project/main/subscriptions/all.txt"
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn rejects_unsupported_github_ref_urls() {
-        assert!(normalize_github_source(
-            "https://github.com/example/project/blob/refs/pull/123/head/subscriptions/all.txt"
-        )
-        .is_none());
-        assert!(normalize_github_source(
-            "https://github.com/example/project/raw/refs/tags/v1/subscriptions/all.txt"
-        )
-        .is_none());
+        assert!(
+            normalize_github_source(
+                "https://github.com/example/project/blob/refs/pull/123/head/subscriptions/all.txt"
+            )
+            .is_none()
+        );
+        assert!(
+            normalize_github_source(
+                "https://github.com/example/project/raw/refs/tags/v1/subscriptions/all.txt"
+            )
+            .is_none()
+        );
     }
 
     #[test]
