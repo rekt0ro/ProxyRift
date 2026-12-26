@@ -42,7 +42,7 @@ runs:
   steps:
     - name: Upload Light validation report
       if: ${{ always() && inputs.light_outcome == 'success' }}
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 01 Light validation • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/light-validation-report.json
@@ -78,7 +78,7 @@ runs:
         fi
     - name: Upload run overview
       if: ${{ always() && steps.run-overview.outputs.available == 'true' }}
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 00 Run overview • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/run-summary.md
@@ -99,7 +99,7 @@ runs:
       run: python3 scripts/update/write_speed_model_artifact.py "$PROXYRIFT_TMP_DIR/speed-ranking-scores.json" "$SPEED_MODEL_ARTIFACT_PATH"
     - name: Upload speed model evaluation artifact
       if: ${{ always() && inputs.light_outcome == 'success' }}
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 02 Speed ranking • Attempt ${{ github.run_attempt }}"
         path: ${{ runner.temp }}/speed-model-evaluation.json
@@ -107,7 +107,7 @@ runs:
         retention-days: 14
     - name: Upload signed Observation V2 history
       if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 03 Observation V2 history • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/observations-v2.jsonl.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
@@ -115,7 +115,7 @@ runs:
         retention-days: 7
     - name: Upload ML Intelligence V2 shadow report
       if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 04 ML Intelligence V2 shadow • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/ml-intelligence-v2-report.json
@@ -133,7 +133,7 @@ runs:
         fi
     - name: Upload compatibility rejection diagnostics
       if: ${{ always() && steps.compatibility-report.outputs.available == 'true' }}
-      uses: actions/upload-artifact@v7.0.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: "ProxyRift • Run #${{ github.run_number }} • 05 Compatibility rejections • Attempt ${{ github.run_attempt }}"
         path: /tmp/proxyrift/compatibility-rejections.jsonl

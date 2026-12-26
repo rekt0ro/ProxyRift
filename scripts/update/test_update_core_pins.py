@@ -66,10 +66,11 @@ class CorePinUpdaterTests(unittest.TestCase):
                 "4.0.6",
                 "4.1.0-preview1",
                 "4.0.7",
+                "4.1.0",
                 "head",
             ]
         }
-        self.assertEqual(latest_supported_ruby_version(manifest), "4.0.7")
+        self.assertEqual(latest_supported_ruby_version(manifest), "4.1.0")
 
     def test_rejects_ruby_manifest_without_stable_releases(self):
         for manifest in ({}, {"ruby": ["4.1.0-preview1", "head"]}):
@@ -78,12 +79,12 @@ class CorePinUpdaterTests(unittest.TestCase):
                     latest_supported_ruby_version(manifest)
 
     def test_fetches_latest_supported_ruby_version(self):
-        manifest = {"ruby": ["4.0.6", "4.1.0-preview1", "4.0.7"]}
+        manifest = {"ruby": ["4.0.6", "4.1.0-preview1", "4.0.7", "4.1.0"]}
         response = FakeResponse(json.dumps(manifest).encode("utf-8"))
         with patch.object(update_core_pins, "urlopen", return_value=response):
             self.assertEqual(
                 update_core_pins.fetch_latest_supported_ruby_version(),
-                "4.0.7",
+                "4.1.0",
             )
 
     def test_builds_release_note_pr_body_for_only_changed_versions(self):
@@ -343,32 +344,75 @@ class CorePinUpdaterTests(unittest.TestCase):
 
 
     def test_updates_latest_stable_releases_in_composite_action_references(self):
+        previous_cache_sha = "a" * 40
+        previous_python_sha = "b" * 40
+        latest_cache_sha = "c" * 40
+        latest_python_sha = "d" * 40
         source = (
             "runs:\n"
             "  steps:\n"
-            "    - uses: actions/cache/restore@v6.1.0\n"
-            "    - uses: actions/cache/save@v6\n"
-            "    - uses: actions/setup-python@v7.1.0\n"
+            f"    - uses: actions/cache/restore@{previous_cache_sha} # v6.1.0\n"
+            f"    - uses: actions/cache/save@{previous_cache_sha} # v6.1.0\n"
+            f"    - uses: actions/setup-python@{previous_python_sha} # v7.1.0\n"
             "    - uses: ./local-action\n"
             "    - uses: owner/action@main\n"
         )
         updated = update_composite_action_references(
             source,
             {
-                "actions/cache": "v6.2.0",
-                "actions/setup-python": "v7.2.0",
+                "actions/cache": {"version": "v6.2.0", "sha": latest_cache_sha},
+                "actions/setup-python": {"version": "v7.2.0", "sha": latest_python_sha},
             },
             ".github/actions/example/action.yml",
         )
 
-        self.assertIn("actions/cache/restore@v6.2.0", updated)
-        self.assertIn("actions/cache/save@v6.2.0", updated)
-        self.assertIn("actions/setup-python@v7.2.0", updated)
+        self.assertIn(f"actions/cache/restore@{latest_cache_sha} # v6.2.0", updated)
+        self.assertIn(f"actions/cache/save@{latest_cache_sha} # v6.2.0", updated)
+        self.assertIn(f"actions/setup-python@{latest_python_sha} # v7.2.0", updated)
         self.assertIn("./local-action", updated)
         self.assertIn("owner/action@main", updated)
         references = action_references(updated, ".github/actions/example/action.yml")
         self.assertEqual(references["actions/cache/restore"]["version"], "v6.2.0")
+        self.assertEqual(references["actions/cache/restore"]["sha"], latest_cache_sha)
         self.assertEqual(references["actions/cache/save"]["version"], "v6.2.0")
+        self.assertEqual(references["actions/setup-python"]["sha"], latest_python_sha)
+
+    def test_requires_a_release_comment_for_sha_pinned_composite_actions(self):
+        with self.assertRaisesRegex(ValueError, "must include a stable"):
+            action_references(
+                "steps:\n  - uses: actions/checkout@" + "a" * 40 + "\n",
+                ".github/actions/example/action.yml",
+            )
+
+    def test_resolves_annotated_action_tags_to_commit_shas(self):
+        annotated_tag_sha = "a" * 40
+        nested_tag_sha = "b" * 40
+        commit_sha = "c" * 40
+        with patch.object(
+            update_core_pins,
+            "fetch_github_json",
+            side_effect=[
+                {"object": {"type": "tag", "sha": annotated_tag_sha}},
+                {"object": {"type": "tag", "sha": nested_tag_sha}},
+                {"object": {"type": "commit", "sha": commit_sha}},
+            ],
+        ) as fetch:
+            resolved = update_core_pins.fetch_action_tag_commit_sha(
+                "actions/checkout", "v7.0.1", "token"
+            )
+
+        self.assertEqual(resolved, commit_sha)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(
+            fetch.call_args_list[0].args[0],
+            "https://api.github.com/repos/actions/checkout/git/ref/tags/v7.0.1",
+        )
+        self.assertTrue(
+            fetch.call_args_list[1].args[0].endswith(f"/git/tags/{annotated_tag_sha}")
+        )
+        self.assertTrue(
+            fetch.call_args_list[2].args[0].endswith(f"/git/tags/{nested_tag_sha}")
+        )
 
     def test_action_pr_description_lists_release_and_compare_links(self):
         previous = {
@@ -384,7 +428,9 @@ class CorePinUpdaterTests(unittest.TestCase):
                 "action": "actions/cache/restore",
                 "repository": "actions/cache",
                 "previous": "v6.1.0",
-                "current": "v6.2.0",
+                "current": "v6.1.0",
+                "previous_sha": None,
+                "current_sha": "c" * 40,
             }
         ]
 
@@ -397,12 +443,13 @@ class CorePinUpdaterTests(unittest.TestCase):
 
         self.assertEqual(title, "Bump the GitHub Actions group with 1 update")
         self.assertIn("| actions/cache/restore |", body)
+        self.assertIn("| `v6.1.0 (tag)` | `v6.1.0 (ccccccc)` |", body)
         self.assertIn(
-            "https://github.com/actions/cache/releases/tag/v6.2.0",
+            "https://github.com/actions/cache/releases/tag/v6.1.0",
             body,
         )
         self.assertIn(
-            "https://github.com/actions/cache/compare/v6.1.0...v6.2.0",
+            "https://github.com/actions/cache/commit/" + "c" * 40,
             body,
         )
 

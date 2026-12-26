@@ -2,11 +2,12 @@ use crate::validator::{
     adaptive_batch_size, config_label, healthy_targets, is_throughput_target,
     read_response_body_at_least, read_response_body_at_least_with_max_idle,
     read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
-    target_is_rate_limited, uses_udp_transport, ProxyMetrics, ValidationPolicy,
-    GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
-    MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY,
-    STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS,
-    STRICT_RECONNECT_AFTER_ATTEMPTS, STRICT_STABILITY_ATTEMPTS, SUSTAINED_THROUGHPUT_TIMEOUT,
+    target_is_rate_limited, uses_udp_transport, CandidateProbeEvidence, ProxyMetrics,
+    ValidationObservationResult, ValidationPolicy, GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES,
+    MIN_SUCCESSFUL_ATTEMPTS, MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS,
+    STRICT_INTER_ATTEMPT_DELAY, STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+    STRICT_MIN_SUCCESSFUL_TARGETS, STRICT_RECONNECT_AFTER_ATTEMPTS, STRICT_STABILITY_ATTEMPTS,
+    SUSTAINED_THROUGHPUT_TIMEOUT,
 };
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -1479,6 +1480,35 @@ async fn pin_singbox_entries(
         .collect()
 }
 
+fn record_singbox_probe_evidence(
+    evidence: &mut CandidateProbeEvidence,
+    result: &Result<crate::validator::ProbeSample, String>,
+    max_latency_ms: f64,
+) {
+    evidence.attempts = evidence.attempts.saturating_add(1);
+    match result {
+        Ok(sample) if sample.latency_ms <= max_latency_ms => {
+            evidence.candidate_successes = evidence.candidate_successes.saturating_add(1);
+        }
+        Ok(_) => {
+            evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
+        }
+        Err(error)
+            if error.contains("target returned HTTP ")
+                || error.contains("cooling down")
+                || error.contains("response body is shorter")
+                || error.contains("response body stalled")
+                || error.contains("response body exceeds")
+                || error.contains("response body is empty") =>
+        {
+            evidence.target_errors = evidence.target_errors.saturating_add(1);
+        }
+        Err(_) => {
+            evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
+        }
+    }
+}
+
 async fn check_batch_targets(
     binary: &str,
     entries: &[(String, Value)],
@@ -1487,13 +1517,14 @@ async fn check_batch_targets(
     request_timeout: Duration,
     policy: ValidationPolicy,
     endpoint_cache: &mut SingBoxEndpointCache,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<ValidationObservationResult, String> {
     if entries.is_empty() || targets.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let mut pending = vec![entries.to_vec()];
     let mut verified = HashMap::new();
+    let mut evidence_map = HashMap::new();
     let mut core_failures = 0usize;
 
     while let Some(batch_entries) = pending.pop() {
@@ -1597,7 +1628,7 @@ async fn check_batch_targets(
                 .iter()
                 .map(|target| Url::parse(target).map_err(|error| error.to_string()))
                 .collect::<Result<Vec<_>, _>>()?;
-            let pooled = crate::validator::validate_clients_with_target_pool(
+            let (pooled, pooled_evidence) = crate::validator::validate_clients_with_target_pool(
                 &clients, &pool_urls, workers, policy,
             )
             .await;
@@ -1625,6 +1656,14 @@ async fn check_batch_targets(
                     verified.insert(batch_entries[index].0.clone(), metrics);
                 }
             }
+            for (index, evidence) in pooled_evidence.into_iter().enumerate() {
+                if evidence.attempts > 0 {
+                    evidence_map
+                        .entry(batch_entries[index].0.clone())
+                        .or_insert_with(CandidateProbeEvidence::default)
+                        .merge(evidence);
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
             let _ = fs::remove_dir_all(&work);
@@ -1635,6 +1674,7 @@ async fn check_batch_targets(
         let mut successes = vec![0usize; count];
         let mut attempts = vec![0usize; count];
         let mut late_streak = vec![0usize; count];
+        let mut candidate_evidence = vec![CandidateProbeEvidence::default(); count];
         let mut latencies = vec![Vec::<f64>::new(); count];
         let mut throughputs = vec![Vec::<f64>::new(); count];
         let mut active = (0..count).collect::<Vec<_>>();
@@ -1696,6 +1736,11 @@ async fn check_batch_targets(
 
             for (entry_index, result) in results {
                 attempts[entry_index] += 1;
+                record_singbox_probe_evidence(
+                    &mut candidate_evidence[entry_index],
+                    &result,
+                    policy.max_latency_ms,
+                );
                 match result {
                     Ok(sample) => {
                         successes[entry_index] += 1;
@@ -1777,6 +1822,11 @@ async fn check_batch_targets(
 
                     for (entry_index, result) in results {
                         secondary_attempts[entry_index] += 1;
+                        record_singbox_probe_evidence(
+                            &mut candidate_evidence[entry_index],
+                            &result,
+                            policy.max_latency_ms,
+                        );
                         if let Ok(sample) = result {
                             if sample.latency_ms <= policy.max_latency_ms {
                                 secondary_successes[entry_index] += 1;
@@ -1833,6 +1883,23 @@ async fn check_batch_targets(
             }
         }
 
+        if child.try_wait().ok().flatten().is_some() {
+            for evidence in &mut candidate_evidence {
+                if evidence.attempts > 0 {
+                    evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
+                }
+            }
+        }
+
+        for (index, evidence) in candidate_evidence.into_iter().enumerate() {
+            if evidence.attempts > 0 {
+                evidence_map
+                    .entry(batch_entries[index].0.clone())
+                    .or_insert_with(CandidateProbeEvidence::default)
+                    .merge(evidence);
+            }
+        }
+
         for index in 0..count {
             let target_count =
                 usize::from(successes[index] > 0) + usize::from(secondary_success[index]);
@@ -1882,7 +1949,10 @@ async fn check_batch_targets(
         let _ = fs::remove_dir_all(&work);
     }
 
-    Ok(verified)
+    Ok(ValidationObservationResult {
+        verified,
+        evidence: evidence_map,
+    })
 }
 
 async fn check_batch(
@@ -2196,6 +2266,34 @@ pub async fn validate_candidates_with_target_pool_once_with_minimum_body(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_target_pool_once_with_minimum_body_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    max_latency_ms: f64,
+    minimum_body_bytes: usize,
+    minimum_successful_targets: usize,
+) -> Result<ValidationObservationResult, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    validate_candidates_with_targets_policy_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_minimum_body_bytes(minimum_body_bytes)
+            .with_target_pool(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body(
     binary: &str,
     candidates: &[String],
@@ -2281,6 +2379,36 @@ pub async fn validate_candidates_with_target_pool_once_with_sustained_stream(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_target_pool_once_with_sustained_stream_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    max_latency_ms: f64,
+    segments: usize,
+    minimum_body_bytes: usize,
+    max_idle_gap: Duration,
+    minimum_successful_targets: usize,
+) -> Result<ValidationObservationResult, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    validate_candidates_with_targets_policy_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_sustained_stream(segments, minimum_body_bytes, max_idle_gap)
+            .with_target_pool(),
+    )
+    .await
+}
+
 pub async fn validate_candidates_with_targets_strict(
     binary: &str,
     candidates: &[String],
@@ -2290,6 +2418,30 @@ pub async fn validate_candidates_with_targets_strict(
     max_latency_ms: f64,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
     validate_candidates_with_targets_policy(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        ValidationPolicy::new(
+            max_latency_ms,
+            STRICT_STABILITY_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_TARGETS,
+        ),
+    )
+    .await
+}
+
+pub async fn validate_candidates_with_targets_strict_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    max_latency_ms: f64,
+) -> Result<ValidationObservationResult, String> {
+    validate_candidates_with_targets_policy_observations(
         binary,
         candidates,
         targets,
@@ -2332,6 +2484,26 @@ async fn validate_candidates_with_targets_policy(
     request_timeout: Duration,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
+    Ok(validate_candidates_with_targets_policy_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        policy,
+    )
+    .await?
+    .verified)
+}
+
+async fn validate_candidates_with_targets_policy_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    request_timeout: Duration,
+    policy: ValidationPolicy,
+) -> Result<ValidationObservationResult, String> {
     let mut parsed = Vec::new();
     let mut rejected = Vec::new();
     let mut seen = HashSet::new();
@@ -2377,7 +2549,7 @@ async fn validate_candidates_with_targets_policy(
     }
 
     if parsed.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let parsed_targets = targets
@@ -2399,7 +2571,7 @@ async fn validate_candidates_with_targets_policy(
             parsed_targets.len(),
             policy.min_successful_targets
         );
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
     let target_values = parsed_targets
         .iter()
@@ -2407,11 +2579,11 @@ async fn validate_candidates_with_targets_policy(
         .collect::<Vec<_>>();
     let batch_size = adaptive_batch_size(BATCH_SIZE, parsed.len(), workers);
     let total_batches = parsed.len().div_ceil(batch_size);
-    let mut metadata = HashMap::new();
+    let mut result = ValidationObservationResult::default();
     let mut endpoint_cache = SingBoxEndpointCache::new();
 
     for (index, batch) in parsed.chunks(batch_size).enumerate() {
-        let batch_metadata = check_batch_targets(
+        let batch_result = check_batch_targets(
             binary,
             batch,
             &target_values,
@@ -2427,18 +2599,18 @@ async fn validate_candidates_with_targets_policy(
             index + 1,
             total_batches,
             batch.len(),
-            batch_metadata.len(),
+            batch_result.verified.len(),
             policy.min_successful_attempts,
             policy.stability_attempts,
             policy.min_successful_targets
         );
 
-        metadata.extend(batch_metadata);
+        result.merge(batch_result);
     }
 
     crate::emit_log_if!(!crate::compact_logs_enabled();
         "[INFO] [Sing-Box] Complete | {}/{} Verified | Targets: {} | Requirement: {}/{} | Destinations: {}",
-        metadata.len(),
+        result.verified.len(),
         candidates.len(),
         targets.len(),
         policy.min_successful_attempts,
@@ -2446,7 +2618,7 @@ async fn validate_candidates_with_targets_policy(
         policy.min_successful_targets
     );
 
-    Ok(metadata)
+    Ok(result)
 }
 
 pub async fn validate_candidates_with_target(
@@ -2748,6 +2920,52 @@ pub fn render_subscription_file(input: &str, output: &str) -> Result<usize, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn singbox_probe_evidence_separates_target_and_unattributed_errors() {
+        let mut evidence = CandidateProbeEvidence::default();
+        for error in [
+            "target returned HTTP 500",
+            "target returned HTTP 429",
+            "target returned HTTP 404",
+            "connection refused",
+            "error sending request for url",
+        ] {
+            record_singbox_probe_evidence(&mut evidence, &Err(error.to_string()), 1000.0);
+        }
+        assert_eq!(evidence.attempts, 5);
+        assert_eq!(evidence.candidate_failures, 0);
+        assert_eq!(evidence.target_errors, 3);
+        assert_eq!(evidence.ambiguous_errors, 2);
+        assert!(!evidence.is_definite_failure());
+
+        let mut measured_candidate_failure = CandidateProbeEvidence::default();
+        record_singbox_probe_evidence(
+            &mut measured_candidate_failure,
+            &Ok(crate::validator::ProbeSample {
+                latency_ms: 1_500.0,
+                bytes: 1024,
+            }),
+            1000.0,
+        );
+        assert_eq!(measured_candidate_failure.candidate_failures, 1);
+        assert_eq!(measured_candidate_failure.target_errors, 0);
+        assert_eq!(measured_candidate_failure.ambiguous_errors, 0);
+        assert!(measured_candidate_failure.is_definite_failure());
+
+        let mut passing = CandidateProbeEvidence::default();
+        record_singbox_probe_evidence(
+            &mut passing,
+            &Ok(crate::validator::ProbeSample {
+                latency_ms: 10.0,
+                bytes: 1024,
+            }),
+            1000.0,
+        );
+        assert_eq!(passing.candidate_successes, 1);
+        assert!(!passing.is_definite_failure());
+    }
+
     use crate::validator::STRICT_THROUGHPUT_BYTES;
 
     #[test]

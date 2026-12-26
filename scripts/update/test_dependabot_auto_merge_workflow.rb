@@ -4,7 +4,7 @@
 require "yaml"
 
 def action_ref?(entry, action)
-  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@v\d+(?:\.\d+){0,2}\z/)
+  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@[0-9a-f]{40}\z/)
 end
 
 path = ".github/workflows/dependabot-auto-merge.yml"

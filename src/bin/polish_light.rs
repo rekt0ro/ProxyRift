@@ -11,21 +11,22 @@ use proxyrift::observation_v2::{
     ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
-    validate_candidates_with_ordered_target_pool_once_with_minimum_body as validate_singbox_target_pool_once_with_minimum_body,
     validate_candidates_with_target_once as validate_singbox_target_once,
-    validate_candidates_with_target_pool_once_with_sustained_stream as validate_singbox_target_pool_once_with_sustained_stream,
-    validate_candidates_with_targets_strict as validate_singbox_targets_strict,
+    validate_candidates_with_target_pool_once_with_minimum_body_observations as validate_singbox_target_pool_once_with_minimum_body_observations,
+    validate_candidates_with_target_pool_once_with_sustained_stream_observations as validate_singbox_target_pool_once_with_sustained_stream_observations,
+    validate_candidates_with_targets_strict_observations as validate_singbox_targets_strict_observations,
 };
 use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
     endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
     target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
-    validate_candidates_with_ordered_target_pool_once_with_minimum_body,
+    validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations,
     validate_candidates_with_target_once,
-    validate_candidates_with_target_pool_once_with_sustained_stream,
-    validate_candidates_with_targets_strict as validate_xray_targets_strict, write_lines,
-    ProxyMetrics, TargetHealthEvidence, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
-    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    validate_candidates_with_target_pool_once_with_sustained_stream_observations,
+    validate_candidates_with_targets_strict_observations as validate_xray_targets_strict_observations,
+    write_lines, ProxyMetrics, TargetHealthEvidence, ValidationObservationResult,
+    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -1432,7 +1433,7 @@ async fn validate_light_transfer_batch(
     candidates: &[String],
     workers: usize,
     target: &str,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<ValidationObservationResult, String> {
     let mut singbox_candidates = Vec::new();
     let mut xray_candidates = Vec::new();
     let mut fallback_candidates = Vec::new();
@@ -1455,9 +1456,9 @@ async fn validate_light_transfer_batch(
 
     let singbox_future = async {
         if singbox_validation_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_singbox_target_pool_once_with_sustained_stream(
+            validate_singbox_target_pool_once_with_sustained_stream_observations(
                 singbox,
                 &singbox_validation_candidates,
                 &targets,
@@ -1475,9 +1476,9 @@ async fn validate_light_transfer_batch(
 
     let xray_future = async {
         if xray_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_candidates_with_target_pool_once_with_sustained_stream(
+            validate_candidates_with_target_pool_once_with_sustained_stream_observations(
                 xray,
                 &xray_candidates,
                 &targets,
@@ -1496,29 +1497,29 @@ async fn validate_light_transfer_batch(
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
 
-    let singbox_metadata = match singbox_result {
-        Ok(metadata) => metadata,
+    let singbox_result = match singbox_result {
+        Ok(result) => result,
         Err(error) => {
             println!("[WARN] Sing-box sustained transfer failed for this batch; preserving Xray results: {error}");
-            HashMap::new()
+            ValidationObservationResult::default()
         }
     };
 
-    let mut xray_metadata = match xray_result {
-        Ok(metadata) => metadata,
+    let mut xray_result = match xray_result {
+        Ok(result) => result,
         Err(error) => {
             println!("[WARN] Xray sustained transfer failed for this batch; preserving sing-box results: {error}");
-            HashMap::new()
+            ValidationObservationResult::default()
         }
     };
 
     let fallback_retry = fallback_candidates
         .into_iter()
-        .filter(|config| !singbox_metadata.contains_key(config))
+        .filter(|config| !singbox_result.verified.contains_key(config))
         .collect::<Vec<_>>();
 
     if !fallback_retry.is_empty() {
-        match validate_candidates_with_target_pool_once_with_sustained_stream(
+        match validate_candidates_with_target_pool_once_with_sustained_stream_observations(
             xray,
             &fallback_retry,
             &targets,
@@ -1533,7 +1534,7 @@ async fn validate_light_transfer_batch(
         )
         .await
         {
-            Ok(fallback_xray) => xray_metadata.extend(fallback_xray),
+            Ok(fallback_xray) => xray_result.merge(fallback_xray),
             Err(error) => println!(
                 "[WARN] Xray sustained fallback failed for {} candidates: {error}",
                 fallback_retry.len()
@@ -1541,7 +1542,7 @@ async fn validate_light_transfer_batch(
         }
     }
 
-    Ok(singbox_qualified_metadata(xray_metadata, singbox_metadata))
+    Ok(singbox_qualified_observations(xray_result, singbox_result))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1550,9 +1551,9 @@ async fn validate_light_transfer_stability_batch(
     singbox: &str,
     candidates: &[String],
     workers: usize,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<ValidationObservationResult, String> {
     if candidates.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let mut singbox_candidates = Vec::new();
@@ -1574,9 +1575,9 @@ async fn validate_light_transfer_stability_batch(
 
     let singbox_future = async {
         if singbox_validation_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_singbox_target_pool_once_with_minimum_body(
+            validate_singbox_target_pool_once_with_minimum_body_observations(
                 singbox,
                 &singbox_validation_candidates,
                 LIGHT_TRANSFER_STABILITY_TARGETS,
@@ -1592,9 +1593,9 @@ async fn validate_light_transfer_stability_batch(
 
     let xray_future = async {
         if xray_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_candidates_with_ordered_target_pool_once_with_minimum_body(
+            validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations(
                 xray,
                 &xray_candidates,
                 LIGHT_TRANSFER_STABILITY_TARGETS,
@@ -1610,31 +1611,32 @@ async fn validate_light_transfer_stability_batch(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let singbox_metadata = singbox_result?;
-    let mut xray_metadata = xray_result?;
+    let singbox_result = singbox_result?;
+    let mut xray_result = xray_result?;
 
     let fallback_retry = fallback_candidates
         .into_iter()
-        .filter(|config| !singbox_metadata.contains_key(config))
+        .filter(|config| !singbox_result.verified.contains_key(config))
         .collect::<Vec<_>>();
 
     if !fallback_retry.is_empty() {
-        let fallback_xray = validate_candidates_with_ordered_target_pool_once_with_minimum_body(
-            xray,
-            &fallback_retry,
-            LIGHT_TRANSFER_STABILITY_TARGETS,
-            workers.max(1),
-            STABILITY_TRANSFER_BATCH_SIZE,
-            FINAL_TRANSFER_TIMEOUT_SECS,
-            STABILITY_TRANSFER_MAX_LATENCY_MS,
-            LIGHT_TRANSFER_STABILITY_BYTES,
-            LIGHT_TRANSFER_MINIMUM_TARGETS,
-        )
-        .await?;
-        xray_metadata.extend(fallback_xray);
+        let fallback_xray =
+            validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations(
+                xray,
+                &fallback_retry,
+                LIGHT_TRANSFER_STABILITY_TARGETS,
+                workers.max(1),
+                STABILITY_TRANSFER_BATCH_SIZE,
+                FINAL_TRANSFER_TIMEOUT_SECS,
+                STABILITY_TRANSFER_MAX_LATENCY_MS,
+                LIGHT_TRANSFER_STABILITY_BYTES,
+                LIGHT_TRANSFER_MINIMUM_TARGETS,
+            )
+            .await?;
+        xray_result.merge(fallback_xray);
     }
 
-    Ok(singbox_qualified_metadata(xray_metadata, singbox_metadata))
+    Ok(singbox_qualified_observations(xray_result, singbox_result))
 }
 
 const FINAL_TRANSFER_RATE_LIMIT_TOLERANCE_PERCENT: u64 = 25;
@@ -1897,6 +1899,7 @@ async fn fill_transfer_stability_gate(
     final_metadata: &HashMap<String, ProxyMetrics>,
     mut stability_verified: HashMap<String, ProxyMetrics>,
     mut stability_tested: HashSet<String>,
+    stability_failed: Arc<Mutex<HashSet<String>>>,
     stability_sender: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
     transfer_done: Arc<AtomicBool>,
     global_positions: &HashMap<String, usize>,
@@ -1980,8 +1983,6 @@ async fn fill_transfer_stability_gate(
             break;
         }
 
-        stability_tested.extend(batch.iter().cloned());
-
         if completion_mode {
             proxyrift::emit_log_if!(proxyrift::should_emit_compact_progress(stability_tested.len(), batch.len(), 1000, stable_selected.len() >= stability_target);
                 "[INFO] [1 MiB] Completion mode | Stable: {} | Need: {} | Prioritizing {} highest-ranked untested candidates | Test caps: {}/{} endpoint/family | Tested: {}/{} | Pipeline: 10 MiB consuming concurrently",
@@ -2007,16 +2008,35 @@ async fn fill_transfer_stability_gate(
         }
 
         let batch_started = Instant::now();
-        let metadata = validate_light_transfer_stability_batch(
+        let batch_result = validate_light_transfer_stability_batch(
             xray,
             singbox,
             &batch,
             STABILITY_TRANSFER_WORKERS,
         )
         .await?;
+        let attempted = observation_attempted_candidates(&batch_result);
+        stability_tested.extend(attempted.iter().cloned());
+        let newly_failed = observation_failed_candidates(&batch_result);
+        let metadata = batch_result.verified;
         let batch_elapsed_ms = batch_started.elapsed().as_millis();
         let batch_passed = metadata.len();
         let passed_configs = metadata.keys().cloned().collect::<Vec<_>>();
+        {
+            let mut failed = stability_failed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for config in &attempted {
+                if newly_failed.contains(config) {
+                    failed.insert(config.clone());
+                } else {
+                    failed.remove(config);
+                }
+            }
+            for config in &passed_configs {
+                failed.remove(config);
+            }
+        }
         stability_verified.extend(metadata);
 
         if !passed_configs.is_empty() {
@@ -2057,6 +2077,7 @@ async fn run_transfer_gate_consumer(
     mut stability_receiver: tokio::sync::mpsc::UnboundedReceiver<Vec<String>>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
+    transfer_failed: Arc<Mutex<HashSet<String>>>,
     repeat_candidate_fingerprints: &HashSet<String>,
     recent_families: &HashSet<String>,
     publication_target_reached: Arc<AtomicBool>,
@@ -2258,7 +2279,6 @@ async fn run_transfer_gate_consumer(
             remaining_candidates.retain(|config| !batch_set.contains(config));
             wave_budget = wave_budget.saturating_sub(batch.len());
 
-            transfer_tested.extend(batch.iter().cloned());
             target_tested_candidates[target_index].extend(batch.iter().cloned());
             wave_batches.push((
                 target_index,
@@ -2349,8 +2369,8 @@ async fn run_transfer_gate_consumer(
             result,
         ) in results
         {
-            let metadata = match result {
-                Ok(metadata) => metadata,
+            let validation_result = match result {
+                Ok(result) => result,
                 Err(error) => {
                     if fatal_error.is_none() {
                         fatal_error = Some(error);
@@ -2359,7 +2379,26 @@ async fn run_transfer_gate_consumer(
                 }
             };
 
+            let attempted = observation_attempted_candidates(&validation_result);
+            transfer_tested.extend(attempted.iter().cloned());
+            let newly_failed = observation_failed_candidates(&validation_result);
+            let metadata = validation_result.verified;
             let batch_passed = metadata.len();
+            {
+                let mut failed = transfer_failed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                for config in &attempted {
+                    if newly_failed.contains(config) {
+                        failed.insert(config.clone());
+                    } else {
+                        failed.remove(config);
+                    }
+                }
+                for config in metadata.keys() {
+                    failed.remove(config);
+                }
+            }
             transfer_verified.extend(metadata);
             transfer_tested_count.store(transfer_tested.len(), Ordering::Relaxed);
             transfer_passed_count.store(transfer_verified.len(), Ordering::Relaxed);
@@ -2530,8 +2569,10 @@ struct TransferGateRequest {
     final_metadata: HashMap<String, ProxyMetrics>,
     stability_verified: HashMap<String, ProxyMetrics>,
     stability_tested: HashSet<String>,
+    stability_failed: Arc<Mutex<HashSet<String>>>,
     transfer_verified: HashMap<String, ProxyMetrics>,
     transfer_tested: HashSet<String>,
+    transfer_failed: Arc<Mutex<HashSet<String>>>,
     global_positions: HashMap<String, usize>,
     history: HashMap<String, HistoryEntry>,
     repeat_candidate_fingerprints: HashSet<String>,
@@ -2559,8 +2600,10 @@ fn spawn_transfer_gate(request: TransferGateRequest) -> TransferGateTask {
             &request.final_metadata,
             &mut stability_verified,
             &mut stability_tested,
+            request.stability_failed.clone(),
             &mut transfer_verified,
             &mut transfer_tested,
+            request.transfer_failed.clone(),
             &request.global_positions,
             &request.history,
             &request.repeat_candidate_fingerprints,
@@ -2603,8 +2646,10 @@ async fn fill_transfer_gate(
     final_metadata: &HashMap<String, ProxyMetrics>,
     stability_verified: &mut HashMap<String, ProxyMetrics>,
     stability_tested: &mut HashSet<String>,
+    stability_failed: Arc<Mutex<HashSet<String>>>,
     transfer_verified: &mut HashMap<String, ProxyMetrics>,
     transfer_tested: &mut HashSet<String>,
+    transfer_failed: Arc<Mutex<HashSet<String>>>,
     global_positions: &HashMap<String, usize>,
     history: &HashMap<String, HistoryEntry>,
     repeat_candidate_fingerprints: &HashSet<String>,
@@ -2640,6 +2685,7 @@ async fn fill_transfer_gate(
         final_metadata,
         std::mem::take(stability_verified),
         std::mem::take(stability_tested),
+        stability_failed.clone(),
         stability_sender,
         transfer_done.clone(),
         global_positions,
@@ -2659,6 +2705,7 @@ async fn fill_transfer_gate(
         stability_receiver,
         &mut transfer_verified_state,
         &mut transfer_tested_state,
+        transfer_failed.clone(),
         repeat_candidate_fingerprints,
         recent_families,
         publication_target_reached.clone(),
@@ -3484,6 +3531,50 @@ fn persist_light_training_data(
     Ok(stats)
 }
 
+fn observation_attempted_candidates(result: &ValidationObservationResult) -> HashSet<String> {
+    result
+        .evidence
+        .iter()
+        .filter(|(_, evidence)| evidence.attempts > 0)
+        .map(|(config, _)| config.clone())
+        .collect()
+}
+
+fn observation_failed_candidates(result: &ValidationObservationResult) -> HashSet<String> {
+    result
+        .evidence
+        .iter()
+        .filter(|(_, evidence)| evidence.is_definite_failure())
+        .map(|(config, _)| config.clone())
+        .collect()
+}
+
+fn singbox_qualified_observations(
+    xray_result: ValidationObservationResult,
+    mut singbox_result: ValidationObservationResult,
+) -> ValidationObservationResult {
+    let xray_only = xray_result
+        .verified
+        .keys()
+        .filter(|config| !singbox_result.verified.contains_key(*config))
+        .count();
+    if xray_only > 0 {
+        proxyrift::emit_log_if!(
+            !proxyrift::compact_logs_enabled();
+            "[INFO] [Light compatibility] Excluding {} configs verified only by Xray from sing-box publication",
+            xray_only
+        );
+    }
+    for (config, evidence) in xray_result.evidence {
+        singbox_result
+            .evidence
+            .entry(config)
+            .or_default()
+            .merge(evidence);
+    }
+    singbox_result
+}
+
 fn singbox_qualified_metadata(
     xray_metadata: HashMap<String, ProxyMetrics>,
     singbox_metadata: HashMap<String, ProxyMetrics>,
@@ -3668,8 +3759,25 @@ struct LightObservationDecision {
     failure_category: Option<FailureCategory>,
 }
 
+#[cfg(test)]
 fn light_observation_decision(
     attempted: bool,
+    metrics: Option<&ProxyMetrics>,
+    required_bytes: Option<u64>,
+    target_health: TargetHealthEvidence,
+) -> LightObservationDecision {
+    light_observation_decision_with_failure(
+        attempted,
+        false,
+        metrics,
+        required_bytes,
+        target_health,
+    )
+}
+
+fn light_observation_decision_with_failure(
+    attempted: bool,
+    candidate_failed: bool,
     metrics: Option<&ProxyMetrics>,
     required_bytes: Option<u64>,
     target_health: TargetHealthEvidence,
@@ -3712,6 +3820,22 @@ fn light_observation_decision(
             evidence_kind: Some(EvidenceKind::DirectProbe),
             target_health: TargetHealth::Unavailable,
             failure_category: Some(target_unavailability_failure_category(&target_health)),
+        };
+    }
+
+    let target_health_is_reliable = target_health.health == TargetHealth::Healthy
+        && target_health.target_count >= 2
+        && target_health.target_success_count == target_health.target_count
+        && target_health.rate_limited_count == 0;
+    if candidate_failed
+        && target_health_is_reliable
+        && metrics.is_none_or(|value| value.successes == 0)
+    {
+        return LightObservationDecision {
+            outcome: ObservationOutcome::Fail,
+            evidence_kind: Some(EvidenceKind::DirectProbe),
+            target_health: TargetHealth::Healthy,
+            failure_category: Some(FailureCategory::HardValidationFailed),
         };
     }
 
@@ -3867,8 +3991,48 @@ fn create_light_observation_record(
     required_bytes: Option<u64>,
     evidence_kind_override: Option<EvidenceKind>,
 ) -> Result<ObservationRecord, String> {
-    let decision =
-        light_observation_decision(attempted, metrics, required_bytes, *target_health_evidence);
+    create_light_observation_record_with_failure(
+        store,
+        config,
+        source_identity,
+        run_id,
+        observed_at,
+        stage,
+        target_profile,
+        probe_profile,
+        attempted,
+        false,
+        metrics,
+        target_health_evidence,
+        required_bytes,
+        evidence_kind_override,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_light_observation_record_with_failure(
+    store: &ObservationStore,
+    config: &str,
+    source_identity: Option<&str>,
+    run_id: &str,
+    observed_at: u64,
+    stage: ObservationStage,
+    target_profile: TargetProfile,
+    probe_profile: Option<ProbeProfile>,
+    attempted: bool,
+    candidate_failed: bool,
+    metrics: Option<&ProxyMetrics>,
+    target_health_evidence: &TargetHealthEvidence,
+    required_bytes: Option<u64>,
+    evidence_kind_override: Option<EvidenceKind>,
+) -> Result<ObservationRecord, String> {
+    let decision = light_observation_decision_with_failure(
+        attempted,
+        candidate_failed,
+        metrics,
+        required_bytes,
+        *target_health_evidence,
+    );
     let evidence_kind = if decision.outcome == ObservationOutcome::Pass {
         evidence_kind_override.or(decision.evidence_kind)
     } else {
@@ -3886,7 +4050,9 @@ fn create_light_observation_record(
         ObservationOutcome::TargetUnavailable => Some(observation_metric_count(
             target_health_evidence.target_count,
         )),
-        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => {
+        ObservationOutcome::Pass | ObservationOutcome::Fail
+            if decision.target_health == TargetHealth::Healthy =>
+        {
             Some(observation_metric_count(
                 target_health_evidence
                     .target_count
@@ -3901,7 +4067,9 @@ fn create_light_observation_record(
     let target_success_count = match decision.outcome {
         ObservationOutcome::NotTested => None,
         ObservationOutcome::TargetUnavailable => Some(0),
-        ObservationOutcome::Pass if decision.target_health == TargetHealth::Healthy => {
+        ObservationOutcome::Pass | ObservationOutcome::Fail
+            if decision.target_health == TargetHealth::Healthy =>
+        {
             Some(observation_metric_count(
                 target_health_evidence
                     .target_success_count
@@ -4049,9 +4217,13 @@ async fn validate_light_strict_shadow_sample(
     singbox: &str,
     candidates: &[String],
     workers: usize,
-) -> (HashMap<String, ProxyMetrics>, HashSet<String>) {
+) -> (
+    HashMap<String, ProxyMetrics>,
+    HashSet<String>,
+    HashSet<String>,
+) {
     if candidates.is_empty() {
-        return (HashMap::new(), HashSet::new());
+        return (HashMap::new(), HashSet::new(), HashSet::new());
     }
 
     let mut singbox_candidates = Vec::new();
@@ -4072,9 +4244,9 @@ async fn validate_light_strict_shadow_sample(
 
     let singbox_future = async {
         if singbox_validation_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_singbox_targets_strict(
+            validate_singbox_targets_strict_observations(
                 singbox,
                 &singbox_validation_candidates,
                 LIGHT_STRICT_VALIDATION_TARGETS,
@@ -4087,9 +4259,9 @@ async fn validate_light_strict_shadow_sample(
     };
     let xray_future = async {
         if xray_candidates.is_empty() {
-            Ok(HashMap::new())
+            Ok(ValidationObservationResult::default())
         } else {
-            validate_xray_targets_strict(
+            validate_xray_targets_strict_observations(
                 xray,
                 &xray_candidates,
                 LIGHT_STRICT_VALIDATION_TARGETS,
@@ -4102,35 +4274,31 @@ async fn validate_light_strict_shadow_sample(
     };
 
     let (singbox_result, xray_result) = tokio::join!(singbox_future, xray_future);
-    let mut attempted = HashSet::new();
-    let mut singbox_metrics = HashMap::new();
-    let mut xray_metrics = HashMap::new();
-
-    match singbox_result {
-        Ok(metrics) => {
-            attempted.extend(singbox_validation_candidates);
-            singbox_metrics.extend(metrics);
+    let singbox_result = match singbox_result {
+        Ok(result) => result,
+        Err(_) => {
+            println!(
+                "[WARN] [Observation V2] Strict shadow sample unavailable from sing-box; outcomes remain unobserved"
+            );
+            ValidationObservationResult::default()
         }
-        Err(_) => println!(
-            "[WARN] [Observation V2] Strict shadow sample unavailable from sing-box; outcomes remain unobserved"
-        ),
-    }
-    match xray_result {
-        Ok(metrics) => {
-            attempted.extend(xray_candidates);
-            xray_metrics.extend(metrics);
+    };
+    let mut xray_result = match xray_result {
+        Ok(result) => result,
+        Err(_) => {
+            println!(
+                "[WARN] [Observation V2] Strict shadow sample unavailable from Xray; outcomes remain unobserved"
+            );
+            ValidationObservationResult::default()
         }
-        Err(_) => println!(
-            "[WARN] [Observation V2] Strict shadow sample unavailable from Xray; outcomes remain unobserved"
-        ),
-    }
+    };
 
     let fallback_retry = fallback_candidates
         .into_iter()
-        .filter(|config| !singbox_metrics.contains_key(config))
+        .filter(|config| !singbox_result.verified.contains_key(config))
         .collect::<Vec<_>>();
     if !fallback_retry.is_empty() {
-        match validate_xray_targets_strict(
+        match validate_xray_targets_strict_observations(
             xray,
             &fallback_retry,
             LIGHT_STRICT_VALIDATION_TARGETS,
@@ -4140,20 +4308,17 @@ async fn validate_light_strict_shadow_sample(
         )
         .await
         {
-            Ok(metrics) => {
-                attempted.extend(fallback_retry);
-                xray_metrics.extend(metrics);
-            }
+            Ok(fallback_result) => xray_result.merge(fallback_result),
             Err(_) => println!(
                 "[WARN] [Observation V2] Strict shadow Xray fallback unavailable; outcomes remain unobserved"
             ),
         }
     }
 
-    (
-        singbox_qualified_metadata(xray_metrics, singbox_metrics),
-        attempted,
-    )
+    let result = singbox_qualified_observations(xray_result, singbox_result);
+    let attempted = observation_attempted_candidates(&result);
+    let failed = observation_failed_candidates(&result);
+    (result.verified, attempted, failed)
 }
 
 fn stability_followup_candidates_by_age(
@@ -4315,10 +4480,13 @@ async fn persist_light_observation_v2(
     precheck_tested: &HashSet<String>,
     precheck_reused: &HashSet<String>,
     stability_tested: &HashSet<String>,
+    stability_failed: &HashSet<String>,
     stability_verified: &HashMap<String, ProxyMetrics>,
     stream_tested: &HashSet<String>,
+    stream_failed: &HashSet<String>,
     stream_verified: &HashMap<String, ProxyMetrics>,
     strict_tested: &HashSet<String>,
+    strict_failed: &HashSet<String>,
     strict_verified: &HashMap<String, ProxyMetrics>,
     speed_ranking_scores: &SpeedRankingScores,
     xray: &str,
@@ -4361,8 +4529,11 @@ async fn persist_light_observation_v2(
             .chain(precheck_tested.iter())
             .chain(precheck_reused.iter())
             .chain(stability_tested.iter())
+            .chain(stability_failed.iter())
             .chain(stream_tested.iter())
+            .chain(stream_failed.iter())
             .chain(strict_tested.iter())
+            .chain(strict_failed.iter())
             .chain(selected.iter()),
         &source_identities,
         store.key(),
@@ -4439,7 +4610,7 @@ async fn persist_light_observation_v2(
         records.push(precheck);
 
         let strict_metrics = group.find(strict_verified);
-        records.push(create_light_observation_record(
+        records.push(create_light_observation_record_with_failure(
             &store,
             config,
             source_identity,
@@ -4449,6 +4620,7 @@ async fn persist_light_observation_v2(
             TargetProfile::None,
             Some(ProbeProfile::HttpHandshake204),
             group.contains(strict_tested),
+            group.contains(strict_failed),
             strict_metrics,
             &strict_target_health,
             None,
@@ -4456,7 +4628,7 @@ async fn persist_light_observation_v2(
         )?);
 
         let stability_metrics = group.find(stability_verified);
-        let stability = create_light_observation_record(
+        let stability = create_light_observation_record_with_failure(
             &store,
             config,
             source_identity,
@@ -4466,6 +4638,7 @@ async fn persist_light_observation_v2(
             TargetProfile::TransferStabilityPool,
             Some(ProbeProfile::Stability1MiB),
             group.contains(stability_tested),
+            group.contains(stability_failed),
             stability_metrics,
             &transfer_target_health,
             Some(stability_required_bytes),
@@ -4475,7 +4648,7 @@ async fn persist_light_observation_v2(
         records.push(stability);
 
         let stream_metrics = group.find(stream_verified);
-        let stream = create_light_observation_record(
+        let stream = create_light_observation_record_with_failure(
             &store,
             config,
             source_identity,
@@ -4485,6 +4658,7 @@ async fn persist_light_observation_v2(
             TargetProfile::SustainedStreamTargetPool,
             Some(ProbeProfile::SustainedStream9MiB),
             group.contains(stream_tested),
+            group.contains(stream_failed),
             stream_metrics,
             &transfer_target_health,
             Some(stream_required_bytes),
@@ -4554,7 +4728,7 @@ async fn persist_light_observation_v2(
         followup_candidates.len(),
         followup_candidates.len()
     );
-    let (reconnect_metrics, reconnect_tested) =
+    let (reconnect_metrics, reconnect_tested, reconnect_failed) =
         validate_light_strict_shadow_sample(xray, singbox, &followup_candidates, workers).await;
     if reconnect_tested.is_empty() {
         println!("[WARN] [Observation V2] Delayed Stability follow-up unavailable; outcomes remain unobserved");
@@ -4571,7 +4745,7 @@ async fn persist_light_observation_v2(
         if !reconnect_tested.contains(config) {
             continue;
         }
-        followup_records.push(create_light_observation_record(
+        followup_records.push(create_light_observation_record_with_failure(
             &store,
             config,
             source_identities.get(config).map(String::as_str),
@@ -4581,6 +4755,7 @@ async fn persist_light_observation_v2(
             TargetProfile::None,
             Some(ProbeProfile::Reconnect),
             true,
+            reconnect_failed.contains(config),
             reconnect_metrics.get(config),
             &strict_target_health,
             None,
@@ -4824,8 +4999,10 @@ async fn main() -> Result<(), String> {
     let mut precheck_reused = HashSet::<String>::new();
     let mut stability_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stability_tested = HashSet::<String>::new();
+    let stability_failed = Arc::new(Mutex::new(HashSet::<String>::new()));
     let mut transfer_verified = HashMap::<String, ProxyMetrics>::new();
     let mut transfer_tested = HashSet::<String>::new();
+    let transfer_failed = Arc::new(Mutex::new(HashSet::<String>::new()));
     let mut stream_verified = HashMap::<String, ProxyMetrics>::new();
     let mut stream_tested = HashSet::<String>::new();
 
@@ -5189,8 +5366,10 @@ async fn main() -> Result<(), String> {
                     final_metadata: final_metadata.clone(),
                     stability_verified: stability_verified.clone(),
                     stability_tested: stability_tested.clone(),
+                    stability_failed: stability_failed.clone(),
                     transfer_verified: transfer_verified.clone(),
                     transfer_tested: transfer_tested.clone(),
+                    transfer_failed: transfer_failed.clone(),
                     global_positions: global_positions.clone(),
                     history: history.clone(),
                     repeat_candidate_fingerprints: repeat_candidate_fingerprints.clone(),
@@ -5397,8 +5576,10 @@ async fn main() -> Result<(), String> {
         &final_metadata,
         &mut stability_verified,
         &mut stability_tested,
+        stability_failed.clone(),
         &mut transfer_verified,
         &mut transfer_tested,
+        transfer_failed.clone(),
         &global_positions,
         &history,
         &repeat_candidate_fingerprints,
@@ -5569,8 +5750,16 @@ async fn main() -> Result<(), String> {
         STRICT_OBSERVATION_BUDGET,
         recheck_exploration_seed(0),
     );
-    let (strict_verified, strict_tested) =
+    let (strict_verified, strict_tested, strict_failed) =
         validate_light_strict_shadow_sample(&xray, &singbox, &strict_candidates, workers).await;
+    let stability_failed_snapshot = stability_failed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let stream_failed_snapshot = transfer_failed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     if let Err(error) = persist_light_observation_v2(
         &discovery_candidates,
         &observation_run_id(run_timestamp),
@@ -5579,10 +5768,13 @@ async fn main() -> Result<(), String> {
         &precheck_tested,
         &precheck_reused,
         &stability_tested,
+        &stability_failed_snapshot,
         &stability_verified,
         &stream_tested,
+        &stream_failed_snapshot,
         &stream_verified,
         &strict_tested,
+        &strict_failed,
         &strict_verified,
         &speed_ranking_scores,
         &xray,
@@ -5678,6 +5870,35 @@ async fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn observation_failure_requires_candidate_failure_and_all_healthy_targets() {
+        let healthy = healthy_targets();
+        let decision = light_observation_decision_with_failure(true, true, None, None, healthy);
+        assert_eq!(decision.outcome, ObservationOutcome::Fail);
+        assert_eq!(decision.evidence_kind, Some(EvidenceKind::DirectProbe));
+        assert_eq!(decision.target_health, TargetHealth::Healthy);
+        assert_eq!(
+            decision.failure_category,
+            Some(FailureCategory::HardValidationFailed)
+        );
+
+        let mut partial_targets = healthy;
+        partial_targets.health = TargetHealth::Unknown;
+        partial_targets.target_success_count = 1;
+        let decision =
+            light_observation_decision_with_failure(true, true, None, None, partial_targets);
+        assert_eq!(decision.outcome, ObservationOutcome::Unknown);
+
+        let mut rate_limited_targets = healthy;
+        rate_limited_targets.rate_limited_count = 1;
+        let decision =
+            light_observation_decision_with_failure(true, true, None, None, rate_limited_targets);
+        assert_eq!(decision.outcome, ObservationOutcome::Unknown);
+
+        let decision = light_observation_decision_with_failure(true, false, None, None, healthy);
+        assert_eq!(decision.outcome, ObservationOutcome::Unknown);
+    }
+
     use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
         adaptive_stability_pool_target, adaptive_stability_target,
@@ -5685,18 +5906,20 @@ mod tests {
         adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
         initial_transfer_target_states, interleave_repeat_candidates, light_backend,
-        light_training_features, light_validation_report_configuration,
-        mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
-        persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
-        select_current_publication, select_recheck_candidates, select_stability_test_batch,
-        select_transfer_target, select_verified_configs,
-        select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
-        selection_additional_potential_count, selection_eligible_count, selection_potential_count,
-        selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
+        light_observation_decision_with_failure, light_training_features,
+        light_validation_report_configuration, mirror_sustained_stream_results,
+        normalize_light_config, observation_fingerprint, persist_candidate_ledger,
+        rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
+        select_recheck_candidates, select_stability_test_batch, select_transfer_target,
+        select_verified_configs, select_verified_configs_with_freshness_quota,
+        select_verified_configs_with_repeat_cap, selection_additional_potential_count,
+        selection_eligible_count, selection_potential_count, selection_rejection_counts,
+        should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, ProxyMetrics,
-        SpeedRankingScores, TransferConcurrencyState, TransferTargetState,
+        update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
+        FailureCategory, LightBackend, ObservationOutcome, ProxyMetrics, SpeedRankingScores,
+        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
     };
@@ -5704,6 +5927,18 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use std::collections::{HashMap, HashSet};
+
+    fn healthy_targets() -> TargetHealthEvidence {
+        TargetHealthEvidence {
+            health: TargetHealth::Healthy,
+            target_count: 2,
+            target_success_count: 2,
+            unavailable_count: 0,
+            unknown_count: 0,
+            rate_limited_count: 0,
+            target_identity: None,
+        }
+    }
 
     #[test]
     fn history_records_full_path_pass_and_failure_results() {

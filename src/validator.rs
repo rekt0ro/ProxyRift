@@ -347,6 +347,52 @@ pub struct ProxyMetrics {
     pub successful_targets: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CandidateProbeEvidence {
+    pub attempts: usize,
+    pub candidate_successes: usize,
+    pub candidate_failures: usize,
+    pub target_errors: usize,
+    pub ambiguous_errors: usize,
+}
+
+impl CandidateProbeEvidence {
+    pub fn is_definite_failure(self) -> bool {
+        self.attempts > 0
+            && self.candidate_successes == 0
+            && self.candidate_failures > 0
+            && self.target_errors == 0
+            && self.ambiguous_errors == 0
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.attempts = self.attempts.saturating_add(other.attempts);
+        self.candidate_successes = self
+            .candidate_successes
+            .saturating_add(other.candidate_successes);
+        self.candidate_failures = self
+            .candidate_failures
+            .saturating_add(other.candidate_failures);
+        self.target_errors = self.target_errors.saturating_add(other.target_errors);
+        self.ambiguous_errors = self.ambiguous_errors.saturating_add(other.ambiguous_errors);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ValidationObservationResult {
+    pub verified: HashMap<String, ProxyMetrics>,
+    pub evidence: HashMap<String, CandidateProbeEvidence>,
+}
+
+impl ValidationObservationResult {
+    pub fn merge(&mut self, other: Self) {
+        self.verified.extend(other.verified);
+        for (config, evidence) in other.evidence {
+            self.evidence.entry(config).or_default().merge(evidence);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ValidationPolicy {
     pub(crate) max_latency_ms: f64,
@@ -476,10 +522,33 @@ pub(crate) fn throughput_kbps(values: &[f64]) -> f64 {
 }
 
 #[derive(Debug)]
-enum ProbeError {
-    Failed,
+pub(crate) enum ProbeError {
     RateLimited,
     TargetCoolingDown,
+    TargetError,
+    Ambiguous,
+}
+
+pub(crate) fn record_probe_evidence(
+    evidence: &mut CandidateProbeEvidence,
+    result: &Result<ProbeSample, ProbeError>,
+    max_latency_ms: f64,
+) {
+    evidence.attempts = evidence.attempts.saturating_add(1);
+    match result {
+        Ok(sample) if sample.latency_ms <= max_latency_ms => {
+            evidence.candidate_successes = evidence.candidate_successes.saturating_add(1);
+        }
+        Ok(_) => {
+            evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
+        }
+        Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError) => {
+            evidence.target_errors = evidence.target_errors.saturating_add(1);
+        }
+        Err(ProbeError::Ambiguous) => {
+            evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
+        }
+    }
 }
 
 fn clean(url: &str) -> &str {
@@ -4078,7 +4147,7 @@ async fn probe_request_with_minimum_mode(
     if is_throughput_target(url.as_str()) || minimum_body_bytes.is_some() {
         request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
     }
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4095,7 +4164,7 @@ async fn probe_request_with_minimum_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::TargetError);
     }
 
     let throughput_target = is_throughput_target(url.as_str());
@@ -4105,18 +4174,18 @@ async fn probe_request_with_minimum_mode(
             .content_length()
             .is_some_and(|length| length as usize > response_limit)
     {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::TargetError);
     }
 
     let status_is_empty_success = response.status().as_u16() == 204;
     let body = if throughput_target || minimum_body_bytes.is_some() {
         read_response_body_at_least(response, response_limit)
             .await
-            .map_err(|_| ProbeError::Failed)?
+            .map_err(|_| ProbeError::TargetError)?
     } else {
         read_response_body_limited_to(response, response_limit)
             .await
-            .map_err(|_| ProbeError::Failed)?
+            .map_err(|_| ProbeError::TargetError)?
     };
     let body_valid = minimum_body_bytes
         .map(|minimum| body.len() >= minimum)
@@ -4127,7 +4196,7 @@ async fn probe_request_with_minimum_mode(
         });
 
     if !body_valid {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::TargetError);
     }
 
     Ok(ProbeSample {
@@ -4174,7 +4243,7 @@ async fn probe_request_sustained_mode(
 
     let mut request = client.get(url.as_str());
     request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|_| ProbeError::Failed)?;
+    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4191,12 +4260,12 @@ async fn probe_request_sustained_mode(
     }
 
     if !response.status().is_success() || !valid_probe_status(&url, response.status().as_u16()) {
-        return Err(ProbeError::Failed);
+        return Err(ProbeError::TargetError);
     }
 
     let body = read_response_body_at_least_with_max_idle(response, required_bytes, max_idle_gap)
         .await
-        .map_err(|_| ProbeError::Failed)?;
+        .map_err(|_| ProbeError::TargetError)?;
 
     Ok(ProbeSample {
         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -4245,7 +4314,7 @@ pub(crate) async fn validate_clients_with_target_pool(
     targets: &[Url],
     workers: usize,
     policy: ValidationPolicy,
-) -> Vec<Option<ProxyMetrics>> {
+) -> (Vec<Option<ProxyMetrics>>, Vec<CandidateProbeEvidence>) {
     let count = clients.len();
     let minimum_targets = policy.min_successful_targets.max(1);
     let mut successful_targets = vec![0usize; count];
@@ -4254,6 +4323,7 @@ pub(crate) async fn validate_clients_with_target_pool(
     let mut throughputs = vec![Vec::<f64>::new(); count];
     let mut bytes_transferred = vec![0_u64; count];
     let mut successful_target_urls = vec![Vec::<String>::new(); count];
+    let mut evidence = vec![CandidateProbeEvidence::default(); count];
 
     for target in targets {
         if successful_targets
@@ -4314,6 +4384,7 @@ pub(crate) async fn validate_clients_with_target_pool(
             for (index, result) in results {
                 chunk_probes = chunk_probes.saturating_add(1);
                 attempts[index] = attempts[index].saturating_add(1);
+                record_probe_evidence(&mut evidence[index], &result, policy.max_latency_ms);
                 match result {
                     Ok(sample) if sample.latency_ms <= policy.max_latency_ms => {
                         bytes_transferred[index] =
@@ -4332,7 +4403,12 @@ pub(crate) async fn validate_clients_with_target_pool(
                     Err(ProbeError::RateLimited) => {
                         chunk_rate_limits = chunk_rate_limits.saturating_add(1);
                     }
-                    Ok(_) | Err(ProbeError::Failed | ProbeError::TargetCoolingDown) => {}
+                    Ok(_)
+                    | Err(
+                        ProbeError::TargetCoolingDown
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
+                    ) => {}
                 }
             }
 
@@ -4367,7 +4443,7 @@ pub(crate) async fn validate_clients_with_target_pool(
         }
     }
 
-    (0..count)
+    let verified = (0..count)
         .map(|index| {
             if successful_targets[index] < minimum_targets
                 || successful_targets[index] < policy.min_successful_attempts
@@ -4397,7 +4473,8 @@ pub(crate) async fn validate_clients_with_target_pool(
                 successful_targets: std::mem::take(&mut successful_target_urls[index]),
             })
         })
-        .collect()
+        .collect();
+    (verified, evidence)
 }
 
 async fn functional_attempt(client: &Client, target: &Url) -> Result<ProbeSample, ProbeError> {
@@ -4618,9 +4695,10 @@ async fn check_batch(
                         }
                     }
                     Err(
-                        ProbeError::Failed
-                        | ProbeError::RateLimited
-                        | ProbeError::TargetCoolingDown,
+                        ProbeError::RateLimited
+                        | ProbeError::TargetCoolingDown
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
                     ) => {}
                 }
             }
@@ -5138,6 +5216,36 @@ pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body
 }
 
 #[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+    max_latency_ms: f64,
+    minimum_body_bytes: usize,
+    minimum_successful_targets: usize,
+) -> Result<ValidationObservationResult, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    validate_candidates_targets_inner_with_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_minimum_body_bytes(minimum_body_bytes)
+            .with_ordered_target_pool(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn validate_candidates_with_targets_once_with_sustained_stream(
     binary: &str,
     candidates: &[String],
@@ -5199,6 +5307,38 @@ pub async fn validate_candidates_with_target_pool_once_with_sustained_stream(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn validate_candidates_with_target_pool_once_with_sustained_stream_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+    max_latency_ms: f64,
+    segments: usize,
+    minimum_body_bytes: usize,
+    max_idle_gap: Duration,
+    minimum_successful_targets: usize,
+) -> Result<ValidationObservationResult, String> {
+    if minimum_successful_targets == 0 || minimum_successful_targets > targets.len() {
+        return Err("target-pool minimum must be between 1 and the number of targets".to_string());
+    }
+
+    validate_candidates_targets_inner_with_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        ValidationPolicy::new(max_latency_ms, 1, 1, minimum_successful_targets)
+            .with_sustained_stream(segments, minimum_body_bytes, max_idle_gap)
+            .with_target_pool(),
+    )
+    .await
+}
+
 pub async fn validate_candidates_with_targets_strict(
     binary: &str,
     candidates: &[String],
@@ -5208,6 +5348,31 @@ pub async fn validate_candidates_with_targets_strict(
     timeout_seconds: f64,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
     validate_candidates_targets_inner(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        ValidationPolicy::new(
+            MAX_LATENCY_MS,
+            STRICT_STABILITY_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+            STRICT_MIN_SUCCESSFUL_TARGETS,
+        ),
+    )
+    .await
+}
+
+pub async fn validate_candidates_with_targets_strict_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+) -> Result<ValidationObservationResult, String> {
+    validate_candidates_targets_inner_with_observations(
         binary,
         candidates,
         targets,
@@ -5273,6 +5438,28 @@ async fn validate_candidates_targets_inner(
     timeout_seconds: f64,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
+    Ok(validate_candidates_targets_inner_with_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        policy,
+    )
+    .await?
+    .verified)
+}
+
+async fn validate_candidates_targets_inner_with_observations(
+    binary: &str,
+    candidates: &[String],
+    targets: &[&str],
+    workers: usize,
+    batch_size: usize,
+    timeout_seconds: f64,
+    policy: ValidationPolicy,
+) -> Result<ValidationObservationResult, String> {
     let mut seen_targets = HashSet::new();
     let mut targets = targets
         .iter()
@@ -5310,7 +5497,7 @@ async fn validate_candidates_targets_inner(
             targets.len(),
             policy.min_successful_targets
         );
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let (parsed, mut rejected) = unique_parsed(candidates);
@@ -5344,16 +5531,16 @@ async fn validate_candidates_targets_inner(
     }
 
     if parsed.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let batch_size = adaptive_batch_size(batch_size, parsed.len(), workers);
     let total_batches = parsed.len().div_ceil(batch_size);
-    let mut metadata = HashMap::new();
+    let mut result = ValidationObservationResult::default();
     let mut xray_cache = XrayEndpointCache::new();
 
     for (index, batch) in parsed.chunks(batch_size).enumerate() {
-        let batch_metadata = check_batch_targets(
+        let batch_result = check_batch_targets(
             binary,
             batch,
             &targets,
@@ -5369,18 +5556,21 @@ async fn validate_candidates_targets_inner(
             index + 1,
             total_batches,
             batch.len(),
-            batch_metadata.len(),
+            batch_result.verified.len(),
             policy.min_successful_attempts,
             policy.stability_attempts,
             policy.min_successful_targets
         );
 
-        metadata.extend(batch_metadata);
+        result.verified.extend(batch_result.verified);
+        for (config, evidence) in batch_result.evidence {
+            result.evidence.entry(config).or_default().merge(evidence);
+        }
     }
 
     crate::emit_log_if!(!crate::compact_logs_enabled();
         "[INFO] [Xray] Complete | {}/{} Verified | Targets: {} | Requirement: {}/{} | Destinations: {}",
-        metadata.len(),
+        result.verified.len(),
         candidates.len(),
         targets.len(),
         policy.min_successful_attempts,
@@ -5388,7 +5578,7 @@ async fn validate_candidates_targets_inner(
         policy.min_successful_targets
     );
 
-    Ok(metadata)
+    Ok(result)
 }
 
 async fn check_batch_targets(
@@ -5399,13 +5589,14 @@ async fn check_batch_targets(
     timeout_seconds: f64,
     policy: ValidationPolicy,
     xray_cache: &mut XrayEndpointCache,
-) -> Result<HashMap<String, ProxyMetrics>, String> {
+) -> Result<ValidationObservationResult, String> {
     if entries.is_empty() || targets.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ValidationObservationResult::default());
     }
 
     let mut pending_batches = vec![entries.to_vec()];
     let mut combined = HashMap::new();
+    let mut evidence_map = HashMap::new();
     let mut core_failures = 0usize;
 
     while let Some(batch_entries) = pending_batches.pop() {
@@ -5525,7 +5716,7 @@ async fn check_batch_targets(
         }
 
         if policy.target_pool_mode {
-            let pooled =
+            let (pooled, pooled_evidence) =
                 validate_clients_with_target_pool(&clients, targets, workers, policy).await;
 
             let core_status = child.try_wait().ok().flatten();
@@ -5574,6 +5765,14 @@ async fn check_batch_targets(
                     combined.insert(batch_entries[index].0.clone(), metrics);
                 }
             }
+            for (index, evidence) in pooled_evidence.into_iter().enumerate() {
+                if evidence.attempts > 0 {
+                    evidence_map
+                        .entry(batch_entries[index].0.clone())
+                        .or_insert_with(CandidateProbeEvidence::default)
+                        .merge(evidence);
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
             let _ = fs::remove_dir_all(&work);
@@ -5584,6 +5783,7 @@ async fn check_batch_targets(
         let mut successes = vec![0usize; count];
         let mut attempts = vec![0usize; count];
         let mut late_streak = vec![0usize; count];
+        let mut candidate_evidence = vec![CandidateProbeEvidence::default(); count];
         let mut latencies = vec![Vec::<f64>::new(); count];
         let mut throughputs = vec![Vec::<f64>::new(); count];
         let mut active = (0..count).collect::<Vec<_>>();
@@ -5628,6 +5828,11 @@ async fn check_batch_targets(
 
             for (entry_index, result) in results {
                 attempts[entry_index] += 1;
+                record_probe_evidence(
+                    &mut candidate_evidence[entry_index],
+                    &result,
+                    policy.max_latency_ms,
+                );
                 match result {
                     Ok(sample) => {
                         successes[entry_index] += 1;
@@ -5639,9 +5844,10 @@ async fn check_batch_targets(
                         }
                     }
                     Err(
-                        ProbeError::Failed
-                        | ProbeError::RateLimited
-                        | ProbeError::TargetCoolingDown,
+                        ProbeError::RateLimited
+                        | ProbeError::TargetCoolingDown
+                        | ProbeError::TargetError
+                        | ProbeError::Ambiguous,
                     ) => late_streak[entry_index] = 0,
                 }
             }
@@ -5711,6 +5917,11 @@ async fn check_batch_targets(
 
                     for (entry_index, result) in results {
                         secondary_attempts[entry_index] += 1;
+                        record_probe_evidence(
+                            &mut candidate_evidence[entry_index],
+                            &result,
+                            policy.max_latency_ms,
+                        );
                         if let Ok(sample) = result {
                             if sample.latency_ms <= policy.max_latency_ms {
                                 secondary_successes[entry_index] += 1;
@@ -5771,6 +5982,23 @@ async fn check_batch_targets(
             }
         }
 
+        if child.try_wait().ok().flatten().is_some() {
+            for evidence in &mut candidate_evidence {
+                if evidence.attempts > 0 {
+                    evidence.ambiguous_errors = evidence.ambiguous_errors.saturating_add(1);
+                }
+            }
+        }
+
+        for (index, evidence) in candidate_evidence.into_iter().enumerate() {
+            if evidence.attempts > 0 {
+                evidence_map
+                    .entry(batch_entries[index].0.clone())
+                    .or_insert_with(CandidateProbeEvidence::default)
+                    .merge(evidence);
+            }
+        }
+
         for index in 0..count {
             let target_count =
                 usize::from(successes[index] > 0) + usize::from(secondary_success[index]);
@@ -5820,7 +6048,10 @@ async fn check_batch_targets(
         let _ = fs::remove_dir_all(&work);
     }
 
-    Ok(combined)
+    Ok(ValidationObservationResult {
+        verified: combined,
+        evidence: evidence_map,
+    })
 }
 
 async fn validate_candidates_inner(
@@ -5930,6 +6161,117 @@ pub fn write_metadata(path: &str, metadata: &HashMap<String, ProxyMetrics>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_probe_evidence_separates_measured_candidate_target_and_ambiguous_errors() {
+        let mut candidate_failure = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut candidate_failure,
+            &Ok(ProbeSample {
+                latency_ms: 1_500.0,
+                bytes: 1_024,
+            }),
+            1_000.0,
+        );
+        assert_eq!(candidate_failure.attempts, 1);
+        assert_eq!(candidate_failure.candidate_failures, 1);
+        assert_eq!(candidate_failure.target_errors, 0);
+        assert_eq!(candidate_failure.ambiguous_errors, 0);
+        assert!(candidate_failure.is_definite_failure());
+
+        let mut non_candidate_errors = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::RateLimited),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::TargetCoolingDown),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::TargetError),
+            1_000.0,
+        );
+        record_probe_evidence(
+            &mut non_candidate_errors,
+            &Err(ProbeError::Ambiguous),
+            1_000.0,
+        );
+        assert_eq!(non_candidate_errors.attempts, 4);
+        assert_eq!(non_candidate_errors.candidate_failures, 0);
+        assert_eq!(non_candidate_errors.target_errors, 3);
+        assert_eq!(non_candidate_errors.ambiguous_errors, 1);
+        assert!(!non_candidate_errors.is_definite_failure());
+
+        let mut passing = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut passing,
+            &Ok(ProbeSample {
+                latency_ms: 20.0,
+                bytes: 1_024,
+            }),
+            1_000.0,
+        );
+        assert_eq!(passing.candidate_successes, 1);
+        assert!(!passing.is_definite_failure());
+
+        candidate_failure.merge(non_candidate_errors);
+        assert!(!candidate_failure.is_definite_failure());
+        assert_eq!(candidate_failure.attempts, 5);
+        assert_eq!(candidate_failure.ambiguous_errors, 1);
+    }
+
+    #[test]
+    fn candidate_probe_evidence_rejects_ambiguous_or_mixed_outcomes() {
+        assert!(CandidateProbeEvidence {
+            attempts: 2,
+            candidate_successes: 0,
+            candidate_failures: 2,
+            target_errors: 0,
+            ambiguous_errors: 0,
+        }
+        .is_definite_failure());
+
+        assert!(!CandidateProbeEvidence {
+            attempts: 2,
+            candidate_successes: 1,
+            candidate_failures: 1,
+            target_errors: 0,
+            ambiguous_errors: 0,
+        }
+        .is_definite_failure());
+
+        assert!(!CandidateProbeEvidence {
+            attempts: 2,
+            candidate_successes: 0,
+            candidate_failures: 1,
+            target_errors: 1,
+            ambiguous_errors: 0,
+        }
+        .is_definite_failure());
+
+        assert!(!CandidateProbeEvidence {
+            attempts: 1,
+            candidate_successes: 0,
+            candidate_failures: 1,
+            target_errors: 0,
+            ambiguous_errors: 1,
+        }
+        .is_definite_failure());
+
+        assert!(!CandidateProbeEvidence {
+            attempts: 0,
+            candidate_successes: 0,
+            candidate_failures: 0,
+            target_errors: 0,
+            ambiguous_errors: 0,
+        }
+        .is_definite_failure());
+    }
+
     use base64::engine::general_purpose::STANDARD;
     use reqwest::header::{HeaderMap, HeaderValue};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
