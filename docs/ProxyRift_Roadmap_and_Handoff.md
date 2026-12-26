@@ -3171,3 +3171,49 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - PR #396 is a bounded shadow-evidence capture change, not a Phase 4 acceptance or production activation change. Phase 5 remains blocked on formal Phase 4 acceptance, and the all-phases deployment freeze remains **ACTIVE**.
 - Do not merge PR #396 or promote ML V2 based solely on green CI. Preserve the normal review and explicit promotion decision.
 - The canonical roadmap/handoff remains maintained **only on `test`**. This section is a documentation-only checkpoint; no implementation or production subscription file is changed on `test`, `main`, or any other branch by this handoff update.
+
+
+### 14.57 Phase 4 ML shadow evidence sampling — PR #396 merged (2026-12-26)
+
+#### Merge confirmation
+
+- Pull request [#396 — feat: expand ML V2 shadow evidence sampling](https://github.com/rekt0ro/ProxyRift/pull/396) was merged on 2026-12-26 at **12:10:39 UTC**.
+- Verified merge commit: `13404c8a2414c318744183b1ecfdc5e8c3a21945`. GitHub reports `verification.verified=true`, reason `valid`; the `main` branch points to this exact commit at this checkpoint.
+- Final PR head: `0e4eadf6cfc68addbe182443f71f12e87ad056e5`, GPG-verified. The feature branch `ml-v2-shadow-evidence-budget` was deleted after merge.
+- PR #396 merged two commits and one changed file (`src/bin/polish_light.rs`), with 58 additions and 6 deletions. The prior §14.56 remains as the pre-merge checkpoint; this section supersedes its OPEN / UNMERGED state and pending-CodeQL note.
+
+#### Merged implementation
+
+- StrictValidation's bounded direct-observation sample budget increased from 32 to **64 candidates per Update Configs run**.
+- Delayed Stability reconnect follow-up sampling increased from 24 to **48 candidates per run**.
+- StrictValidation and delayed Stability now log eligible, selected, and configured-budget counts. Regression tests cover the budgets, sample caps, uniqueness, and deterministic fixed-seed selection.
+- The change does not alter negative-label eligibility, target-health requirements, DirectProbe provenance, unknown/target-unavailable exclusions, candidate/source/target/endpoint/run partitioning, label maturity, calibration/test minimums, or model acceptance criteria.
+
+#### Exact-head validation and security
+
+- CI run #3232 (`51943903651`) completed successfully on the exact final PR head. Rust formatting, all configured Rust test targets, Clippy, whitespace validation, Python/Ruby checks, shell and workflow/action validation, Observation V2 runtime wiring, policy checks, Light validation/state-publishing checks, and sing-box/Mihomo export checks passed. The main Rust test target reported **107 passed, 0 failed**.
+- CodeQL run #413 (`51943903659`) completed successfully on the same head across **Rust, Python, Ruby, and GitHub Actions**.
+- Commit-signing run #1085 (`51943898426`) completed successfully; GitHub reports the final PR head as GPG-verified.
+- Merge commit `13404c8a2414c318744183b1ecfdc5e8c3a21945` is also GPG-verified. The main branch points to that commit at this checkpoint.
+
+#### Production observation and acceptance boundary
+
+- The larger sample budgets are now present on `main`, but a code merge alone does not demonstrate that the production observation archive has accumulated enough representative evidence. Inspect the next comparable production Update Configs runs for the new eligible/selected/budget logs and then evaluate the resulting Observation V2 reports.
+- Measure whether the expanded collection produces representative candidate-specific negative labels and independently held-out Stability train/calibration/test rows. Missing or immature follow-ups must remain unlabelled; skipped runs, unavailable targets, and ambiguous evidence must not be converted into negative labels.
+- ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**. It has no production ranking, eligibility, selection, validation, quota, or publication influence. Production SpeedRanking remains its separate active track.
+- Phase 5 remains blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains **ACTIVE**. PR #396 does not authorize model promotion or a production rollout.
+
+#### Five-workstream status after merge
+
+| Workstream | State after PR #396 | Next action |
+|---|---|---|
+| 1. ML Intelligence V2 activation | **IN PROGRESS / SHADOW ONLY / NOT ACCEPTED**. Evidence sampling capacity increased; formal Phase 4 gates remain unsatisfied. | Inspect repeated comparable post-merge runs; evaluate negative-label yield, independent partitions, mature Stability coverage, calibration/test quality, and all formal Phase 4 checks. |
+| 2. Production ML improvement | **ACTIVE, separate from V2**. Native Rust SpeedRanking remains the production ranking model. | Continue independent holdout lift/MAE, coverage, drift, fallback, and quality evaluation. |
+| 3. Performance optimization | **IN PROGRESS; no runtime optimization claim in this tranche**. | Profile repeated comparable runs without weakening validation, diversity, data quality, or publication safety. |
+| 4. GitHub-only infrastructure | **PERMANENT CONSTRAINT; unchanged**. | cron-job.org remains the permanent production Update Configs scheduler/dispatcher and triggers GitHub Actions via `workflow_dispatch` only. Do not migrate that cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML, processing, and CI remain on GitHub-hosted runners; durable state remains GitHub-native. |
+| 5. CI, security, and maintenance | **CONTINUOUS**. Exact-head CI, CodeQL, feature-head signing, and merge-commit signature all verified for this tranche. | Continue exact-SHA validation and dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
+
+#### Handoff ownership
+
+- The canonical roadmap/handoff remains maintained **only on `test`**. This section is a documentation-only record of the completed merge; implementation remains on `main`.
+- Phase 4 is not accepted by this merge. Preserve all remaining formal Phase 4 gates, Phase 5 dependency, and the active deployment freeze.
