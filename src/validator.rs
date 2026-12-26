@@ -1763,7 +1763,7 @@ fn stream_settings(url: &Url, host: &str) -> Result<Value, String> {
         if !sid.is_empty() {
             reality["shortId"] = json!(sid);
         }
-        if !spx.is_empty() {
+        if spx.starts_with('/') {
             reality["spiderX"] = json!(spx);
         }
         let ech = first_query(url, &["ech"], Some("")).replace(' ', "+");
@@ -7042,6 +7042,24 @@ mod tests {
             .expect("blank security should use Trojan's TLS default");
 
         assert_eq!(config["streamSettings"]["security"], "tls");
+    }
+
+    #[test]
+    fn ignores_reality_spider_x_values_without_leading_slash() {
+        let invalid = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=raw&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=%3Fed%3D2048";
+        let parsed = parse_config(invalid).expect("REALITY should use its default SpiderX path");
+
+        assert_eq!(
+            parsed["streamSettings"]["realitySettings"].get("spiderX"),
+            None
+        );
+
+        let valid = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=raw&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&spx=%2Fcustom";
+        let parsed = parse_config(valid).expect("absolute SpiderX path should be preserved");
+        assert_eq!(
+            parsed["streamSettings"]["realitySettings"]["spiderX"],
+            "/custom"
+        );
     }
 
     #[test]
