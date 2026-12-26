@@ -1469,16 +1469,36 @@ fn normalize_xhttp_extra(value: Value) -> Value {
                     } else {
                         None
                     };
-                    let value = match placement {
-                        Some(placement)
-                            if matches!(
-                                placement.as_str(),
-                                "path" | "cookie" | "header" | "query"
-                            ) =>
-                        {
-                            Value::String(placement)
+                    let boolean = if key.eq_ignore_ascii_case("xPaddingObfsMode")
+                        || key.eq_ignore_ascii_case("noGRPCHeader")
+                        || key.eq_ignore_ascii_case("noSSEHeader")
+                    {
+                        value.as_str().and_then(|value| {
+                            if value.eq_ignore_ascii_case("true") {
+                                Some(true)
+                            } else if value.eq_ignore_ascii_case("false") {
+                                Some(false)
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let value = if let Some(boolean) = boolean {
+                        Value::Bool(boolean)
+                    } else {
+                        match placement {
+                            Some(placement)
+                                if matches!(
+                                    placement.as_str(),
+                                    "path" | "cookie" | "header" | "query"
+                                ) =>
+                            {
+                                Value::String(placement)
+                            }
+                            _ => normalize_xhttp_extra(value),
                         }
-                        _ => normalize_xhttp_extra(value),
                     };
                     (key, value)
                 })
@@ -7026,7 +7046,7 @@ mod tests {
 
     #[test]
     fn normalizes_whitespace_in_xhttp_session_placements() {
-        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=xhttp&extra=%7B%22sessionIDPlacement%22%3A%22quer%20y%22%2C%22seqPlacement%22%3A%22he%20ader%22%7D";
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=xhttp&extra=%7B%22sessionIDPlacement%22%3A%22quer%20y%22%2C%22seqPlacement%22%3A%22he%20ader%22%2C%22xPaddingObfsMode%22%3A%22true%22%2C%22noGRPCHeader%22%3A%22false%22%7D";
         let parsed = parse_config(config).expect("XHTTP extra should parse");
 
         assert_eq!(
@@ -7036,6 +7056,14 @@ mod tests {
         assert_eq!(
             parsed["streamSettings"]["xhttpSettings"]["extra"]["seqPlacement"],
             "header"
+        );
+        assert_eq!(
+            parsed["streamSettings"]["xhttpSettings"]["extra"]["xPaddingObfsMode"],
+            true
+        );
+        assert_eq!(
+            parsed["streamSettings"]["xhttpSettings"]["extra"]["noGRPCHeader"],
+            false
         );
     }
 
