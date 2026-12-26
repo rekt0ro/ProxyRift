@@ -16,7 +16,8 @@ abort "CI must run the Rust 2024 migration audit across all targets" unless
 abort "CI must install the pinned cargo-unmaintained release with its lockfile" unless
   install &&
     install["env"] == { "CARGO_INSTALL_ROOT" => "${{ runner.temp }}/cargo-tools" } &&
-    install["run"].include?("cargo install --locked --version 2.1.0 cargo-unmaintained") &&
+    install["env"] == { "CARGO_INSTALL_ROOT" => "${{ runner.temp }}/cargo-tools", "RUST_TOOLCHAIN_VERSION" => "${{ steps.rust-toolchain.outputs.version }}" } &&
+    install["run"].include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
     install["run"].include?('echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"')
 
 abort "The unmaintained dependency scan must use the read-only workflow token via a temporary file" unless

@@ -135,8 +135,9 @@ jobs:
       - name: Install cargo-unmaintained
         env:
           CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
+          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         run: |
-          cargo install --locked --version 2.1.0 cargo-unmaintained
+          cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
 
       - name: Report unmaintained Cargo dependencies
@@ -285,12 +286,12 @@ jobs:
       - name: Test Light learning-state-only publishing
         run: bash scripts/update/test_publish_light_state.sh
 
-      - name: Audit Rust 2024 edition migration
+      - name: Refresh pinned async dependency
         shell: bash
         run: |
           set -euo pipefail
-          cargo fix --edition --all-targets --allow-dirty --allow-staged
-          git diff -- Cargo.toml src
+          cargo update -p pin-project-lite --precise 0.2.19
+          git diff --unified=5 -- Cargo.lock
 
       - name: Format check
         run: cargo fmt --all -- --check
