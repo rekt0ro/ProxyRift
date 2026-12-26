@@ -101,7 +101,7 @@ const MAX_CANDIDATE_LEDGER_ENTRIES: usize = 10_000;
 const HISTORICAL_LIGHT_COHORTS: usize = 7;
 const FRESH_FAMILY_TARGET_PERCENT: usize = 70;
 const MAX_OBSERVATION_CANDIDATES: usize = 1_000;
-const STRICT_OBSERVATION_BUDGET: usize = 64;
+const STRICT_OBSERVATION_BUDGET: usize = 256;
 const STABILITY_FOLLOWUP_BUDGET: usize = 48;
 const STABILITY_FOLLOWUP_MIN_AGE_SECS: u64 = 25 * 60;
 const STABILITY_FOLLOWUP_MAX_AGE_SECS: u64 = 24 * 60 * 60;
@@ -3980,6 +3980,28 @@ fn target_identity_for_observation(
     })
 }
 
+fn strict_target_profile(metrics: Option<&ProxyMetrics>) -> TargetProfile {
+    let Some(metrics) = metrics else {
+        return TargetProfile::None;
+    };
+    let primary_succeeded = metrics
+        .successful_targets
+        .iter()
+        .any(|target| target == PRIMARY_TARGET);
+    let fallback_succeeded = metrics
+        .successful_targets
+        .iter()
+        .any(|target| target == GOOGLE_GENERATE_204_TARGET);
+
+    if primary_succeeded {
+        TargetProfile::HttpHandshakePrimary
+    } else if fallback_succeeded {
+        TargetProfile::HttpHandshakeFallback
+    } else {
+        TargetProfile::None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_light_observation_record(
     store: &ObservationStore,
@@ -4624,7 +4646,7 @@ async fn persist_light_observation_v2(
             run_id,
             observed_at,
             ObservationStage::StrictValidation,
-            TargetProfile::None,
+            strict_target_profile(strict_metrics),
             Some(ProbeProfile::HttpHandshake204),
             group.contains(strict_tested),
             group.contains(strict_failed),
@@ -7472,11 +7494,11 @@ mod tests {
 #[cfg(test)]
 mod phase4_observation_capture_tests {
     use super::{
-        ProxyMetrics, STABILITY_FOLLOWUP_BUDGET, STRICT_OBSERVATION_BUDGET,
-        append_observation_run_id_suffix, build_light_observation_candidate_groups,
-        create_light_observation_record, create_light_publication_record,
-        light_observation_decision, select_observation_sample,
-        stability_followup_candidates_by_age, workflow_run_group_id,
+        GOOGLE_GENERATE_204_TARGET, PRIMARY_TARGET, ProxyMetrics, STABILITY_FOLLOWUP_BUDGET,
+        STRICT_OBSERVATION_BUDGET, append_observation_run_id_suffix,
+        build_light_observation_candidate_groups, create_light_observation_record,
+        create_light_publication_record, light_observation_decision, select_observation_sample,
+        stability_followup_candidates_by_age, strict_target_profile, workflow_run_group_id,
     };
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
@@ -7546,6 +7568,45 @@ mod phase4_observation_capture_tests {
         assert_eq!(decision.outcome, ObservationOutcome::Unknown);
         assert_eq!(decision.failure_category, Some(FailureCategory::Unknown));
         assert_eq!(decision.evidence_kind, Some(EvidenceKind::DirectProbe));
+    }
+
+    #[test]
+    fn strict_shadow_target_profiles_follow_verified_destinations() {
+        let metrics = |successful_targets: Vec<String>| {
+            let count = successful_targets.len();
+            ProxyMetrics {
+                successes: count,
+                attempts: count,
+                median_ms: 10.0,
+                min_ms: 10.0,
+                jitter_ms: 0.0,
+                throughput_kbps: 0.0,
+                bytes_transferred: 0,
+                successful_targets,
+            }
+        };
+        let primary = metrics(vec![PRIMARY_TARGET.to_string()]);
+        let fallback = metrics(vec![GOOGLE_GENERATE_204_TARGET.to_string()]);
+        let both = metrics(vec![
+            PRIMARY_TARGET.to_string(),
+            GOOGLE_GENERATE_204_TARGET.to_string(),
+        ]);
+        let empty = metrics(Vec::new());
+
+        assert_eq!(
+            strict_target_profile(Some(&primary)),
+            TargetProfile::HttpHandshakePrimary
+        );
+        assert_eq!(
+            strict_target_profile(Some(&fallback)),
+            TargetProfile::HttpHandshakeFallback
+        );
+        assert_eq!(
+            strict_target_profile(Some(&both)),
+            TargetProfile::HttpHandshakePrimary
+        );
+        assert_eq!(strict_target_profile(Some(&empty)), TargetProfile::None);
+        assert_eq!(strict_target_profile(None), TargetProfile::None);
     }
 
     #[test]
@@ -7628,7 +7689,7 @@ mod phase4_observation_capture_tests {
 
     #[test]
     fn shadow_observation_samples_respect_budgets_and_are_reproducible() {
-        assert_eq!(STRICT_OBSERVATION_BUDGET, 64);
+        assert_eq!(STRICT_OBSERVATION_BUDGET, 256);
         assert_eq!(STABILITY_FOLLOWUP_BUDGET, 48);
 
         let candidates = (0..256)
