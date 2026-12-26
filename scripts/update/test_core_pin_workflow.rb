@@ -7,7 +7,7 @@ require "open3"
 require "yaml"
 
 def action_ref?(entry, action)
-  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@v\d+(?:\.\d+){0,2}\z/)
+  entry["uses"].to_s.match?(/\A#{Regexp.escape(action)}@[0-9a-f]{40}\z/)
 end
 
 workflow_path = ".github/workflows/update-core-pins.yml"

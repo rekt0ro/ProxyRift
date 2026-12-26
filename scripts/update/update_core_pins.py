@@ -28,7 +28,13 @@ PYTHON_DOWNLOADS_URL = "https://www.python.org/downloads/"
 PYTHON_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
 RUBY_SETUP_MANIFEST_URL = "https://raw.githubusercontent.com/ruby/setup-ruby/master/ruby-builder-versions.json"
 ACTION_USES_LINE_PATTERN = re.compile(r"(?m)^(?P<prefix>[ \t]*(?:-[ \t]*)?uses:[ \t]*)(?P<reference>[^\s#]+)(?P<suffix>[ \t]*(?:#.*)?)$")
-ACTION_REFERENCE_PATTERN = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@(?P<version>v[0-9]+(?:\.[0-9]+){0,2})\Z")
+ACTION_REFERENCE_PATTERN = re.compile(
+    r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@"
+    r"(?:(?P<version>v[0-9]+(?:\.[0-9]+){0,2})|(?P<sha>[0-9a-f]{40}))\Z"
+)
+ACTION_VERSION_COMMENT_PATTERN = re.compile(
+    r"[ \t]*#[ \t]*(?P<version>v[0-9]+\.[0-9]+\.[0-9]+)(?:[ \t].*)?\Z"
+)
 
 
 class PythonReleasePageParser(HTMLParser):
@@ -357,49 +363,133 @@ def fetch_release(repository, token):
 
 
 
-def parse_action_reference(reference):
+def fetch_github_json(url, token, description):
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ProxyRift",
+        },
+    )
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                payload = json.load(response)
+            if not isinstance(payload, dict):
+                raise ValueError(f"GitHub returned an invalid document for {description}")
+            return payload
+        except HTTPError as error:
+            if error.code not in (403, 429) and 400 <= error.code < 500:
+                raise RuntimeError(
+                    f"GitHub API returned HTTP {error.code} while resolving {description}"
+                ) from error
+            cause = error
+        except (URLError, TimeoutError, json.JSONDecodeError, ValueError) as error:
+            cause = error
+
+        if attempt == MAX_ATTEMPTS:
+            raise RuntimeError(
+                f"Unable to resolve {description} after {MAX_ATTEMPTS} attempts: {cause}"
+            ) from cause
+        print(
+            f"[WARN] GitHub API lookup for {description} failed on attempt "
+            f"{attempt}/{MAX_ATTEMPTS}: {cause}; retrying.",
+            file=sys.stderr,
+        )
+        time.sleep(RETRY_DELAY_SECONDS)
+
+    raise AssertionError("Retry loop exited unexpectedly")
+
+
+def fetch_action_tag_commit_sha(repository, tag, token):
+    reference_url = f"https://api.github.com/repos/{repository}/git/ref/tags/{tag}"
+    reference = fetch_github_json(reference_url, token, f"{repository} tag {tag}")
+    target = reference.get("object")
+
+    for _ in range(5):
+        if not isinstance(target, dict):
+            raise ValueError(f"GitHub returned an invalid tag target for {repository} {tag}")
+        target_sha = target.get("sha")
+        if not isinstance(target_sha, str) or re.fullmatch(r"[0-9a-f]{40}", target_sha) is None:
+            raise ValueError(f"GitHub returned an invalid object SHA for {repository} {tag}")
+        target_type = target.get("type")
+        if target_type == "commit":
+            return target_sha
+        if target_type != "tag":
+            raise ValueError(f"Unsupported Git object type for {repository} {tag}: {target_type!r}")
+        tag_url = f"https://api.github.com/repos/{repository}/git/tags/{target_sha}"
+        tag_object = fetch_github_json(tag_url, token, f"{repository} annotated tag {tag}")
+        target = tag_object.get("object")
+
+    raise ValueError(f"GitHub tag {repository} {tag} has too many nested annotated tags")
+
+def parse_action_reference(reference, suffix=""):
     match = ACTION_REFERENCE_PATTERN.fullmatch(reference)
     if match is None:
         return None
     action = match.group("action")
+    sha = match.group("sha")
+    version = match.group("version")
+    if sha is not None:
+        version_match = ACTION_VERSION_COMMENT_PATTERN.fullmatch(suffix)
+        if version_match is None:
+            raise ValueError(
+                f"SHA-pinned GitHub Action {action} in a composite action must include "
+                "a stable # vX.Y.Z release comment"
+            )
+        version = version_match.group("version")
     repository = "/".join(action.split("/")[:2])
     return {
         "action": action,
         "repository": repository,
-        "version": match.group("version"),
+        "version": version,
+        "sha": sha,
     }
 
 
 def action_references(content, path):
     references = {}
     for match in ACTION_USES_LINE_PATTERN.finditer(content):
-        parsed = parse_action_reference(match.group("reference"))
+        parsed = parse_action_reference(match.group("reference"), match.group("suffix"))
         if parsed is None:
             continue
         previous = references.get(parsed["action"])
-        if previous is not None and previous["version"] != parsed["version"]:
+        if previous is not None and (
+            previous["version"] != parsed["version"] or previous["sha"] != parsed["sha"]
+        ):
             raise ValueError(
-                f"Conflicting versions for {parsed['action']} in {path}: "
-                f"{previous['version']} and {parsed['version']}"
+                f"Conflicting pins for {parsed['action']} in {path}: "
+                f"{previous['version']} ({previous['sha']}) and "
+                f"{parsed['version']} ({parsed['sha']})"
             )
         references[parsed["action"]] = parsed
     return references
 
 
-def update_composite_action_references(content, release_versions, path):
+def update_composite_action_references(content, release_pins, path):
     def replace_reference(match):
-        parsed = parse_action_reference(match.group("reference"))
+        parsed = parse_action_reference(match.group("reference"), match.group("suffix"))
         if parsed is None:
             return match.group(0)
-        latest_version = release_versions.get(parsed["repository"])
-        if latest_version is None:
+        latest_pin = release_pins.get(parsed["repository"])
+        if not isinstance(latest_pin, dict):
             raise ValueError(
-                f"Missing latest stable release for {parsed['repository']} in {path}"
+                f"Missing latest stable immutable release pin for {parsed['repository']} in {path}"
             )
-        return (
-            f"{match.group('prefix')}{parsed['action']}@{latest_version}"
-            f"{match.group('suffix')}"
-        )
+        latest_version = latest_pin.get("version")
+        latest_sha = latest_pin.get("sha")
+        if not isinstance(latest_version, str) or VERSION_PATTERN.fullmatch(latest_version) is None:
+            raise ValueError(
+                f"Invalid latest stable release for {parsed['repository']} in {path}"
+            )
+        if not isinstance(latest_sha, str) or re.fullmatch(r"[0-9a-f]{40}", latest_sha) is None:
+            raise ValueError(
+                f"Invalid immutable commit SHA for {parsed['repository']} in {path}"
+            )
+        return f"{match.group('prefix')}{parsed['action']}@{latest_sha} # {latest_version}"
 
     return ACTION_USES_LINE_PATTERN.sub(replace_reference, content)
 
@@ -776,30 +866,43 @@ def main():
         repository: fetch_release(repository, token)
         for repository in action_repositories
     }
-    action_release_versions = {
-        repository: f"v{stable_version(release, f'GitHub Action {repository}')}"
-        for repository, release in action_releases.items()
-    }
+    action_release_pins = {}
+    for repository, release in action_releases.items():
+        tag = release.get("tag_name")
+        version = f"v{stable_version(release, f'GitHub Action {repository}')}"
+        if tag != version:
+            raise ValueError(
+                f"Unexpected GitHub Action release tag for {repository}: {tag!r}"
+            )
+        action_release_pins[repository] = {
+            "version": version,
+            "sha": fetch_action_tag_commit_sha(repository, tag, token),
+        }
     action_contents = {}
     action_changes_by_reference = {}
     for path, source in action_sources.items():
         current_source = action_content if path == action_path else source
         updated = update_composite_action_references(
             current_source,
-            action_release_versions,
+            action_release_pins,
             path,
         )
         action_contents[path] = updated
         previous_references = action_references(source, path)
         updated_references = action_references(updated, path)
         for action, previous in previous_references.items():
-            current = updated_references[action]["version"]
-            if current != previous["version"]:
+            current = updated_references[action]
+            if (
+                current["version"] != previous["version"]
+                or current["sha"] != previous["sha"]
+            ):
                 action_changes_by_reference[action] = {
                     "action": action,
                     "repository": previous["repository"],
                     "previous": previous["version"],
-                    "current": current,
+                    "current": current["version"],
+                    "previous_sha": previous["sha"],
+                    "current_sha": current["sha"],
                 }
     action_changes = sorted(
         action_changes_by_reference.values(),
