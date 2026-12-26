@@ -29,7 +29,7 @@ These constraints apply to every phase unless the user explicitly changes them:
 8. Connectivity, speed, stability, privacy, anonymity, and trustworthiness are different properties. Do not infer the latter three from a successful connection test.
 9. Do not claim that a proxy works from a country or ISP without measurements from that region or ISP profile.
 10. Keep every implementation, engine, model, validation-policy, selection-policy, and workflow change on `test` through the individually verified completion of **every phase: Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8**. Do not promote or deploy any of this work to `main`, and do not run the production Update Configs workflow against code from `test`, until all nine phase gates have independently passed and the final Phase 8 report has been recorded. Existing scheduled refreshes on `main` may continue using the already-deployed `main` implementation; their subscription/state-only commits are routine production snapshots, not promotion of `test` code. After all phase gates pass, promote only reviewed implementation changes through the protected-main process, preserve production-generated `subscriptions/*` state, exclude this handoff file, verify CI on the exact promoted SHA, and only then run/allow production Update Configs on `main` with that code. Never bypass branch protection. No PR, merge, or auto-merge is to be created before the full gate; use the approved protected-main release path after the gate.
-11. Every roadmap runtime, scheduler, compute job, data store, and evidence pipeline must use GitHub-hosted Actions runners and GitHub-native repository/Actions/artifact capabilities only. Do not introduce VPS, self-hosted runners, local machines, external databases/object storage, externally hosted intake services, or remote probe operators. If a capability cannot be delivered correctly inside this boundary, cancel that capability instead of retaining it as a future dependency.
+11. Keep cron-job.org as the permanent external scheduler/dispatcher for the existing production Update Configs cadence. It must continue to invoke the GitHub Actions workflow through workflow_dispatch; do not migrate that cadence to GitHub Actions schedule or move application execution into cron-job.org. All ProxyRift runtime, builds, proxy collection, validation, data processing, ML training/inference, and CI workloads must execute exclusively on GitHub-hosted Actions runners. Persist durable state and evidence only through GitHub-native repository, Actions artifact, cache, and API capabilities. Do not introduce VPS, self-hosted runners, local execution, external compute/GPU, external databases or object storage, externally hosted intake services, or remote probe operators. Public source and validation-target network requests required by ProxyRift remain allowed; they do not authorize external compute or storage. Cancel any capability that cannot be delivered correctly within these boundaries.
 
 ## 3. Global engineering principles
 
@@ -2875,3 +2875,128 @@ The ML report is schema 3, model ml-intelligence-v2.5.0, feature schema 3, and s
 - PR #393's production purpose is verified by #2399–#2401: successful historical snapshots are merged, cancelled attempts are excluded, and delayed cross-run Reconnect evidence is now being generated.
 - No further Observation V2 restore or Light stage-capture defect was observed in these six runs. Continue normal production Update Configs runs to accumulate evidence, but do not use run count or total record count as an acceptance proxy. Phase 4 requires representative negative labels, independent candidate/source/run partitions, calibration/test evidence, sufficient Stability outcomes, runner-vantage coverage where claimed, and the remaining formal acceptance checks.
 - No source code, workflow, threshold, model policy, or publication behavior was changed as part of this checkpoint; this section is a documentation-only record on `test`.
+
+
+
+### 14.52 Five-workstream execution roadmap — 2026-12-26
+
+#### Scope and relationship to the formal phase map
+
+- This five-workstream roadmap is the execution and prioritization layer requested for the next stage of ProxyRift. It does not replace, renumber, merge, or weaken the formal Phase 0–8 plan in Section 4. The formal phase dependencies, individual acceptance gates, and all-phases deployment freeze remain authoritative.
+- Workstreams may overlap when their dependencies permit. Workstream 4 is a permanent infrastructure invariant, not a one-time migration project. Workstream 5 is continuous maintenance across all other workstreams.
+- All implementation and validation changes continue on the designated development branch under the existing branch rules. This roadmap/handoff remains test-only. Production Phase 4 evidence must continue to come from normal Update Configs runs on main; test-branch runs are not substitutes for production evidence.
+- No item in this roadmap authorizes promotion, deployment, a production workflow change, a new external service, or weakening of a model/data acceptance gate. The production deployment freeze remains active until the formal phase requirements are independently satisfied.
+
+#### Current verified production baseline — Update Configs #2413
+
+- Run #2413 (51928482099) completed successfully on main at source SHA 690a00a808559f8b847de21f733833b765f11d7e on 2026-12-26. It published 2,000 All configs and 101 Light configs; all 101 Light outputs passed the published sing-box 10 MiB validation checks.
+- Time to publication was 29m 56s, compared with 36m 02s in #2412: 6m 06s (16.9%) lower in this observed run-to-run comparison. Collection/transport took 11m 41s versus 12m 38s; Light validation took 16m 09s versus 21m 01s. These are observed timings, not proof that a particular code change caused the difference. Use comparable repeated runs before attributing or accepting an optimization.
+- Production SpeedRanking remained active. The native Rust Ridge Regression model trained on 12,809 recent speed measurements, scored 6,096 of 6,096 candidates, and used a chronological split of 9,614 training rows and 746 holdout rows. Holdout MAE was 0.559 versus a 0.589 baseline (5.2% lower), with 1.28x top-20% holdout speed lift. This is evidence for the existing production SpeedRanking track only; it is not evidence that ML Intelligence V2 has been accepted.
+- The ML Intelligence V2 report loaded 210,202 Observation V2 records, including 68,437 direct-probe records. It remained shadow_only, with overall acceptance not_accepted_requires_representative_live_evidence.
+- Current task readiness: Connectivity was shadow_ready with 6,287 accepted samples (6,126 positive and 161 negative) and non-empty train/calibration/test partitions. Strict Usability was not_ready with 104 positive and zero negative samples. Sustained Transfer was not_ready with 3,141 positive and zero negative samples. Throughput, median-latency, and jitter regressors were shadow_ready (3/3), but still shadow-only. Stability had 235 accepted pairs but only 94 training rows and zero calibration/test rows. Runner-vantage coverage had zero opt-in records; the regional model remained deferred. No task-level shadow_ready label overrides the overall Phase 4 acceptance gate.
+
+#### Workstream 1 — ML Intelligence V2 activation
+
+**Priority:** Highest. **Status:** In progress; shadow-only; not accepted.
+
+**Objective:** Complete the evidence, evaluation, and policy requirements for ML Intelligence V2 without allowing an unaccepted model to influence production behavior.
+
+**Tasks:**
+1. Continue collecting signed, verified Observation V2 records from normal production runs. Preserve source, target, endpoint, candidate, workflow-run, and timestamp provenance needed for independent evaluation.
+2. Resolve the negative-label gaps for Strict Usability and Sustained Transfer using real direct-probe outcomes against healthy targets. Do not manufacture negatives from timeouts, missing stages, skipped work, target outages, measurement errors, Unknown, or NotTested.
+3. Continue delayed cross-run Stability follow-ups using the established same-candidate/same-source reconnect definition and time window. Accumulate independent calibration and test evidence; do not treat elapsed time alone or a not-tested follow-up as a Stability label.
+4. Keep candidate, source, target, endpoint, and workflow-run groups disjoint across training, calibration, and test partitions. Audit leakage and label maturity before changing features or model logic.
+5. Evaluate every classifier and regressor against appropriate simple and production baselines. Record calibration, holdout metrics, subgroup quality, coverage, uncertainty, sample counts, and failure reasons.
+6. Keep regional predictions deferred unless privacy-reviewed, source-provenanced GitHub-hosted runner-vantage evidence has adequate independent coverage. Never infer consumer country, ISP, ASN, or fixed/mobile network from a GitHub runner's location.
+7. Keep every V2 task in shadow mode and outside ranking, eligibility, validation, quotas, selection, and publication until the complete formal Phase 4 acceptance review passes. After acceptance, use a separately reviewed, reversible, task-by-task rollout with monitoring and rollback.
+
+**Acceptance gate:** Representative positive and negative direct-probe evidence; valid independent train/calibration/test partitions; mature delayed Stability outcomes; calibrated performance and measurable lift over matched baselines; acceptable subgroup and regression behavior; provenance and privacy review; and explicit formal Phase 4 policy acceptance. A large record count or a shadow_ready component alone is insufficient.
+
+#### Workstream 2 — Production ML improvement
+
+**Priority:** High. **Status:** Active production baseline; continuous improvement required.
+
+**Objective:** Improve the existing native Rust SpeedRanking model while keeping it distinct from ML Intelligence V2.
+
+**Tasks:**
+1. Preserve the native Rust Ridge Regression implementation and its neutral fallback. Do not reintroduce the retired native LightGBM runtime or add an ML framework without measured need.
+2. Maintain chronological, unseen-candidate holdout evaluation and compare model MAE and top-20% speed lift with the current temporal/median baseline.
+3. Monitor training-data freshness, candidate and timestamp diversity, feature-schema compatibility, score coverage, missing or invalid measurements, and model drift.
+4. Track performance across repeated production runs; distinguish normal variance from a sustained regression.
+5. Change features, training policy, acceptance thresholds, or scoring only when controlled evidence demonstrates an improvement without compromising candidate coverage or output quality.
+6. Preserve model reports and reproducible evaluation artifacts through GitHub Actions artifacts and the repository's existing reporting path.
+
+**Acceptance gate:** Reproducible improvement over the existing baseline across comparable holdouts and repeated runs; complete score coverage or an explicit safe fallback; no leakage; no regression in subscription quality, diversity, or publication safety; and a documented rollback path. Do not use SpeedRanking results as a substitute for ML Intelligence V2 acceptance.
+
+#### Workstream 3 — Performance optimization
+
+**Priority:** High. **Status:** Optimization backlog; the latest observed run is the baseline snapshot.
+
+**Objective:** Reduce end-to-end runner time and resource use without reducing validation strength, data quality, source/protocol diversity, or published-output safety.
+
+**Tasks:**
+1. Use the #2413 timing snapshot as a historical anchor, then refresh baselines across multiple comparable successful runs before attributing improvements.
+2. Prioritize collection/transport and Light validation, which together account for most of the measured runtime. Profile actual stage costs before changing implementation.
+3. Benchmark Tokio concurrency, worker scheduling, connection reuse, duplicate-probe avoidance, bounded retries, timeout behavior, and network-target health handling.
+4. Optimize Light candidate processing and validation only when the same quality, freshness, endpoint, family-diversity, and consumer-contract gates continue to pass.
+5. Review Rust build caching and GitHub-hosted runner setup, but do not spend effort optimizing compilation where measurements show it is not a material bottleneck.
+6. Record before/after runtime, throughput, memory, API use, tested-candidate coverage, validation outcomes, and published quality. Prefer repeated comparable measurements and revert changes that trade away correctness for speed.
+
+**Acceptance gate:** Measurable and repeatable reduction in runner time or resource use, with unchanged or improved validation accuracy, minimum publication viability, diversity, data integrity, and consumer compatibility. A faster run that skips work, weakens a gate, or reduces evidence quality is not an accepted optimization.
+
+#### Workstream 4 — GitHub-only infrastructure and execution
+
+**Priority:** High and permanent. **Status:** Core execution model already in place; preserve and verify continuously.
+
+**Binding scheduler and execution contract:**
+- cron-job.org remains the permanent external scheduler/dispatcher for the existing production Update Configs cadence. It must continue to call GitHub Actions through workflow_dispatch. Do not migrate this cadence to GitHub Actions schedule, replace cron-job.org with another scheduler, or run ProxyRift computation in cron-job.org.
+- cron-job.org performs dispatch only. It does not build, collect, validate, train, infer, process, rank, persist, or publish ProxyRift data.
+- All application execution, Rust builds, proxy collection, network validation, ML training and inference, data processing, CI, and tests run exclusively on GitHub-hosted Actions runners.
+- Durable state and evidence use GitHub-native repository state, Actions artifacts, caches, and GitHub APIs. Runner-local temporary files may be used only as ephemeral job scratch space and must be persisted through the approved GitHub-native path when required across runs.
+- No local-machine execution, self-hosted runner, VPS, external compute/GPU, remote probe operator, external database/object storage, or separately hosted intake service is permitted. Public source and validation-target network access required by the product remains allowed and is not external compute.
+- Do not change unrelated scheduled maintenance workflows as a side effect of preserving the production Update Configs scheduler.
+
+**Tasks:**
+1. Keep the existing Update Configs workflow_dispatch contract compatible with cron-job.org and verify the intended production branch/ref, permissions, concurrency, and run status.
+2. Keep every execution job on GitHub-hosted runners; reject accidental self-hosted labels or remote execution dependencies.
+3. Preserve learning continuity across ephemeral runners with signed Observation V2 artifacts, successful-run filtering, branch isolation, retention, deduplication, and safe restore.
+4. Keep cache keys source/toolchain aware, cleanup bounded, artifact retention explicit, and API usage within measured limits.
+5. Keep scheduler dispatch, workflow execution, repository publication, and artifact persistence as separate responsibilities with clear least-privilege permissions.
+
+**Acceptance gate:** A normal cron-job.org dispatch starts the intended workflow through workflow_dispatch; all ProxyRift work runs on GitHub-hosted runners; state survives only through validated GitHub-native persistence; no forbidden compute/storage dependency is present; and failure/retry behavior does not corrupt published outputs or learning history.
+
+#### Workstream 5 — CI, security, and continuous maintenance
+
+**Priority:** Medium–high; continuous across all workstreams. **Status:** Existing CI, CodeQL, Dependabot, and commit-signing foundations are present; ongoing audit required.
+
+**Tasks:**
+1. Keep the pinned Rust, Python, and Ruby toolchains on the latest compatible stable releases. Current test-branch pins at this checkpoint are Rust 1.101.0, Python 3.15.3, and Ruby 4.0.10; do not move to preview or nightly releases merely to chase version numbers.
+2. Audit direct and transitive Cargo dependencies and lockfile updates through Cargo/Dependabot. Preserve supported targets and avoid hand-editing generated lockfiles.
+3. Audit every GitHub Action against its official upstream release; keep immutable full-SHA pins, verify the SHA/release mapping, and update action references deliberately.
+4. Keep the existing CI validation path covering Rust formatting, tests and Clippy, Python and Ruby syntax/tests, shell validation, workflow/action YAML, and consumer export checks. Add missing product regression coverage to the existing CI lifecycle rather than creating one-off workflows.
+5. Maintain CodeQL, Dependabot, commit signing, least-privilege permissions, secret handling, concurrency, timeout, and artifact-provenance boundaries. Signing and CodeQL remain distinct from the required code-CI completion gate.
+6. Diagnose failures at the exact job, step, commit, and run. Fix root causes; do not suppress warnings, weaken tests, skip required work, or rely on a previous commit's green checks.
+7. Keep the workflow set small and coherent. Prefer existing workflows, composite actions, and focused scripts; add no workflow solely for reporting, orchestration, or a single isolated check.
+
+**Acceptance gate:** Current compatible stable toolchains and dependencies; verified immutable action pins; green exact-commit code CI for every implementation change; regression coverage for affected behavior; no unresolved security or secret-exposure issue; and no missing or silently skipped required validation.
+
+#### Cross-workstream sequencing and control gates
+
+1. Workstream 4 is a binding invariant before and throughout all other work. The cron-job.org dispatch contract remains permanent for production Update Configs; execution remains GitHub-hosted only.
+2. Workstream 5 runs continuously and is not deferred until the end.
+3. Workstream 1 remains the highest product priority. Continue Phase 4 evidence collection and resolve the documented negative-label, Stability, calibration/test, and regional-coverage gaps without lowering acceptance standards.
+4. Workstreams 2 and 3 may proceed in parallel when they do not alter or contaminate ML Intelligence V2 evidence. Preserve separate metrics and baselines.
+5. No activation of ML Intelligence V2 in production, no adaptive policy depending on unaccepted V2 output, and no promotion of test-branch implementation is permitted before the applicable formal phase gates and deployment-freeze requirements pass.
+6. Preserve the existing subscription names, paths, formats, limits, consumer contracts, hard-validation eligibility gates, privacy requirements, and last-known-good publication behavior throughout all workstreams.
+
+#### Execution status at this checkpoint
+
+| Workstream | Status | Immediate focus |
+|---|---|---|
+| 1. ML Intelligence V2 activation | IN PROGRESS / SHADOW ONLY / NOT ACCEPTED | Obtain representative negative labels; fill independent Stability calibration/test partitions; retain formal Phase 4 gates |
+| 2. Production ML improvement | ACTIVE | Preserve native Rust SpeedRanking; monitor repeatable holdout lift, drift, coverage, and fallback |
+| 3. Performance optimization | IN PROGRESS | Profile collection and Light validation; benchmark repeated runs without weakening quality |
+| 4. GitHub-only infrastructure | PERMANENT CONSTRAINT / CORE IN PLACE | Keep cron-job.org dispatch; keep all computation and durable state on GitHub-native infrastructure |
+| 5. CI, security, maintenance | CONTINUOUS | Maintain stable toolchains, immutable action pins, exact-SHA CI, dependency and security audits |
+
+This five-workstream roadmap is a planning update only. It does not mark any formal phase complete, accept ML Intelligence V2, authorize a production rollout, lift the all-phases deployment freeze, or change the protected-main promotion process.
