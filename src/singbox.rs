@@ -3,11 +3,11 @@ use crate::validator::{
     read_response_body_at_least, read_response_body_at_least_with_max_idle,
     read_response_body_limited_to, record_target_rate_limit, response_limit_for_target,
     target_is_rate_limited, uses_udp_transport, CandidateProbeEvidence, ProxyMetrics,
-    ValidationObservationResult, ValidationPolicy,
-    GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES, MIN_SUCCESSFUL_ATTEMPTS,
-    MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS, STRICT_INTER_ATTEMPT_DELAY,
-    STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS, STRICT_MIN_SUCCESSFUL_TARGETS,
-    STRICT_RECONNECT_AFTER_ATTEMPTS, STRICT_STABILITY_ATTEMPTS, SUSTAINED_THROUGHPUT_TIMEOUT,
+    ValidationObservationResult, ValidationPolicy, GOOGLE_GENERATE_204_TARGET, MIN_RESPONSE_BYTES,
+    MIN_SUCCESSFUL_ATTEMPTS, MIN_SUCCESSFUL_TARGETS, PRIMARY_TARGET, STABILITY_ATTEMPTS,
+    STRICT_INTER_ATTEMPT_DELAY, STRICT_LATE_SUCCESS_STREAK, STRICT_MIN_SUCCESSFUL_ATTEMPTS,
+    STRICT_MIN_SUCCESSFUL_TARGETS, STRICT_RECONNECT_AFTER_ATTEMPTS, STRICT_STABILITY_ATTEMPTS,
+    SUSTAINED_THROUGHPUT_TIMEOUT,
 };
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -1628,11 +1628,10 @@ async fn check_batch_targets(
                 .iter()
                 .map(|target| Url::parse(target).map_err(|error| error.to_string()))
                 .collect::<Result<Vec<_>, _>>()?;
-            let (pooled, pooled_evidence) =
-                crate::validator::validate_clients_with_target_pool(
-                    &clients, &pool_urls, workers, policy,
-                )
-                .await;
+            let (pooled, pooled_evidence) = crate::validator::validate_clients_with_target_pool(
+                &clients, &pool_urls, workers, policy,
+            )
+            .await;
 
             if child.try_wait().ok().flatten().is_some() {
                 if batch_entries.len() > 1 {
@@ -2485,18 +2484,16 @@ async fn validate_candidates_with_targets_policy(
     request_timeout: Duration,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
-    Ok(
-        validate_candidates_with_targets_policy_observations(
-            binary,
-            candidates,
-            targets,
-            workers,
-            request_timeout,
-            policy,
-        )
-        .await?
-        .verified,
+    Ok(validate_candidates_with_targets_policy_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        request_timeout,
+        policy,
     )
+    .await?
+    .verified)
 }
 
 async fn validate_candidates_with_targets_policy_observations(
@@ -2967,7 +2964,7 @@ mod tests {
         assert_eq!(passing.candidate_successes, 1);
         assert!(!passing.is_definite_failure());
     }
- 
+
     use crate::validator::STRICT_THROUGHPUT_BYTES;
 
     #[test]

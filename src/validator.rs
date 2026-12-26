@@ -385,10 +385,7 @@ impl ValidationObservationResult {
     pub(crate) fn merge(&mut self, other: Self) {
         self.verified.extend(other.verified);
         for (config, evidence) in other.evidence {
-            self.evidence
-                .entry(config)
-                .or_default()
-                .merge(evidence);
+            self.evidence.entry(config).or_default().merge(evidence);
         }
     }
 }
@@ -542,9 +539,7 @@ pub(crate) fn record_probe_evidence(
         Ok(_) | Err(ProbeError::Failed) => {
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
-        Err(
-            ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError,
-        ) => {
+        Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError) => {
             evidence.target_errors = evidence.target_errors.saturating_add(1);
         }
     }
@@ -5437,19 +5432,17 @@ async fn validate_candidates_targets_inner(
     timeout_seconds: f64,
     policy: ValidationPolicy,
 ) -> Result<HashMap<String, ProxyMetrics>, String> {
-    Ok(
-        validate_candidates_targets_inner_with_observations(
-            binary,
-            candidates,
-            targets,
-            workers,
-            batch_size,
-            timeout_seconds,
-            policy,
-        )
-        .await?
-        .verified,
+    Ok(validate_candidates_targets_inner_with_observations(
+        binary,
+        candidates,
+        targets,
+        workers,
+        batch_size,
+        timeout_seconds,
+        policy,
     )
+    .await?
+    .verified)
 }
 
 async fn validate_candidates_targets_inner_with_observations(
@@ -5565,11 +5558,7 @@ async fn validate_candidates_targets_inner_with_observations(
 
         result.verified.extend(batch_result.verified);
         for (config, evidence) in batch_result.evidence {
-            result
-                .evidence
-                .entry(config)
-                .or_default()
-                .merge(evidence);
+            result.evidence.entry(config).or_default().merge(evidence);
         }
     }
 
@@ -6170,31 +6159,19 @@ mod tests {
     #[test]
     fn record_probe_evidence_separates_candidate_and_target_failures() {
         let mut candidate_failure = CandidateProbeEvidence::default();
-        record_probe_evidence(
-            &mut candidate_failure,
-            &Err(ProbeError::Failed),
-            1_000.0,
-        );
+        record_probe_evidence(&mut candidate_failure, &Err(ProbeError::Failed), 1_000.0);
         assert_eq!(candidate_failure.attempts, 1);
         assert_eq!(candidate_failure.candidate_failures, 1);
         assert!(candidate_failure.is_definite_failure());
 
         let mut target_failure = CandidateProbeEvidence::default();
-        record_probe_evidence(
-            &mut target_failure,
-            &Err(ProbeError::RateLimited),
-            1_000.0,
-        );
+        record_probe_evidence(&mut target_failure, &Err(ProbeError::RateLimited), 1_000.0);
         record_probe_evidence(
             &mut target_failure,
             &Err(ProbeError::TargetCoolingDown),
             1_000.0,
         );
-        record_probe_evidence(
-            &mut target_failure,
-            &Err(ProbeError::TargetError),
-            1_000.0,
-        );
+        record_probe_evidence(&mut target_failure, &Err(ProbeError::TargetError), 1_000.0);
         assert_eq!(target_failure.attempts, 3);
         assert_eq!(target_failure.candidate_failures, 0);
         assert_eq!(target_failure.target_errors, 3);
@@ -6251,7 +6228,6 @@ mod tests {
         }
         .is_definite_failure());
     }
-
 
     use base64::engine::general_purpose::STANDARD;
     use reqwest::header::{HeaderMap, HeaderValue};

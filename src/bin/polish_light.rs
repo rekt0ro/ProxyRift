@@ -11,8 +11,8 @@ use proxyrift::observation_v2::{
     ProbeProfile, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::singbox::{
-    validate_candidates_with_target_pool_once_with_minimum_body_observations as validate_singbox_target_pool_once_with_minimum_body_observations,
     validate_candidates_with_target_once as validate_singbox_target_once,
+    validate_candidates_with_target_pool_once_with_minimum_body_observations as validate_singbox_target_pool_once_with_minimum_body_observations,
     validate_candidates_with_target_pool_once_with_sustained_stream_observations as validate_singbox_target_pool_once_with_sustained_stream_observations,
     validate_candidates_with_targets_strict_observations as validate_singbox_targets_strict_observations,
 };
@@ -24,9 +24,9 @@ use proxyrift::validator::{
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream_observations,
     validate_candidates_with_targets_strict_observations as validate_xray_targets_strict_observations,
-    write_lines, ProxyMetrics, TargetHealthEvidence,
-    ValidationObservationResult, GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS,
-    LIGHT_TRANSFER_STABILITY_BYTES, LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    write_lines, ProxyMetrics, TargetHealthEvidence, ValidationObservationResult,
+    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -1620,18 +1620,19 @@ async fn validate_light_transfer_stability_batch(
         .collect::<Vec<_>>();
 
     if !fallback_retry.is_empty() {
-        let fallback_xray = validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations(
-            xray,
-            &fallback_retry,
-            LIGHT_TRANSFER_STABILITY_TARGETS,
-            workers.max(1),
-            STABILITY_TRANSFER_BATCH_SIZE,
-            FINAL_TRANSFER_TIMEOUT_SECS,
-            STABILITY_TRANSFER_MAX_LATENCY_MS,
-            LIGHT_TRANSFER_STABILITY_BYTES,
-            LIGHT_TRANSFER_MINIMUM_TARGETS,
-        )
-        .await?;
+        let fallback_xray =
+            validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations(
+                xray,
+                &fallback_retry,
+                LIGHT_TRANSFER_STABILITY_TARGETS,
+                workers.max(1),
+                STABILITY_TRANSFER_BATCH_SIZE,
+                FINAL_TRANSFER_TIMEOUT_SECS,
+                STABILITY_TRANSFER_MAX_LATENCY_MS,
+                LIGHT_TRANSFER_STABILITY_BYTES,
+                LIGHT_TRANSFER_MINIMUM_TARGETS,
+            )
+            .await?;
         xray_result.merge(fallback_xray);
     }
 
@@ -4215,7 +4216,11 @@ async fn validate_light_strict_shadow_sample(
     singbox: &str,
     candidates: &[String],
     workers: usize,
-) -> (HashMap<String, ProxyMetrics>, HashSet<String>, HashSet<String>) {
+) -> (
+    HashMap<String, ProxyMetrics>,
+    HashSet<String>,
+    HashSet<String>,
+) {
     if candidates.is_empty() {
         return (HashMap::new(), HashSet::new(), HashSet::new());
     }
@@ -5867,8 +5872,7 @@ mod tests {
     #[test]
     fn observation_failure_requires_candidate_failure_and_all_healthy_targets() {
         let healthy = healthy_targets();
-        let decision =
-            light_observation_decision_with_failure(true, true, None, None, healthy);
+        let decision = light_observation_decision_with_failure(true, true, None, None, healthy);
         assert_eq!(decision.outcome, ObservationOutcome::Fail);
         assert_eq!(decision.evidence_kind, Some(EvidenceKind::DirectProbe));
         assert_eq!(decision.target_health, TargetHealth::Healthy);
@@ -5886,19 +5890,13 @@ mod tests {
 
         let mut rate_limited_targets = healthy;
         rate_limited_targets.rate_limited_count = 1;
-        let decision = light_observation_decision_with_failure(
-            true,
-            true,
-            None,
-            None,
-            rate_limited_targets,
-        );
+        let decision =
+            light_observation_decision_with_failure(true, true, None, None, rate_limited_targets);
         assert_eq!(decision.outcome, ObservationOutcome::Unknown);
 
         let decision = light_observation_decision_with_failure(true, false, None, None, healthy);
         assert_eq!(decision.outcome, ObservationOutcome::Unknown);
     }
-
 
     use super::{
         active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
@@ -5906,21 +5904,20 @@ mod tests {
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
-        light_observation_decision_with_failure,
-        initial_transfer_target_states, interleave_repeat_candidates, light_backend,
-        light_training_features, light_validation_report_configuration,
-        mirror_sustained_stream_results, normalize_light_config, observation_fingerprint,
-        persist_candidate_ledger, rank_discovery_candidates, recheck_exploration_limit,
-        select_current_publication, select_recheck_candidates, select_stability_test_batch,
-        select_transfer_target, select_verified_configs, EvidenceKind, FailureCategory,
-        ObservationOutcome, TargetHealth, TargetHealthEvidence,
-        select_verified_configs_with_freshness_quota, select_verified_configs_with_repeat_cap,
-        selection_additional_potential_count, selection_eligible_count, selection_potential_count,
-        selection_rejection_counts, should_quarantine_transfer_target, singbox_qualified_metadata,
+        light_observation_decision_with_failure, light_training_features,
+        light_validation_report_configuration, mirror_sustained_stream_results,
+        normalize_light_config, observation_fingerprint, persist_candidate_ledger,
+        rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
+        select_recheck_candidates, select_stability_test_batch, select_transfer_target,
+        select_verified_configs, select_verified_configs_with_freshness_quota,
+        select_verified_configs_with_repeat_cap, selection_additional_potential_count,
+        selection_eligible_count, selection_potential_count, selection_rejection_counts,
+        should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, LightBackend, ProxyMetrics,
-        SpeedRankingScores, TransferConcurrencyState, TransferTargetState,
+        update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
+        FailureCategory, LightBackend, ObservationOutcome, ProxyMetrics, SpeedRankingScores,
+        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
     };
