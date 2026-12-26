@@ -3246,7 +3246,11 @@ mod tests {
         assert_eq!(samples.len(), 1);
         assert!(!samples[0].label);
         assert_eq!(audit.negative_samples, 1);
-        assert!(!audit.excluded.contains_key("ambiguous_or_non_candidate_reconnect_failure"));
+        assert!(
+            !audit
+                .excluded
+                .contains_key("ambiguous_or_non_candidate_reconnect_failure")
+        );
     }
 
     #[test]

@@ -7494,12 +7494,11 @@ mod tests {
 #[cfg(test)]
 mod phase4_observation_capture_tests {
     use super::{
-        ProxyMetrics, STABILITY_FOLLOWUP_BUDGET, STRICT_OBSERVATION_BUDGET,
-        GOOGLE_GENERATE_204_TARGET, PRIMARY_TARGET, append_observation_run_id_suffix,
+        GOOGLE_GENERATE_204_TARGET, PRIMARY_TARGET, ProxyMetrics, STABILITY_FOLLOWUP_BUDGET,
+        STRICT_OBSERVATION_BUDGET, append_observation_run_id_suffix,
         build_light_observation_candidate_groups, create_light_observation_record,
         create_light_publication_record, light_observation_decision, select_observation_sample,
-        strict_target_profile,
-        stability_followup_candidates_by_age, workflow_run_group_id,
+        stability_followup_candidates_by_age, strict_target_profile, workflow_run_group_id,
     };
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
