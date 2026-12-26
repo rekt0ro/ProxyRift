@@ -3044,3 +3044,47 @@ This five-workstream roadmap is a planning update only. It does not mark any for
 #### Checkpoint conclusion
 
 PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a clean mergeable state. It remains open and unmerged pending review. Phase 4 is still not accepted; ML Intelligence V2 is not fully active. The next work should proceed through a separate feature branch and PR, with this handoff updated on `test` after that tranche.
+
+### 14.54 Phase 4 ML evidence acceleration — exact-head CI checkpoint (2026-12-26)
+
+#### Branch and PR state
+
+- Continued implementation on the dedicated feature branch `phase4-ml-evidence-acceleration`; the branch was synchronized with the current `main` through a two-parent merge commit without changing `main`.
+- Pull request [#394 — feat: harden ML failure evidence and CI toolchain pins](https://github.com/rekt0ro/ProxyRift/pull/394) targets `main` and remains **OPEN, UNMERGED, and not deployed**.
+- Exact validated PR head: `b23dbc1feebb001b4265bd43217366f0c608d4cc`. GitHub reports the commit signature as verified (`verification.verified=true`, reason `valid`).
+- At this checkpoint, the feature branch is **14 commits ahead and 0 behind** `main`, with **15 changed files**. The PR is mergeable. The PR description was updated with the latest code-CI evidence and the remaining ML acceptance gates.
+- This handoff update is documentation-only on `test`. No implementation files or production subscription state were modified on `test` or `main`; the Phase 4 implementation remains isolated on its feature branch. The PR was not merged.
+
+#### ML evidence changes and false-negative protection
+
+- `CandidateProbeEvidence` now distinguishes measured candidate failures, explicit target-side errors, and a separate `ambiguous_errors` counter, alongside attempts and successes. Merging evidence preserves all three categories, and `is_definite_failure` rejects any evidence contaminated by target or ambiguous errors.
+- Xray's generic request/transport failures are classified as ambiguous rather than candidate failures. Sing-box keeps identifiable target HTTP/response failures in `target_errors`; unattributed transport failures and core exits increment `ambiguous_errors`. A successful probe that exceeds the defined latency bound remains a measured candidate failure, not an unattributed network error.
+- An Observation V2 negative outcome still requires direct probe attempts, no successful probe, definite measured candidate failures, and the independent healthy-target requirements. Ambiguous or target-contaminated outcomes cannot manufacture negative labels. Existing sing-box-only publication eligibility and last-known-good output protections remain unchanged.
+- Regression tests exercise the candidate/target/ambiguous distinction, evidence merging, and the negative-label predicate. This is an evidence-quality improvement; it is not acceptance of Phase 4 and does not activate V2.
+
+#### Exact-head validation and security
+
+- CI run #3227 (`51940640933`) completed **successfully on the exact signed head** `b23dbc1feebb001b4265bd43217366f0c608d4cc`.
+- The CI run passed the Python suite, Ruby syntax/policy tests, shell and workflow/composite-action validation, Observation V2 runtime wiring checks, core-pin and Dependabot policy tests, Light validation/publishing tests, sing-box and Mihomo export checks, Rust formatting, **106 Rust tests (0 failed)**, Clippy, and whitespace validation.
+- Commit-signing run #1075 (`51940635501`) completed successfully. The final feature-branch head is GPG-verified.
+- CodeQL run #408 (`51940640919`) had Python, Ruby, and GitHub Actions analyses completed successfully; Rust analysis was still in progress at the time of this checkpoint. CodeQL remains separately tracked from the required code-CI gate; do not describe the entire CodeQL run as green until its Rust job completes successfully.
+- The audited workflow/composite-action set retains 52 external GitHub Action references pinned to immutable full 40-character SHAs, with upstream release-to-SHA mappings verified. Core-pin updater coverage includes lightweight and annotated/nested annotated tag resolution.
+- Toolchain pins on the feature branch are Rust 1.101.0, Python 3.15.3, and Ruby 4.1.0, all stable releases. Do not use preview/nightly builds as substitutes for stable pins.
+
+#### Five-workstream status and remaining roadmap
+
+| Workstream | Current state after this tranche | Next evidence or action |
+|---|---|---|
+| 1. ML Intelligence V2 activation | **IN PROGRESS / SHADOW ONLY / NOT ACCEPTED**. Candidate/target/ambiguous evidence separation and regression coverage improved. | Collect representative negative labels; preserve independent candidate/source/target/endpoint/run partitions; obtain mature delayed Stability evidence and non-empty calibration/test partitions; complete all formal Phase 4 acceptance checks. |
+| 2. Production ML improvement | **ACTIVE, separate from V2**. Native Rust SpeedRanking remains the production ranking model. | Continue tracking repeatable holdout MAE/lift, coverage, drift, fallback, and model quality independently. Do not equate SpeedRanking acceptance with V2 acceptance. |
+| 3. Performance optimization | **IN PROGRESS; no speculative optimization accepted in this tranche**. The #2413 runtime snapshot is historical evidence, not proof of a causal code improvement. | Profile collection/transport and Light validation across multiple comparable successful runs. Benchmark before/after time, resource use, candidate coverage, validation outcomes, and output quality without weakening gates. |
+| 4. GitHub-only infrastructure | **PERMANENT CONSTRAINT; unchanged**. | cron-job.org remains the permanent external scheduler/dispatcher for production Update Configs and invokes GitHub Actions only via `workflow_dispatch`; do not migrate that cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML, processing, and CI stay on GitHub-hosted runners; durable state remains GitHub-native. |
+| 5. CI, security, and maintenance | **CONTINUOUS; exact-head code CI green**. Immutable action pins and stable toolchains audited; commit signature verified. | Keep exact-SHA CI mandatory, finish the outstanding Rust CodeQL analysis, and continue dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
+
+#### Production boundary and next tranche
+
+- Production evidence remains the separate #2413 checkpoint: native Rust SpeedRanking is active; ML Intelligence V2 remains `shadow_only` and `not_accepted_requires_representative_live_evidence`. The #2413 runtime comparison against #2412 is an observed run-to-run difference only and must not be presented as a proven optimization without repeated comparable measurements.
+- No V2 model promotion, adaptive production policy, publication influence, deployment, or lifting of the all-phases freeze is authorized by this PR or this handoff update. Formal Phase 0–8 gates remain authoritative.
+- The next ML Intelligence V2 completion/activation tranche must use a **fresh dedicated feature branch distinct from both `main` and `test`**, with its own PR and exact-head CI validation. Keep it separate from PR #394 unless the normal review/promotion process explicitly changes the base.
+- The canonical roadmap/handoff remains maintained **only on `test`**. Do not copy this document update to `main` or any implementation feature branch.
+
