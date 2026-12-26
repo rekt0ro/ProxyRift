@@ -3680,8 +3680,12 @@ mod tests {
 
     #[test]
     fn source_size_limit_is_exclusive_above_eight_mib() {
-        assert!(!super::source_size_exceeds_limit(super::MAX_SOURCE_BYTES as u64));
-        assert!(super::source_size_exceeds_limit(super::MAX_SOURCE_BYTES as u64 + 1));
+        assert!(!super::source_size_exceeds_limit(
+            super::MAX_SOURCE_BYTES as u64
+        ));
+        assert!(super::source_size_exceeds_limit(
+            super::MAX_SOURCE_BYTES as u64 + 1
+        ));
     }
 
     #[test]
@@ -3708,7 +3712,11 @@ mod tests {
         assert_eq!(record["oversized_bytes"], oversized_bytes);
         assert_eq!(record.get("last_http_status"), None);
         assert_eq!(record["permanently_failed"], true);
-        assert!(registry.active_urls(1, &HashSet::new(), &HashSet::new()).is_empty());
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
         assert!(registry.stale_probe_urls(1, &HashSet::new()).is_empty());
 
         let recoverable = HashSet::from([candidate.url.clone()]);
