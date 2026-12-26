@@ -3759,6 +3759,7 @@ struct LightObservationDecision {
     failure_category: Option<FailureCategory>,
 }
 
+#[cfg(test)]
 fn light_observation_decision(
     attempted: bool,
     metrics: Option<&ProxyMetrics>,
