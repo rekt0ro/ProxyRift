@@ -928,7 +928,7 @@ impl Registry {
                 object.insert("empty_streak".into(), Value::from(0u64));
                 object.insert("not_found_streak".into(), Value::from(0u64));
                 object.insert("permanently_failed".into(), Value::Bool(true));
-                object.insert("last_http_status".into(), Value::from(413u64));
+                object.remove("last_http_status");
                 object.insert("oversized_bytes".into(), Value::from(size_bytes));
                 object.insert("retired_at".into(), Value::from(now));
                 true
@@ -3705,8 +3705,8 @@ mod tests {
 
         let record = registry.sources().get(&candidate.url).expect("record");
         assert_eq!(record["failure_streak"], MAX_FAILURE_STREAK);
-        assert_eq!(record["last_http_status"], 413);
         assert_eq!(record["oversized_bytes"], oversized_bytes);
+        assert_eq!(record.get("last_http_status"), None);
         assert_eq!(record["permanently_failed"], true);
         assert!(registry.active_urls(1, &HashSet::new(), &HashSet::new()).is_empty());
         assert!(registry.stale_probe_urls(1, &HashSet::new()).is_empty());

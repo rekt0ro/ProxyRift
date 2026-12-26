@@ -531,6 +531,7 @@ fn write_source_health_observations(source_health: &[(String, CollectionOutcome,
                 (ObservationOutcome::Pass, TargetHealth::NotEvaluated, None)
             }
             CollectionOutcome::Failed
+            | CollectionOutcome::Oversized(_)
             | CollectionOutcome::NotFound(_)
             | CollectionOutcome::PermanentlyFailed(_) => (
                 ObservationOutcome::Unknown,
@@ -558,6 +559,7 @@ fn write_source_health_observations(source_health: &[(String, CollectionOutcome,
                 Some(FailureCategory::MeasurementIncomplete),
             ),
             CollectionOutcome::Failed
+            | CollectionOutcome::Oversized(_)
             | CollectionOutcome::NotFound(_)
             | CollectionOutcome::PermanentlyFailed(_) => (
                 ObservationOutcome::NotTested,
