@@ -1345,6 +1345,7 @@ fn stability_reconnect_label(record: &ObservationRecord) -> Result<bool, &'stati
                         | FailureCategory::UpstreamBlocked
                         | FailureCategory::ProxyReset
                         | FailureCategory::MalformedResponse
+                        | FailureCategory::HardValidationFailed
                 )
             });
             if deterministic_reconnect_failure && eligible_failure(record) {
@@ -3216,6 +3217,36 @@ mod tests {
                 .get("candidate_failed_before_reconnect"),
             Some(&1)
         );
+    }
+
+    #[test]
+    fn stability_reconnect_hard_validation_failures_are_negative_labels() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let base = make_stability_record(
+            &key,
+            17,
+            ObservationStage::SustainedStream9MiB,
+            "hard-validation-base-run",
+            now,
+            true,
+            None,
+        );
+        let reconnect = make_stability_record(
+            &key,
+            17,
+            ObservationStage::Reconnect,
+            "hard-validation-reconnect-run",
+            now + 30 * 60,
+            false,
+            Some(FailureCategory::HardValidationFailed),
+        );
+
+        let (samples, audit) = super::build_stability_samples(&[base, reconnect], now + 30 * 60);
+        assert_eq!(samples.len(), 1);
+        assert!(!samples[0].label);
+        assert_eq!(audit.negative_samples, 1);
+        assert!(!audit.excluded.contains_key("ambiguous_or_non_candidate_reconnect_failure"));
     }
 
     #[test]
