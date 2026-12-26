@@ -198,15 +198,15 @@ fn persist_at(path: &str, rows: &[TrainingRow], now: u64) -> Result<DatasetStats
     let mut run_ids = std::collections::BTreeSet::<String>::new();
     let mut candidate_fingerprints = std::collections::BTreeSet::<String>::new();
     for value in &values {
-        if let Some(run_id) = value.get("run_id").and_then(Value::as_str) {
-            if !run_id.trim().is_empty() {
-                run_ids.insert(run_id.to_string());
-            }
+        if let Some(run_id) = value.get("run_id").and_then(Value::as_str)
+            && !run_id.trim().is_empty()
+        {
+            run_ids.insert(run_id.to_string());
         }
-        if let Some(fingerprint) = value.get("candidate_fingerprint").and_then(Value::as_str) {
-            if !fingerprint.trim().is_empty() {
-                candidate_fingerprints.insert(fingerprint.to_string());
-            }
+        if let Some(fingerprint) = value.get("candidate_fingerprint").and_then(Value::as_str)
+            && !fingerprint.trim().is_empty()
+        {
+            candidate_fingerprints.insert(fingerprint.to_string());
         }
         let label = value.get("label").and_then(Value::as_object);
         if label
@@ -347,10 +347,10 @@ pub(crate) fn upgrade_stored_row(value: &mut Value) {
         );
     }
 
-    if !valid_stored_row(value) {
-        if let Some(object) = value.as_object_mut() {
-            object.remove("feature_extraction_version");
-        }
+    if !valid_stored_row(value)
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("feature_extraction_version");
     }
 }
 
@@ -556,8 +556,8 @@ fn valid_stored_row(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        persist_at, valid_stored_row, TrainingRow, DATASET_VERSION, FEATURE_COUNT,
-        FEATURE_EXTRACTION_VERSION, RETENTION_SECS, STRICT_VALIDATION_CONTRACT_VERSION,
+        DATASET_VERSION, FEATURE_COUNT, FEATURE_EXTRACTION_VERSION, RETENTION_SECS,
+        STRICT_VALIDATION_CONTRACT_VERSION, TrainingRow, persist_at, valid_stored_row,
     };
     use serde_json::Value;
     use std::collections::BTreeMap;

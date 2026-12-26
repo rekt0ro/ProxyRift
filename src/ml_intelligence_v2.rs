@@ -2,7 +2,7 @@ use crate::observation_v2::{
     EvidenceKind, FailureCategory, ObservationOutcome, ObservationRecord, ObservationStage,
     TargetHealth,
 };
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -93,11 +93,7 @@ fn enum_name<T: Serialize>(value: &T) -> Option<String> {
 }
 
 fn binary(value: bool) -> f64 {
-    if value {
-        1.0
-    } else {
-        0.0
-    }
+    if value { 1.0 } else { 0.0 }
 }
 
 fn append_one_hot(value: Option<&str>, categories: &[&str], output: &mut Vec<f64>) {
@@ -2379,10 +2375,10 @@ fn vantage_coverage(records: &[ObservationRecord]) -> VantageCoverage {
             if let Some(value) = &vantage.region_code {
                 regions.insert(value.clone());
             }
-            if let Some(value) = &vantage.network_type {
-                if let Some(value) = enum_name(value) {
-                    network_types.insert(value);
-                }
+            if let Some(value) = &vantage.network_type
+                && let Some(value) = enum_name(value)
+            {
+                network_types.insert(value);
             }
         }
     }
@@ -2489,8 +2485,8 @@ pub fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::{
-        evaluate, feature_names, feature_vector, workflow_run_group_id, MIN_TRAIN_ROWS,
-        MODEL_VERSION, NINE_MIB_BYTES,
+        MIN_TRAIN_ROWS, MODEL_VERSION, NINE_MIB_BYTES, evaluate, feature_names, feature_vector,
+        workflow_run_group_id,
     };
     use crate::observation_v2::{
         Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
@@ -2886,12 +2882,14 @@ mod tests {
         );
         assert_eq!(throughput.dataset.accepted_samples, 300);
         assert!(throughput.holdout_metrics.as_ref().unwrap().mae.is_finite());
-        assert!(throughput
-            .holdout_metrics
-            .as_ref()
-            .unwrap()
-            .speed_prior_top_10_percent_lift
-            .is_some());
+        assert!(
+            throughput
+                .holdout_metrics
+                .as_ref()
+                .unwrap()
+                .speed_prior_top_10_percent_lift
+                .is_some()
+        );
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
     }
 
@@ -2992,9 +2990,11 @@ mod tests {
             .map(|sample| *sample.features.last().unwrap())
             .collect::<Vec<_>>();
         assert!(elapsed_features.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(elapsed_features
-            .iter()
-            .all(|value| *value > 0.0 && *value <= 1.0));
+        assert!(
+            elapsed_features
+                .iter()
+                .all(|value| *value > 0.0 && *value <= 1.0)
+        );
     }
 
     #[test]
@@ -3037,14 +3037,18 @@ mod tests {
         assert_eq!(split.summary.label_maturity_rows_excluded, 60);
         let calibration_start = split.summary.calibration_start.unwrap();
         let test_start = split.summary.test_start.unwrap();
-        assert!(split
-            .train
-            .iter()
-            .all(|sample| sample.label_observed_at < calibration_start));
-        assert!(split
-            .calibration
-            .iter()
-            .all(|sample| sample.label_observed_at < test_start));
+        assert!(
+            split
+                .train
+                .iter()
+                .all(|sample| sample.label_observed_at < calibration_start)
+        );
+        assert!(
+            split
+                .calibration
+                .iter()
+                .all(|sample| sample.label_observed_at < test_start)
+        );
         assert_eq!(audit.accepted_samples, 300);
 
         let report = super::evaluate(&records, now, None);
@@ -3246,10 +3250,11 @@ mod tests {
             Some(&1)
         );
         assert_eq!(task.status, "not_ready");
-        assert!(task
-            .readiness
-            .blocking_reasons
-            .contains(&"train_rows".to_string()));
+        assert!(
+            task.readiness
+                .blocking_reasons
+                .contains(&"train_rows".to_string())
+        );
         assert_eq!(task.readiness.observed["train_rows"], 0);
         assert_eq!(task.readiness.minimums["train_rows"], MIN_TRAIN_ROWS);
     }
@@ -3305,13 +3310,17 @@ mod tests {
             report.regional_model.status,
             "deferred_insufficient_opt_in_coverage"
         );
-        assert!(report.classifiers[0]
-            .readiness
-            .blocking_reasons
-            .contains(&"train_rows".to_string()));
-        assert!(report.regressors[0]
-            .readiness
-            .blocking_reasons
-            .contains(&"training_rows".to_string()));
+        assert!(
+            report.classifiers[0]
+                .readiness
+                .blocking_reasons
+                .contains(&"train_rows".to_string())
+        );
+        assert!(
+            report.regressors[0]
+                .readiness
+                .blocking_reasons
+                .contains(&"training_rows".to_string())
+        );
     }
 }

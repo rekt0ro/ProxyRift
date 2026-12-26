@@ -49,9 +49,17 @@ fn run() -> Result<(), String> {
         "ML Intelligence V2 shadow report: input={}, observations={}, classifiers_ready={}, regressors_ready={}",
         report.input_status,
         report.observation_records,
-        report.classifiers.iter().filter(|task| task.status == "shadow_ready").count()
+        report
+            .classifiers
+            .iter()
+            .filter(|task| task.status == "shadow_ready")
+            .count()
             + usize::from(report.stability_classifier.status == "shadow_ready"),
-        report.regressors.iter().filter(|task| task.status == "shadow_ready").count()
+        report
+            .regressors
+            .iter()
+            .filter(|task| task.status == "shadow_ready")
+            .count()
     );
     Ok(())
 }

@@ -1,8 +1,8 @@
 use proxyrift::backend::backend_for_config;
 use proxyrift::singbox::validate_candidates_with_target as validate_singbox_candidates;
 use proxyrift::validator::{
-    read_lines, validate_candidates, write_lines, write_metadata, ProxyMetrics, MAX_LATENCY_MS,
-    PRIMARY_TARGET,
+    MAX_LATENCY_MS, PRIMARY_TARGET, ProxyMetrics, read_lines, validate_candidates, write_lines,
+    write_metadata,
 };
 use std::collections::HashMap;
 use std::env;

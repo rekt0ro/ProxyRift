@@ -1,9 +1,9 @@
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use blake2::{digest::consts::U32, Blake2b, Digest};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use blake2::{Blake2b, Digest, digest::consts::U32};
 use proxyrift::backend::backend_for_config;
 use proxyrift::light_training::{
-    persist as persist_light_training, write_readiness_report, DatasetStats, TrainingRow,
+    DatasetStats, TrainingRow, persist as persist_light_training, write_readiness_report,
 };
 use proxyrift::observation_v2::{
     Backend as ObservationBackend, EvidenceKind, FailureCategory, ObservationInput, ObservationKey,
@@ -18,15 +18,16 @@ use proxyrift::singbox::{
 };
 use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
-    endpoint, inspect_target_health, is_light_consumer_compatible, read_lines,
-    target_is_rate_limited, target_rate_limit_events, target_unavailability_failure_category,
+    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
+    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET, ProxyMetrics, TargetHealthEvidence,
+    ValidationObservationResult, endpoint, inspect_target_health, is_light_consumer_compatible,
+    read_lines, target_is_rate_limited, target_rate_limit_events,
+    target_unavailability_failure_category,
     validate_candidates_with_ordered_target_pool_once_with_minimum_body_observations,
     validate_candidates_with_target_once,
     validate_candidates_with_target_pool_once_with_sustained_stream_observations,
     validate_candidates_with_targets_strict_observations as validate_xray_targets_strict_observations,
-    write_lines, ProxyMetrics, TargetHealthEvidence, ValidationObservationResult,
-    GOOGLE_GENERATE_204_TARGET, LIGHT_TRANSFER_MINIMUM_TARGETS, LIGHT_TRANSFER_STABILITY_BYTES,
-    LIGHT_TRANSFER_STABILITY_TARGETS, PRIMARY_TARGET,
+    write_lines,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -34,8 +35,8 @@ use std::env;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
@@ -659,30 +660,29 @@ fn history_identity(config: &str) -> String {
         .split_once("://")
         .map(|(scheme, _)| scheme.eq_ignore_ascii_case("vmess"))
         .unwrap_or(false)
+        && let Some(payload) = cleaned.split_once("://").map(|(_, rest)| rest)
     {
-        if let Some(payload) = cleaned.split_once("://").map(|(_, rest)| rest) {
-            let payload = payload.split('#').next().unwrap_or("").trim();
-            let mut padded = payload.to_string();
-            while !padded.len().is_multiple_of(4) {
-                padded.push('=');
-            }
+        let payload = payload.split('#').next().unwrap_or("").trim();
+        let mut padded = payload.to_string();
+        while !padded.len().is_multiple_of(4) {
+            padded.push('=');
+        }
 
-            for candidate in [payload, padded.as_str()] {
-                for bytes in [
-                    STANDARD.decode(candidate),
-                    URL_SAFE.decode(candidate),
-                    URL_SAFE_NO_PAD.decode(candidate),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
-                        if let Value::Object(object) = &mut value {
-                            object.remove("ps");
-                        }
-                        if let Ok(canonical) = serde_json::to_string(&value) {
-                            return canonical;
-                        }
+        for candidate in [payload, padded.as_str()] {
+            for bytes in [
+                STANDARD.decode(candidate),
+                URL_SAFE.decode(candidate),
+                URL_SAFE_NO_PAD.decode(candidate),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Value::Object(object) = &mut value {
+                        object.remove("ps");
+                    }
+                    if let Ok(canonical) = serde_json::to_string(&value) {
+                        return canonical;
                     }
                 }
             }
@@ -719,11 +719,15 @@ fn load_candidate_ledger(path: &str, now: u64) -> HashMap<String, u64> {
         return HashMap::new();
     };
     let Ok(document) = serde_json::from_str::<Value>(&content) else {
-        println!("[WARN] [Light reuse] Candidate ledger is invalid; all candidates will be treated as new");
+        println!(
+            "[WARN] [Light reuse] Candidate ledger is invalid; all candidates will be treated as new"
+        );
         return HashMap::new();
     };
     if document.get("version").and_then(Value::as_u64) != Some(1) {
-        println!("[WARN] [Light reuse] Candidate ledger version is unsupported; all candidates will be treated as new");
+        println!(
+            "[WARN] [Light reuse] Candidate ledger version is unsupported; all candidates will be treated as new"
+        );
         return HashMap::new();
     }
 
@@ -787,11 +791,11 @@ fn interleave_repeat_candidates(
                 break;
             }
         }
-        if used_repeats < repeat_budget {
-            if let Some(candidate) = repeats.pop_front() {
-                ordered.push(candidate);
-                used_repeats += 1;
-            }
+        if used_repeats < repeat_budget
+            && let Some(candidate) = repeats.pop_front()
+        {
+            ordered.push(candidate);
+            used_repeats += 1;
         }
     }
     (ordered, used_repeats)
@@ -1275,36 +1279,36 @@ fn family_key(config: &str) -> String {
     };
     let scheme = url.scheme().to_ascii_lowercase();
 
-    if scheme == "vmess" {
-        if let Some(payload) = cleaned.split_once("://").map(|(_, value)| value) {
-            let mut padded = payload.to_string();
-            while !padded.len().is_multiple_of(4) {
-                padded.push('=');
-            }
-            for encoded in [payload, padded.as_str()] {
-                for bytes in [
-                    STANDARD.decode(encoded),
-                    URL_SAFE.decode(encoded),
-                    URL_SAFE_NO_PAD.decode(encoded),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                        let fields = [
-                            "id", "aid", "scy", "net", "tls", "sni", "host", "path", "type",
-                        ];
-                        let mut key = String::from("vmess|");
-                        for field in fields {
-                            if let Some(value) = value.get(field) {
-                                key.push_str(field);
-                                key.push('=');
-                                key.push_str(&value.to_string());
-                                key.push('|');
-                            }
+    if scheme == "vmess"
+        && let Some(payload) = cleaned.split_once("://").map(|(_, value)| value)
+    {
+        let mut padded = payload.to_string();
+        while !padded.len().is_multiple_of(4) {
+            padded.push('=');
+        }
+        for encoded in [payload, padded.as_str()] {
+            for bytes in [
+                STANDARD.decode(encoded),
+                URL_SAFE.decode(encoded),
+                URL_SAFE_NO_PAD.decode(encoded),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+                    let fields = [
+                        "id", "aid", "scy", "net", "tls", "sni", "host", "path", "type",
+                    ];
+                    let mut key = String::from("vmess|");
+                    for field in fields {
+                        if let Some(value) = value.get(field) {
+                            key.push_str(field);
+                            key.push('=');
+                            key.push_str(&value.to_string());
+                            key.push('|');
                         }
-                        return key;
                     }
+                    return key;
                 }
             }
         }
@@ -1500,7 +1504,9 @@ async fn validate_light_transfer_batch(
     let singbox_result = match singbox_result {
         Ok(result) => result,
         Err(error) => {
-            println!("[WARN] Sing-box sustained transfer failed for this batch; preserving Xray results: {error}");
+            println!(
+                "[WARN] Sing-box sustained transfer failed for this batch; preserving Xray results: {error}"
+            );
             ValidationObservationResult::default()
         }
     };
@@ -1508,7 +1514,9 @@ async fn validate_light_transfer_batch(
     let mut xray_result = match xray_result {
         Ok(result) => result,
         Err(error) => {
-            println!("[WARN] Xray sustained transfer failed for this batch; preserving sing-box results: {error}");
+            println!(
+                "[WARN] Xray sustained transfer failed for this batch; preserving sing-box results: {error}"
+            );
             ValidationObservationResult::default()
         }
     };
@@ -3522,10 +3530,7 @@ fn persist_light_training_data(
     };
     println!(
         "[INFO] [Speed model] Data | New: {} | Retained (72h): {} | Runs: {} | Candidates: {} | Model: {model_status}",
-        stats.new_rows,
-        stats.rows,
-        stats.unique_runs,
-        stats.unique_candidates
+        stats.new_rows, stats.rows, stats.unique_runs, stats.unique_candidates
     );
 
     Ok(stats)
@@ -4505,7 +4510,9 @@ async fn persist_light_observation_v2(
             return Ok(());
         }
         Err(_) => {
-            println!("[WARN] [Observation V2] Light stage capture skipped; HMAC store initialization failed");
+            println!(
+                "[WARN] [Observation V2] Light stage capture skipped; HMAC store initialization failed"
+            );
             return Ok(());
         }
     };
@@ -4702,7 +4709,9 @@ async fn persist_light_observation_v2(
     let stored_records = match store.read(observed_at) {
         Ok(records) => records,
         Err(_) => {
-            println!("[WARN] [Observation V2] Delayed Stability follow-up skipped; history integrity check failed");
+            println!(
+                "[WARN] [Observation V2] Delayed Stability follow-up skipped; history integrity check failed"
+            );
             return Ok(());
         }
     };
@@ -4733,7 +4742,9 @@ async fn persist_light_observation_v2(
     let (reconnect_metrics, reconnect_tested, reconnect_failed) =
         validate_light_strict_shadow_sample(xray, singbox, &followup_candidates, workers).await;
     if reconnect_tested.is_empty() {
-        println!("[WARN] [Observation V2] Delayed Stability follow-up unavailable; outcomes remain unobserved");
+        println!(
+            "[WARN] [Observation V2] Delayed Stability follow-up unavailable; outcomes remain unobserved"
+        );
         return Ok(());
     }
 
@@ -5025,7 +5036,9 @@ async fn main() -> Result<(), String> {
     println!(
         "[INFO] [Light] Start | Candidates: {} | New/expired: {} | Rechecks: {} | Cohorts: {} ({} configs; {} families) | Reusable HTTP prechecks: {} | Ranking: {} | Exploration: {}%",
         discovery_candidates.len(),
-        discovery_candidates.len().saturating_sub(scheduled_repeat_count),
+        discovery_candidates
+            .len()
+            .saturating_sub(scheduled_repeat_count),
         scheduled_repeat_count,
         light_cohorts.len(),
         cohort_configs_loaded,
@@ -5908,9 +5921,13 @@ mod tests {
     }
 
     use super::{
-        active_revalidated_fingerprints, adaptive_discovery_batch_size, adaptive_recheck_limit,
-        adaptive_stability_pool_target, adaptive_stability_target,
-        adaptive_strict_validation_target, adaptive_transfer_test_limit,
+        AdaptiveStrictValidationInputs, EvidenceKind, FINAL_TRANSFER_INITIAL_WORKERS,
+        FINAL_TRANSFER_WORKERS, FailureCategory, LIGHT_TRANSFER_STABILITY_BYTES, LightBackend,
+        ObservationOutcome, ProxyMetrics, STREAM_CONTINUITY_SEGMENT_BYTES,
+        STREAM_CONTINUITY_SEGMENTS, SpeedRankingScores, TargetHealth, TargetHealthEvidence,
+        TransferConcurrencyState, TransferTargetState, active_revalidated_fingerprints,
+        adaptive_discovery_batch_size, adaptive_recheck_limit, adaptive_stability_pool_target,
+        adaptive_stability_target, adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
         initial_transfer_target_states, interleave_repeat_candidates, light_backend,
@@ -5925,15 +5942,11 @@ mod tests {
         should_quarantine_transfer_target, singbox_qualified_metadata,
         sort_by_measured_stream_speed, stream_selection_count, strict_validation_batch_limit,
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
-        update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
-        FailureCategory, LightBackend, ObservationOutcome, ProxyMetrics, SpeedRankingScores,
-        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
-        FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
-        STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
+        update_transfer_target_state,
     };
-    use crate::{split_new_and_expired_published_candidates, HistoryEntry};
-    use base64::engine::general_purpose::STANDARD;
+    use crate::{HistoryEntry, split_new_and_expired_published_candidates};
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use std::collections::{HashMap, HashSet};
 
     fn healthy_targets() -> TargetHealthEvidence {
@@ -6010,9 +6023,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(super::load_history(path.to_str().unwrap())
-            .unwrap()
-            .is_empty());
+        assert!(
+            super::load_history(path.to_str().unwrap())
+                .unwrap()
+                .is_empty()
+        );
 
         std::fs::remove_file(path).unwrap();
     }
@@ -6813,9 +6828,11 @@ mod tests {
         );
 
         assert_eq!(ranked.len(), configs.len());
-        assert!(ranked[..fresh.len()]
-            .iter()
-            .all(|config| !recent_families.contains(&super::family_key(config))));
+        assert!(
+            ranked[..fresh.len()]
+                .iter()
+                .all(|config| !recent_families.contains(&super::family_key(config)))
+        );
     }
 
     #[test]
@@ -7101,29 +7118,25 @@ mod tests {
 
     #[test]
     fn routes_reality_to_backend_fallback() {
-        let config =
-            "vless://uuid@example.com:443?security=reality&type=tcp&pbk=public&sid=01&sni=example.com";
+        let config = "vless://uuid@example.com:443?security=reality&type=tcp&pbk=public&sid=01&sni=example.com";
         assert_eq!(light_backend(config), LightBackend::Fallback);
     }
 
     #[test]
     fn routes_grpc_authority_to_xray() {
-        let config =
-            "vless://uuid@example.com:443?security=tls&type=grpc&serviceName=Tun&authority=grpc.example.com";
+        let config = "vless://uuid@example.com:443?security=tls&type=grpc&serviceName=Tun&authority=grpc.example.com";
         assert_eq!(light_backend(config), LightBackend::Xray);
     }
 
     #[test]
     fn routes_grpc_host_to_xray() {
-        let config =
-            "vless://uuid@example.com:443?security=tls&type=grpc&serviceName=Tun&host=grpc.example.com";
+        let config = "vless://uuid@example.com:443?security=tls&type=grpc&serviceName=Tun&host=grpc.example.com";
         assert_eq!(light_backend(config), LightBackend::Xray);
     }
 
     #[test]
     fn routes_legacy_raw_http_to_singbox() {
-        let config =
-            "vless://uuid@example.com:443?security=tls&type=tcp&headerType=http&host=example.com&path=%2Fproxy";
+        let config = "vless://uuid@example.com:443?security=tls&type=tcp&headerType=http&host=example.com&path=%2Fproxy";
         assert_eq!(light_backend(config), LightBackend::SingBox);
     }
 
@@ -7222,15 +7235,13 @@ mod tests {
 
     #[test]
     fn routes_vless_ech_dns_resolver_to_xray() {
-        let config =
-            "vless://uuid@example.com:443?security=tls&type=ws&ech=example.com%2Bhttps%3A%2F%2Fdns.example%2Fdns-query";
+        let config = "vless://uuid@example.com:443?security=tls&type=ws&ech=example.com%2Bhttps%3A%2F%2Fdns.example%2Fdns-query";
         assert_eq!(light_backend(config), LightBackend::Xray);
     }
 
     #[test]
     fn routes_vless_certificate_pinning_to_xray() {
-        let config =
-            "vless://uuid@example.com:443?security=tls&type=ws&pcs=0000000000000000000000000000000000000000000000000000000000000000";
+        let config = "vless://uuid@example.com:443?security=tls&type=ws&pcs=0000000000000000000000000000000000000000000000000000000000000000";
         assert_eq!(light_backend(config), LightBackend::Xray);
 
         let config = "vless://uuid@example.com:443?security=tls&type=ws&vcn=example.com";
@@ -7461,14 +7472,14 @@ mod tests {
 #[cfg(test)]
 mod phase4_observation_capture_tests {
     use super::{
+        ProxyMetrics, STABILITY_FOLLOWUP_BUDGET, STRICT_OBSERVATION_BUDGET,
         append_observation_run_id_suffix, build_light_observation_candidate_groups,
         create_light_observation_record, create_light_publication_record,
         light_observation_decision, select_observation_sample,
-        stability_followup_candidates_by_age, workflow_run_group_id, ProxyMetrics,
-        STABILITY_FOLLOWUP_BUDGET, STRICT_OBSERVATION_BUDGET,
+        stability_followup_candidates_by_age, workflow_run_group_id,
     };
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use proxyrift::observation_v2::{
         EvidenceKind, FailureCategory, ObservationKey, ObservationOutcome, ObservationStage,
         ObservationStore, ProbeProfile, TargetHealth, TargetProfile,
@@ -7756,15 +7767,17 @@ mod phase4_observation_capture_tests {
         assert_eq!(store.append([reconnect], observed_at).unwrap(), 1);
 
         let records = store.read(observed_at).unwrap();
-        assert!(stability_followup_candidates_by_age(
-            &candidates,
-            &source_identities,
-            &store,
-            &records,
-            observed_at + 1,
-            "111111111_1",
-        )
-        .is_empty());
+        assert!(
+            stability_followup_candidates_by_age(
+                &candidates,
+                &source_identities,
+                &store,
+                &records,
+                observed_at + 1,
+                "111111111_1",
+            )
+            .is_empty()
+        );
 
         let path = store.path().to_path_buf();
         let lock_path = path.with_file_name(format!(
