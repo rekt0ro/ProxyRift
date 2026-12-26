@@ -4618,11 +4618,7 @@ async fn check_batch(
             };
             if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
                 if let Some((rejected_config, outbound_index, diagnostic)) =
-                    isolate_xray_config_failure(
-                        &log_path,
-                        &mut batch_entries,
-                        &mut pending_batches,
-                    )
+                    isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
                 {
                     println!(
                         "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
@@ -5741,11 +5737,7 @@ async fn check_batch_targets(
             };
             if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
                 if let Some((rejected_config, outbound_index, diagnostic)) =
-                    isolate_xray_config_failure(
-                        &log_path,
-                        &mut batch_entries,
-                        &mut pending_batches,
-                    )
+                    isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
                 {
                     println!(
                         "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
