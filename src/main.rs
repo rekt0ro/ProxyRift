@@ -10,7 +10,8 @@ use proxyrift::observation_v2::{
     ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::source_discovery::{
-    CollectionOutcome, content_fingerprint_changed, load_source_content_fingerprints,
+    CollectionOutcome, MAX_SOURCE_BYTES, content_fingerprint_changed,
+    load_source_content_fingerprints, source_size_exceeds_limit,
 };
 use proxyrift::speed_ranking::SpeedRankingScores;
 use proxyrift::validator::{
@@ -55,7 +56,6 @@ const MAX_WIREGUARD_ADDRESS_CONCURRENCY: usize = 4;
 
 const TCP_TIMEOUT_SECS: u64 = 3;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_REDIRECTS: usize = 2;
 
 const MAX_COLLECTED_CONFIGS: usize = 30_000;
@@ -1468,14 +1468,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             }
 
                             let declared_content_length = response.content_length();
-                            if declared_content_length
-                                .is_some_and(|length| length > MAX_SOURCE_BYTES as u64)
+                            if let Some(size_bytes) =
+                                declared_content_length.filter(|length| source_size_exceeds_limit(*length))
                             {
                                 if let Ok(mut warnings) = source_size_warnings.lock() {
                                     warnings.push((
                                         source_number,
                                         source_host_label(&current_url),
-                                        declared_content_length,
+                                        Some(size_bytes),
                                         None,
                                     ));
                                 }
@@ -1483,7 +1483,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     &source_fetch_failures,
                                     "source response exceeds size limit",
                                 );
-                                return (source_index, Vec::new(), CollectionOutcome::Failed, None);
+                                return (
+                                    source_index,
+                                    Vec::new(),
+                                    CollectionOutcome::Oversized(size_bytes),
+                                    None,
+                                );
                             }
 
                             match read_source_body(response).await {
@@ -1514,7 +1519,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         &source_fetch_failures,
                                         "source response exceeds size limit",
                                     );
-                                    return (source_index, Vec::new(), CollectionOutcome::Failed, None);
+                                    return (
+                                        source_index,
+                                        Vec::new(),
+                                        CollectionOutcome::Oversized(observed_bytes as u64),
+                                        None,
+                                    );
                                 }
 
                                 Err(SourceBodyError::Read) => {
