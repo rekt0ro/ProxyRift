@@ -3,8 +3,35 @@ require "yaml"
 workflow_path = ".github/workflows/validate.yml"
 workflow = YAML.load_file(workflow_path)
 steps = workflow.dig("jobs", "validate", "steps") || []
+cache_date = steps.find { |step| step["name"] == "Determine cargo-unmaintained cache date" }
+cache_restore = steps.find { |step| step["name"] == "Restore cargo-unmaintained data cache" }
 install = steps.find { |step| step["name"] == "Install cargo-unmaintained" }
 scan = steps.find { |step| step["name"] == "Report unmaintained Cargo dependencies" }
+cache_save = steps.find { |step| step["name"] == "Save cargo-unmaintained data cache" }
+
+cache_path = "~/.cache/cargo-unmaintained"
+cache_key = "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}"
+
+abort "CI must persist cargo-unmaintained's 30-day on-disk metadata cache between runs" unless
+  cache_date &&
+    cache_date["id"] == "cargo-unmaintained-cache-date" &&
+    cache_date["shell"] == "bash" &&
+    cache_date["run"].include?('date=$(date -u +%Y%m%d)') &&
+    cache_restore &&
+    cache_restore["id"] == "cargo-unmaintained-cache-restore" &&
+    cache_restore["uses"] == "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" &&
+    cache_restore["with"] == {
+      "path" => cache_path,
+      "key" => cache_key,
+      "restore-keys" => "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-"
+    } &&
+    cache_save &&
+    cache_save["uses"] == "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" &&
+    cache_save["if"] == "steps.cargo-unmaintained-cache-restore.outputs.cache-hit != 'true'" &&
+    cache_save["with"] == {
+      "path" => cache_path,
+      "key" => cache_key
+    }
 
 install_script = install&.fetch("run", "") || ""
 abort "CI must install the pinned cargo-unmaintained release with its lockfile and repository Rust toolchain" unless
@@ -31,8 +58,11 @@ abort "The unmaintained dependency scan must use the read-only workflow token vi
     scan["continue-on-error"].nil?
 
 abort "The maintenance scanner must run after installation and before the normal Cargo validation" unless
-  steps.index(install) < steps.index(scan) &&
-    steps.index(scan) < steps.index(steps.find { |step| step["name"] == "Verify Cargo.lock" })
+  steps.index(cache_date) < steps.index(cache_restore) &&
+    steps.index(cache_restore) < steps.index(install) &&
+    steps.index(install) < steps.index(scan) &&
+    steps.index(scan) < steps.index(cache_save) &&
+    steps.index(cache_save) < steps.index(steps.find { |step| step["name"] == "Verify Cargo.lock" })
 
 permissions = workflow["permissions"]
 abort "Maintenance scanning must retain read-only workflow permissions" unless
