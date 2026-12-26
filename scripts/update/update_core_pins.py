@@ -686,11 +686,27 @@ def build_pr_description(previous_versions, current_versions, release_metadata, 
             repository = item["repository"]
             previous = item["previous"]
             current = item["current"]
+            previous_sha = item.get("previous_sha")
+            current_sha = item.get("current_sha")
+            previous_label = (
+                f"{previous} ({previous_sha[:7]})" if previous_sha else f"{previous} (tag)"
+            )
+            current_label = (
+                f"{current} ({current_sha[:7]})" if current_sha else f"{current} (tag)"
+            )
             release_url = f"https://github.com/{repository}/releases/tag/{current}"
-            compare_url = f"https://github.com/{repository}/compare/{previous}...{current}"
+            if previous_sha and current_sha:
+                compare_url = (
+                    f"https://github.com/{repository}/compare/{previous_sha}...{current_sha}"
+                )
+            elif current_sha:
+                compare_url = f"https://github.com/{repository}/commit/{current_sha}"
+            else:
+                compare_url = f"https://github.com/{repository}/compare/{previous}...{current}"
             lines.append(
-                f"| {item['action']} | {mark}{previous}{mark} | "
-                f"{mark}{current}{mark} | [Release]({release_url}) · [Changelog]({compare_url}) |"
+                f"| {item['action']} | {mark}{previous_label}{mark} | "
+                f"{mark}{current_label}{mark} | [Release]({release_url}) · "
+                f"[Commit/changelog]({compare_url}) |"
             )
 
     if not changed and not action_changes:

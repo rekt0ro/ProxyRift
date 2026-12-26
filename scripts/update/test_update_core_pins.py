@@ -349,13 +349,13 @@ class CorePinUpdaterTests(unittest.TestCase):
         latest_cache_sha = "c" * 40
         latest_python_sha = "d" * 40
         source = (
-            "runs:\\n"
-            "  steps:\\n"
-            f"    - uses: actions/cache/restore@{previous_cache_sha} # v6.1.0\\n"
-            f"    - uses: actions/cache/save@{previous_cache_sha} # v6.1.0\\n"
-            f"    - uses: actions/setup-python@{previous_python_sha} # v7.1.0\\n"
-            "    - uses: ./local-action\\n"
-            "    - uses: owner/action@main\\n"
+            "runs:\n"
+            "  steps:\n"
+            f"    - uses: actions/cache/restore@{previous_cache_sha} # v6.1.0\n"
+            f"    - uses: actions/cache/save@{previous_cache_sha} # v6.1.0\n"
+            f"    - uses: actions/setup-python@{previous_python_sha} # v7.1.0\n"
+            "    - uses: ./local-action\n"
+            "    - uses: owner/action@main\n"
         )
         updated = update_composite_action_references(
             source,
@@ -380,7 +380,7 @@ class CorePinUpdaterTests(unittest.TestCase):
     def test_requires_a_release_comment_for_sha_pinned_composite_actions(self):
         with self.assertRaisesRegex(ValueError, "must include a stable"):
             action_references(
-                "steps:\\n  - uses: actions/checkout@" + "a" * 40 + "\\n",
+                "steps:\n  - uses: actions/checkout@" + "a" * 40 + "\n",
                 ".github/actions/example/action.yml",
             )
 
@@ -428,7 +428,9 @@ class CorePinUpdaterTests(unittest.TestCase):
                 "action": "actions/cache/restore",
                 "repository": "actions/cache",
                 "previous": "v6.1.0",
-                "current": "v6.2.0",
+                "current": "v6.1.0",
+                "previous_sha": None,
+                "current_sha": "c" * 40,
             }
         ]
 
@@ -441,12 +443,13 @@ class CorePinUpdaterTests(unittest.TestCase):
 
         self.assertEqual(title, "Bump the GitHub Actions group with 1 update")
         self.assertIn("| actions/cache/restore |", body)
+        self.assertIn("| `v6.1.0 (tag)` | `v6.1.0 (ccccccc)` |", body)
         self.assertIn(
-            "https://github.com/actions/cache/releases/tag/v6.2.0",
+            "https://github.com/actions/cache/releases/tag/v6.1.0",
             body,
         )
         self.assertIn(
-            "https://github.com/actions/cache/compare/v6.1.0...v6.2.0",
+            "https://github.com/actions/cache/commit/" + "c" * 40,
             body,
         )
 
