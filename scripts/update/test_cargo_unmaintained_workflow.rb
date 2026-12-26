@@ -5,12 +5,17 @@ workflow = YAML.load_file(workflow_path)
 steps = workflow.dig("jobs", "validate", "steps") || []
 cache_date = steps.find { |step| step["name"] == "Determine cargo-unmaintained cache date" }
 cache_restore = steps.find { |step| step["name"] == "Restore cargo-unmaintained data cache" }
+binary_restore = steps.find { |step| step["name"] == "Restore cargo-unmaintained binary cache" }
 install = steps.find { |step| step["name"] == "Install cargo-unmaintained" }
+add_path = steps.find { |step| step["name"] == "Add cargo-unmaintained to PATH" }
+binary_save = steps.find { |step| step["name"] == "Save cargo-unmaintained binary cache" }
 scan = steps.find { |step| step["name"] == "Report unmaintained Cargo dependencies" }
 cache_save = steps.find { |step| step["name"] == "Save cargo-unmaintained data cache" }
 
 cache_path = "~/.cache/cargo-unmaintained"
 cache_key = "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}"
+binary_cache_path = "${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained"
+binary_cache_key = "${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ steps.rust-toolchain.outputs.version }}"
 
 abort "CI must persist cargo-unmaintained's 30-day on-disk metadata cache between runs" unless
   cache_date &&
@@ -33,18 +38,36 @@ abort "CI must persist cargo-unmaintained's 30-day on-disk metadata cache betwee
       "key" => cache_key
     }
 
+abort "CI must cache the pinned cargo-unmaintained binary for the selected OS, architecture, and Rust toolchain" unless
+  binary_restore &&
+    binary_restore["id"] == "cargo-unmaintained-binary-cache-restore" &&
+    binary_restore["uses"] == "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" &&
+    binary_restore["with"] == {
+      "path" => binary_cache_path,
+      "key" => binary_cache_key
+    } &&
+    binary_save &&
+    binary_save["uses"] == "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" &&
+    binary_save["if"] == "steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'" &&
+    binary_save["continue-on-error"] == true &&
+    binary_save["with"] == {
+      "path" => binary_cache_path,
+      "key" => binary_cache_key
+    } &&
+    add_path &&
+    add_path["shell"] == "bash" &&
+    add_path["run"].include?('echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"')
+
 install_script = install&.fetch("run", "") || ""
-abort "CI must install the pinned cargo-unmaintained release with its lockfile and repository Rust toolchain" unless
+abort "CI must install the pinned cargo-unmaintained release only on a binary-cache miss" unless
   install &&
+    install["if"] == "steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'" &&
     install["env"] == {
       "CARGO_INSTALL_ROOT" => "${{ runner.temp }}/cargo-tools",
       "CARGO_TARGET_DIR" => "target/cargo-unmaintained",
       "RUST_TOOLCHAIN_VERSION" => "${{ steps.rust-toolchain.outputs.version }}"
     } &&
-    install_script.include?('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') &&
-    install_script.include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
-    install_script.index('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') < install_script.index('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
-    install_script.include?('echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"')
+    install_script == 'cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained'
 
 abort "The unmaintained dependency scan must use the read-only workflow token via a temporary file" unless
   scan &&
@@ -57,10 +80,13 @@ abort "The unmaintained dependency scan must use the read-only workflow token vi
     scan["if"].nil? &&
     scan["continue-on-error"].nil?
 
-abort "The maintenance scanner must run after installation and before the normal Cargo validation" unless
+abort "The maintenance scanner must run after its caches are restored and installed tools are available" unless
   steps.index(cache_date) < steps.index(cache_restore) &&
-    steps.index(cache_restore) < steps.index(install) &&
-    steps.index(install) < steps.index(scan) &&
+    steps.index(cache_restore) < steps.index(binary_restore) &&
+    steps.index(binary_restore) < steps.index(install) &&
+    steps.index(install) < steps.index(add_path) &&
+    steps.index(add_path) < steps.index(binary_save) &&
+    steps.index(binary_save) < steps.index(scan) &&
     steps.index(scan) < steps.index(cache_save) &&
     steps.index(cache_save) < steps.index(steps.find { |step| step["name"] == "Verify Cargo.lock" })
 
