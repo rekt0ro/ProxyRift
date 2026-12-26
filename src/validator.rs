@@ -1866,7 +1866,7 @@ fn stream_settings(url: &Url, host: &str) -> Result<Value, String> {
                 settings["path"] = json!(path);
             }
             if !host_header.is_empty() {
-                settings["headers"] = json!({ "Host": host_header });
+                settings["host"] = json!(host_header);
             }
             if !ws_early_data.is_empty() {
                 let early_data = ws_early_data
@@ -6940,6 +6940,18 @@ mod tests {
             config["streamSettings"]["wsSettings"]["earlyDataHeaderName"],
             "Sec-WebSocket-Protocol"
         );
+    }
+
+    #[test]
+    fn emits_websocket_host_in_independent_field() {
+        let config = parse_config(
+            "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=ws&host=edge.example",
+        )
+        .expect("VLESS WebSocket with a host header should parse");
+
+        let settings = &config["streamSettings"]["wsSettings"];
+        assert_eq!(settings["host"], "edge.example");
+        assert_eq!(settings.get("headers"), None);
     }
 
     #[test]
