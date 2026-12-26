@@ -363,7 +363,7 @@ impl CandidateProbeEvidence {
             && self.target_errors == 0
     }
 
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub fn merge(&mut self, other: Self) {
         self.attempts = self.attempts.saturating_add(other.attempts);
         self.candidate_successes = self
             .candidate_successes
@@ -382,7 +382,7 @@ pub struct ValidationObservationResult {
 }
 
 impl ValidationObservationResult {
-    pub(crate) fn merge(&mut self, other: Self) {
+    pub fn merge(&mut self, other: Self) {
         self.verified.extend(other.verified);
         for (config, evidence) in other.evidence {
             self.evidence.entry(config).or_default().merge(evidence);

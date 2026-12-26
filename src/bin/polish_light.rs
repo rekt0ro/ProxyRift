@@ -5904,7 +5904,7 @@ mod tests {
         adaptive_strict_validation_target, adaptive_transfer_test_limit,
         adjust_discovery_batch_for_yield, adjust_transfer_workers, discovery_downstream_progressed,
         final_publication_limit, has_disabled_tls_verification, history_fingerprint,
-        light_observation_decision_with_failure, light_training_features,
+        light_backend, light_observation_decision_with_failure, light_training_features,
         light_validation_report_configuration, mirror_sustained_stream_results,
         normalize_light_config, observation_fingerprint, persist_candidate_ledger,
         rank_discovery_candidates, recheck_exploration_limit, select_current_publication,
@@ -5917,7 +5917,7 @@ mod tests {
         strict_validation_target, transfer_target_batch_limit, transfer_validation_target,
         update_transfer_target_state, AdaptiveStrictValidationInputs, EvidenceKind,
         FailureCategory, LightBackend, ObservationOutcome, ProxyMetrics, SpeedRankingScores,
-        TargetHealth, TargetHealthEvidence, TransferConcurrencyState, TransferTargetState,
+        TargetHealth, TransferConcurrencyState, TransferTargetState,
         FINAL_TRANSFER_INITIAL_WORKERS, FINAL_TRANSFER_WORKERS, LIGHT_TRANSFER_STABILITY_BYTES,
         STREAM_CONTINUITY_SEGMENTS, STREAM_CONTINUITY_SEGMENT_BYTES,
     };
