@@ -1759,6 +1759,15 @@ fn stream_settings(url: &Url, host: &str) -> Result<Value, String> {
             reality["fingerprint"] = json!(fp);
         }
         if !sid.is_empty() {
+            if sid.len() > 16
+                || sid.len() % 2 != 0
+                || !sid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(
+                    "invalid REALITY shortId: expected an even number of hexadecimal characters up to 16"
+                        .to_string(),
+                );
+            }
             reality["shortId"] = json!(sid);
         }
         if spx.starts_with('/') {
@@ -3727,6 +3736,50 @@ fn xray_rejects_unencrypted_vless(value: &Value) -> bool {
     encryption.is_empty() || encryption.eq_ignore_ascii_case("none")
 }
 
+fn xray_ip_is_private_or_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            address.is_private() || address.is_loopback() || address.is_link_local()
+        }
+        IpAddr::V6(address) => {
+            if let Some(ipv4) = address.to_ipv4() {
+                ipv4.is_private() || ipv4.is_loopback() || ipv4.is_link_local()
+            } else {
+                let segments = address.segments();
+                address.is_loopback()
+                    || segments[0] & 0xfe00 == 0xfc00
+                    || segments[0] & 0xffc0 == 0xfe80
+            }
+        }
+    }
+}
+
+fn xray_rejects_unencrypted_trojan(value: &Value) -> bool {
+    if !value
+        .get("protocol")
+        .and_then(Value::as_str)
+        .is_some_and(|protocol| protocol.eq_ignore_ascii_case("trojan"))
+    {
+        return false;
+    }
+
+    let security = value
+        .get("streamSettings")
+        .and_then(|settings| settings.get("security"))
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    if !security.is_empty() && !security.eq_ignore_ascii_case("none") {
+        return false;
+    }
+
+    value
+        .get("settings")
+        .and_then(|settings| settings.get("address"))
+        .and_then(Value::as_str)
+        .and_then(|address| address.parse::<IpAddr>().ok())
+        .is_some_and(|address| !xray_ip_is_private_or_local(address))
+}
+
 fn xray_compatibility_filter(
     parsed: Vec<ParsedConfig>,
 ) -> (Vec<ParsedConfig>, Vec<RejectedConfig>) {
@@ -3754,6 +3807,11 @@ fn xray_compatibility_filter(
             rejected.push((
                 config,
                 "Xray rejects public VLESS without TLS/REALITY or VLESS encryption; use sing-box when supported".to_string(),
+            ));
+        } else if xray_rejects_unencrypted_trojan(&value) {
+            rejected.push((
+                config,
+                "Xray rejects Trojan without TLS for public IP endpoints".to_string(),
             ));
         } else {
             supported.push((config, value));
@@ -4643,7 +4701,7 @@ async fn check_batch(
                     isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
             {
                 println!(
-                    "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                    "[INFO] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
                     config_label(&rejected_config),
                     outbound_index,
                     diagnostic
@@ -5761,7 +5819,7 @@ async fn check_batch_targets(
                     isolate_xray_config_failure(&log_path, &mut batch_entries, &mut pending_batches)
             {
                 println!(
-                    "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                    "[INFO] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
                     config_label(&rejected_config),
                     outbound_index,
                     diagnostic
@@ -6664,6 +6722,39 @@ mod tests {
                 .1
                 .contains("without TLS/REALITY or VLESS encryption")
         );
+    }
+
+    #[test]
+    fn xray_rejects_public_unencrypted_trojan_before_starting_core() {
+        for config in [
+            "trojan://password@203.0.113.1:443?security=none",
+            "trojan://password@[2001:4860:4860::8888]:443?security=none",
+        ] {
+            let parsed = parse_config(config).expect("Trojan configuration should parse");
+            let (supported, rejected) =
+                xray_compatibility_filter(vec![(config.to_string(), parsed)]);
+
+            assert!(supported.is_empty());
+            assert_eq!(rejected.len(), 1);
+            assert!(rejected[0].1.contains("without TLS for public IP"));
+        }
+    }
+
+    #[test]
+    fn xray_keeps_private_or_tls_protected_trojan_endpoints() {
+        for config in [
+            "trojan://password@192.168.1.1:443?security=none",
+            "trojan://password@127.0.0.1:443?security=none",
+            "trojan://password@203.0.113.1:443?security=tls",
+            "trojan://password@example.com:443?security=none",
+        ] {
+            let parsed = parse_config(config).expect("Trojan configuration should parse");
+            let (supported, rejected) =
+                xray_compatibility_filter(vec![(config.to_string(), parsed)]);
+
+            assert_eq!(supported.len(), 1);
+            assert!(rejected.is_empty());
+        }
     }
 
     #[test]
@@ -8133,6 +8224,27 @@ mod tests {
             parsed["streamSettings"]["realitySettings"]["shortId"],
             "abcd"
         );
+    }
+
+    #[test]
+    fn reality_short_id_requires_even_hex_up_to_sixteen_characters() {
+        for short_id in ["0", "123", "0123456789abcdef0", "zz", "0g"] {
+            let config = format!(
+                "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=tcp&public_key=public-key&short_id={short_id}"
+            );
+            assert!(
+                parse_config(&config).is_err(),
+                "invalid REALITY shortId was accepted: {short_id}"
+            );
+        }
+
+        for short_id in ["a0", "ABCDEF0123456789"] {
+            let config = format!(
+                "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=reality&type=tcp&public_key=public-key&short_id={short_id}"
+            );
+            let parsed = parse_config(&config).expect("valid REALITY shortId should parse");
+            assert_eq!(parsed["streamSettings"]["realitySettings"]["shortId"], short_id);
+        }
     }
 
     #[test]

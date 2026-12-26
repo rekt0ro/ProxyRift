@@ -9,6 +9,18 @@ steps = collect.fetch("steps")
 initial_status = steps.find { |step| step["name"] == "Start Update Configs status" }
 latest_status = steps.find { |step| step["name"] == "Attach Update Configs status to latest commit" }
 final_job = workflow.dig("jobs", "update-status")
+cleanup_steps = workflow.dig("jobs", "cleanup", "steps")
+checkout_steps = (steps + cleanup_steps).select do |step|
+  step["uses"].to_s.start_with?("actions/checkout@")
+end
+
+abort "Update Configs checkouts must configure Git's initial branch as main" unless
+  checkout_steps.length == 2 &&
+    checkout_steps.all? do |step|
+      step.dig("env", "GIT_CONFIG_COUNT") == "1" &&
+        step.dig("env", "GIT_CONFIG_KEY_0") == "init.defaultBranch" &&
+        step.dig("env", "GIT_CONFIG_VALUE_0") == "main"
+    end
 
 abort "Update Configs must publish commit statuses instead of Check Runs" unless
   collect_permissions["statuses"] == "write" &&

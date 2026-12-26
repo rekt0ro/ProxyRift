@@ -1704,13 +1704,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .join(", ");
             let suffix = if source_count > 8 { ", ..." } else { "" };
 
+            let severity = source_http_status_severity(status_code);
             if matches!(status_code, 404 | 410) {
                 println!(
-                    "[WARN] [Sources] HTTP {status_code} {reason} | Observed: {source_count} | Consecutive confirmation required before quarantine | Samples: {sources}{suffix}"
+                    "[{severity}] [Sources] HTTP {status_code} {reason} | Observed: {source_count} | Consecutive confirmation required before quarantine | Samples: {sources}{suffix}"
                 );
             } else {
                 println!(
-                    "[WARN] [Sources] HTTP {status_code} {reason} | Failed: {source_count} | Samples: {sources}{suffix}"
+                    "[{severity}] [Sources] HTTP {status_code} {reason} | Failed: {source_count} | Samples: {sources}{suffix}"
                 );
             }
         }
@@ -3643,6 +3644,14 @@ fn decode_base64_variants(text: &str) -> Vec<String> {
     results
 }
 
+fn source_http_status_severity(status_code: u16) -> &'static str {
+    if matches!(status_code, 404 | 410) {
+        "INFO"
+    } else {
+        "WARN"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3658,6 +3667,14 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use std::collections::HashSet;
     use url::Url;
+
+    #[test]
+    fn missing_source_statuses_are_informational_until_confirmation() {
+        assert_eq!(super::source_http_status_severity(404), "INFO");
+        assert_eq!(super::source_http_status_severity(410), "INFO");
+        assert_eq!(super::source_http_status_severity(429), "WARN");
+        assert_eq!(super::source_http_status_severity(500), "WARN");
+    }
 
     #[test]
     fn source_host_label_excludes_credentials_path_and_query() {
