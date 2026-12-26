@@ -3067,7 +3067,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - CI run #3227 (`51940640933`) completed **successfully on the exact signed head** `b23dbc1feebb001b4265bd43217366f0c608d4cc`.
 - The CI run passed the Python suite, Ruby syntax/policy tests, shell and workflow/composite-action validation, Observation V2 runtime wiring checks, core-pin and Dependabot policy tests, Light validation/publishing tests, sing-box and Mihomo export checks, Rust formatting, **106 Rust tests (0 failed)**, Clippy, and whitespace validation.
 - Commit-signing run #1075 (`51940635501`) completed successfully. The final feature-branch head is GPG-verified.
-- CodeQL run #408 (`51940640919`) had Python, Ruby, and GitHub Actions analyses completed successfully; Rust analysis was still in progress at the time of this checkpoint. CodeQL remains separately tracked from the required code-CI gate; do not describe the entire CodeQL run as green until its Rust job completes successfully.
+- CodeQL run #408 (`51940640919`) completed **successfully on the exact head** across Rust, Python, Ruby, and GitHub Actions. CodeQL remains separately tracked from the required code-CI gate.
 - The audited workflow/composite-action set retains 52 external GitHub Action references pinned to immutable full 40-character SHAs, with upstream release-to-SHA mappings verified. Core-pin updater coverage includes lightweight and annotated/nested annotated tag resolution.
 - Toolchain pins on the feature branch are Rust 1.101.0, Python 3.15.3, and Ruby 4.1.0, all stable releases. Do not use preview/nightly builds as substitutes for stable pins.
 
@@ -3079,7 +3079,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 | 2. Production ML improvement | **ACTIVE, separate from V2**. Native Rust SpeedRanking remains the production ranking model. | Continue tracking repeatable holdout MAE/lift, coverage, drift, fallback, and model quality independently. Do not equate SpeedRanking acceptance with V2 acceptance. |
 | 3. Performance optimization | **IN PROGRESS; no speculative optimization accepted in this tranche**. The #2413 runtime snapshot is historical evidence, not proof of a causal code improvement. | Profile collection/transport and Light validation across multiple comparable successful runs. Benchmark before/after time, resource use, candidate coverage, validation outcomes, and output quality without weakening gates. |
 | 4. GitHub-only infrastructure | **PERMANENT CONSTRAINT; unchanged**. | cron-job.org remains the permanent external scheduler/dispatcher for production Update Configs and invokes GitHub Actions only via `workflow_dispatch`; do not migrate that cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML, processing, and CI stay on GitHub-hosted runners; durable state remains GitHub-native. |
-| 5. CI, security, and maintenance | **CONTINUOUS; exact-head code CI green**. Immutable action pins and stable toolchains audited; commit signature verified. | Keep exact-SHA CI mandatory, finish the outstanding Rust CodeQL analysis, and continue dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
+| 5. CI, security, and maintenance | **CONTINUOUS; exact-head code CI and CodeQL green**. Immutable action pins and stable toolchains audited; commit signature verified. | Keep exact-SHA CI and CodeQL mandatory, and continue dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
 
 #### Production boundary and next tranche
 
