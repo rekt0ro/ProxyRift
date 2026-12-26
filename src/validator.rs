@@ -1455,7 +1455,30 @@ fn normalize_xhttp_extra(value: Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(key, value)| (key, normalize_xhttp_extra(value)))
+                .map(|(key, value)| {
+                    let placement = if key.eq_ignore_ascii_case("sessionIDPlacement")
+                        || key.eq_ignore_ascii_case("seqPlacement")
+                    {
+                        value.as_str().map(|placement| {
+                            placement
+                                .chars()
+                                .filter(|character| !character.is_ascii_whitespace())
+                                .collect::<String>()
+                                .to_ascii_lowercase()
+                        })
+                    } else {
+                        None
+                    };
+                    let value = match placement {
+                        Some(placement)
+                            if matches!(placement.as_str(), "path" | "cookie" | "header" | "query") =>
+                        {
+                            Value::String(placement)
+                        }
+                        _ => normalize_xhttp_extra(value),
+                    };
+                    (key, value)
+                })
                 .collect(),
         ),
         Value::Array(values) => {
@@ -3889,6 +3912,40 @@ fn start_xray(
         .map_err(|error| error.to_string())
 }
 
+fn xray_config_error_outbound_index(log: &str, outbound_count: usize) -> Option<usize> {
+    let log = log.to_ascii_lowercase();
+    if !log.contains("failed to load config files") {
+        return None;
+    }
+
+    let (_, suffix) = log.rsplit_once("failed to build outbound config with tag out-")?;
+    let digits = suffix
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>();
+    if digits.is_empty() {
+        return None;
+    }
+
+    let index = digits.parse::<usize>().ok()?;
+    (index < outbound_count).then_some(index)
+}
+
+fn isolate_xray_config_failure(
+    log_path: &std::path::Path,
+    batch_entries: &mut Vec<(String, Value)>,
+    pending_batches: &mut Vec<Vec<(String, Value)>>,
+) -> Option<(String, usize, String)> {
+    let log = fs::read_to_string(log_path).ok()?;
+    let index = xray_config_error_outbound_index(&log, batch_entries.len())?;
+    let rejected_config = batch_entries.remove(index).0;
+    if !batch_entries.is_empty() {
+        pending_batches.push(std::mem::take(batch_entries));
+    }
+
+    Some((rejected_config, index, xray_log_tail(log_path)))
+}
+
 fn xray_log_tail(log_path: &std::path::Path) -> String {
     static XRAY_UUID_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
     static XRAY_SECRET_PATTERN: OnceLock<regex::Regex> = OnceLock::new();
@@ -4511,7 +4568,7 @@ async fn check_batch(
             continue;
         }
 
-        let batch_entries = split_batches
+        let mut batch_entries = split_batches
             .into_iter()
             .next()
             .expect("split helper always returns at least one batch");
@@ -4544,7 +4601,8 @@ async fn check_batch(
         };
 
         if !ports_ready(&mut child, &local_ports).await {
-            let failure_state = match child.try_wait().ok().flatten() {
+            let exit_status = child.try_wait().ok().flatten();
+            let failure_state = match exit_status.as_ref() {
                 Some(status) => format!(
                     "process exited before listeners were ready (success={}, code={:?})",
                     status.success(),
@@ -4555,6 +4613,26 @@ async fn check_batch(
                     CORE_START_TIMEOUT.as_secs()
                 ),
             };
+            if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
+                if let Some((rejected_config, outbound_index, diagnostic)) =
+                    isolate_xray_config_failure(
+                        &log_path,
+                        &mut batch_entries,
+                        &mut pending_batches,
+                    )
+                {
+                    println!(
+                        "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                        config_label(&rejected_config),
+                        outbound_index,
+                        diagnostic
+                    );
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_dir_all(&work);
+                    continue;
+                }
+            }
             core_failures += 1;
             let _ = child.kill();
             let _ = child.wait();
@@ -5613,7 +5691,7 @@ async fn check_batch_targets(
             continue;
         }
 
-        let batch_entries = split_batches
+        let mut batch_entries = split_batches
             .into_iter()
             .next()
             .expect("split helper always returns at least one batch");
@@ -5646,7 +5724,8 @@ async fn check_batch_targets(
         };
 
         if !ports_ready(&mut child, &local_ports).await {
-            let failure_state = match child.try_wait().ok().flatten() {
+            let exit_status = child.try_wait().ok().flatten();
+            let failure_state = match exit_status.as_ref() {
                 Some(status) => format!(
                     "process exited before listeners were ready (success={}, code={:?})",
                     status.success(),
@@ -5657,6 +5736,26 @@ async fn check_batch_targets(
                     CORE_START_TIMEOUT.as_secs()
                 ),
             };
+            if exit_status.as_ref().and_then(|status| status.code()) == Some(23) {
+                if let Some((rejected_config, outbound_index, diagnostic)) =
+                    isolate_xray_config_failure(
+                        &log_path,
+                        &mut batch_entries,
+                        &mut pending_batches,
+                    )
+                {
+                    println!(
+                        "[WARN] [Xray] Rejected candidate with invalid outbound config | {} | out-{} | {}",
+                        config_label(&rejected_config),
+                        outbound_index,
+                        diagnostic
+                    );
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_dir_all(&work);
+                    continue;
+                }
+            }
             core_failures += 1;
             let _ = child.kill();
             let _ = child.wait();
@@ -6928,6 +7027,36 @@ mod tests {
             .expect("blank security should use Trojan's TLS default");
 
         assert_eq!(config["streamSettings"]["security"], "tls");
+    }
+
+    #[test]
+    fn normalizes_whitespace_in_xhttp_session_placements() {
+        let config = "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls&type=xhttp&extra=%7B%22sessionIDPlacement%22%3A%22quer%20y%22%2C%22seqPlacement%22%3A%22he%20ader%22%7D";
+        let parsed = parse_config(config).expect("XHTTP extra should parse");
+
+        assert_eq!(
+            parsed["streamSettings"]["xhttpSettings"]["extra"]["sessionIDPlacement"],
+            "query"
+        );
+        assert_eq!(
+            parsed["streamSettings"]["xhttpSettings"]["extra"]["seqPlacement"],
+            "header"
+        );
+    }
+
+    #[test]
+    fn identifies_candidate_causing_xray_config_parse_failure() {
+        let log = "Failed to start: main: failed to load config files: [/tmp/xray.json] > infra/conf: failed to build outbound config with tag out-2 > infra/conf: failed to build stream settings for outbound detour > infra/conf: Failed to build XHTTP config. > infra/conf: unsupported session placement: quer y";
+
+        assert_eq!(xray_config_error_outbound_index(log, 6), Some(2));
+        assert_eq!(xray_config_error_outbound_index(log, 2), None);
+        assert_eq!(
+            xray_config_error_outbound_index(
+                "process exited before listeners were ready (success=false, code=Some(23))",
+                6
+            ),
+            None
+        );
     }
 
     #[test]
