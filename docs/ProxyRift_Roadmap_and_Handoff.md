@@ -3121,3 +3121,53 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - Continue to keep ML Intelligence V2 in `shadow_only` until representative evidence, independent partitions, calibration/test quality, delayed Stability maturity, and all other formal Phase 4 acceptance requirements pass.
 - Phase 5 remains blocked on formal Phase 4 acceptance. The all-phases deployment freeze remains ACTIVE. PR #394 does not authorize V2 production ranking, eligibility, validation, selection, quota, or publication influence.
 - The canonical roadmap/handoff remains maintained **only on `test`** after each implementation tranche. No implementation or production subscription files are changed by this documentation update.
+
+
+### 14.56 Phase 4 ML shadow evidence sampling expansion — PR #396 (2026-12-26)
+
+#### Branch and review state
+
+- Opened a fresh implementation branch, `ml-v2-shadow-evidence-budget`, from the verified `main` base `6e454184fd2c318e4042fe0552e348c7a0908790`. It is distinct from both `main` and `test`.
+- Pull request [#396 — feat: expand ML V2 shadow evidence sampling](https://github.com/rekt0ro/ProxyRift/pull/396) targets `main`. It remains **OPEN, UNMERGED, and not deployed**; no merge was performed as part of this tranche.
+- Final PR and feature-branch head: `0e4eadf6cfc68addbe182443f71f12e87ad056e5`. GitHub reports its GPG signature as verified (`verification.verified=true`, reason `valid`).
+- The PR contains two commits and one changed implementation file (`src/bin/polish_light.rs`), with 58 additions and 6 deletions after formatting. No production subscription files, classifier implementation, workflow scheduler, or handoff files are changed by the feature branch.
+
+#### Bounded shadow-observation sampling changes
+
+- Doubled the bounded direct StrictValidation observation sample budget from **32 to 64 candidates per Update Configs run**.
+- Doubled the delayed Stability reconnect follow-up sample budget from **24 to 48 candidates per run**.
+- Added explicit sample-yield logs. StrictValidation now reports eligible, selected, and configured-budget counts. The delayed Stability path reports the eligible count before sampling, the selected count, and the configured budget.
+- Added regression coverage asserting the two configured budgets, exact sample caps, unique selected candidates, and deterministic selection for fixed seeds.
+- The sampling function's existing diversity behavior remains in force. The change does not weaken source/candidate/target/run provenance or holdout grouping.
+
+#### Exact-head validation and security
+
+- CI run #3232 (`51943903651`) completed successfully on the exact final signed head `0e4eadf6cfc68addbe182443f71f12e87ad056e5`.
+- Rust formatting, all configured Rust test targets, Clippy, and whitespace validation passed. The main Rust test target reported **107 passed, 0 failed**; the other Rust test targets in the same CI job also completed successfully.
+- The CI job also passed the configured Python/Ruby checks, shell and workflow/action validation, Observation V2 runtime wiring, core-pin and Dependabot policy tests, Light validation/state-publishing checks, and sing-box/Mihomo export validation.
+- Commit-signing run #1085 (`51943898426`) completed successfully. GitHub reports the final branch head as GPG-verified.
+- CodeQL run #413 (`51943903659`) was launched against the same exact head. Python, Ruby, and GitHub Actions analyses completed successfully; Rust analysis was still **IN PROGRESS** at this handoff checkpoint. Do not treat CodeQL as complete until that Rust job finishes. CI #3232 itself is green.
+
+#### Safety boundary and interpretation
+
+- This tranche increases the opportunity to observe candidate-level outcomes; it does **not** guarantee that additional negative labels will be produced. The negative-label predicate, healthy-target requirements, DirectProbe provenance rules, unknown/target-unavailable exclusions, chronological candidate-group split, cross-run leakage exclusions, label-maturity rules, calibration/test minimums, and model acceptance thresholds are unchanged.
+- No classifier, feature, calibration, holdout, Stability label definition, model weights, or Phase 4 acceptance logic was modified.
+- ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**. It has no production ranking, eligibility, selection, validation, quota, or publication influence. Production SpeedRanking remains its separate active track.
+- Since PR #396 is unmerged, these larger sample budgets have not yet changed production Update Configs behavior or the existing observation archive. Do not claim production evidence yield or Phase 4 acceptance from this code-only validation.
+- After normal PR review and an explicitly authorized merge, inspect the first comparable production Update Configs runs for the new StrictValidation and delayed Stability eligible/selected/budget logs. Then evaluate the resulting Observation V2 reports for representative candidate-specific negative labels and independently held-out Stability train/calibration/test rows. Missing or immature follow-ups must remain unlabelled; do not infer negatives from skipped runs or unavailable targets.
+
+#### Five-workstream status and next action
+
+| Workstream | State after PR #396 | Next action |
+|---|---|---|
+| 1. ML Intelligence V2 activation | **IN PROGRESS / SHADOW ONLY / NOT ACCEPTED**. Bounded evidence sampling increased; formal Phase 4 gates remain unsatisfied. | Review PR #396; after an authorized merge, measure evidence yield over repeated comparable production runs and complete independent partitions, mature Stability coverage, calibration/test quality, and all formal Phase 4 checks. |
+| 2. Production ML improvement | **ACTIVE, separate from V2**. Native Rust SpeedRanking remains production ranking. | Continue independent holdout lift/MAE, coverage, drift, fallback, and quality evaluation. |
+| 3. Performance optimization | **IN PROGRESS; no runtime optimization claim in this tranche**. | Profile repeated comparable runs without weakening validation, diversity, data quality, or publication safety. |
+| 4. GitHub-only infrastructure | **PERMANENT CONSTRAINT; unchanged**. | cron-job.org remains the permanent production Update Configs scheduler/dispatcher and triggers GitHub Actions via `workflow_dispatch` only. Do not move that production cadence to GitHub Actions `schedule`. All ProxyRift execution, builds, validation, ML, processing, and CI remain on GitHub-hosted runners; durable state remains GitHub-native. |
+| 5. CI, security, and maintenance | **CONTINUOUS**. Exact-head code CI and GPG signing passed; CodeQL Rust analysis pending at this checkpoint. | Keep exact-SHA CI mandatory, close CodeQL #413 only after Rust analysis succeeds, and continue dependency, action-pin, permissions, secrets, and artifact-provenance audits. |
+
+#### Promotion boundary and handoff ownership
+
+- PR #396 is a bounded shadow-evidence capture change, not a Phase 4 acceptance or production activation change. Phase 5 remains blocked on formal Phase 4 acceptance, and the all-phases deployment freeze remains **ACTIVE**.
+- Do not merge PR #396 or promote ML V2 based solely on green CI. Preserve the normal review and explicit promotion decision.
+- The canonical roadmap/handoff remains maintained **only on `test`**. This section is a documentation-only checkpoint; no implementation or production subscription file is changed on `test`, `main`, or any other branch by this handoff update.
