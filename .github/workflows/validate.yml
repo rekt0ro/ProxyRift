@@ -61,7 +61,7 @@ jobs:
       - name: Verify Python version pin
         run: |
           python --version
-          python -c 'import pathlib, sys; expected = pathlib.Path(".python-version").read_text().strip(); actual = ".".join(map(str, sys.version_info[:3])); assert actual == expected, f"Python {actual} does not match .python-version ({expected})"'
+          python -c 'import pathlib, sys; expected = pathlib.Path(".python-version").read_text().strip(); actual = ".".join(map(str, sys.version_info[:3])); assert actual == expected, f"Python {actual} does not match .python-version ({expected})'
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e # v1.351.0
@@ -138,6 +138,7 @@ jobs:
           CARGO_TARGET_DIR: target/cargo-unmaintained
           RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
 

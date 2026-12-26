@@ -6,6 +6,7 @@ steps = workflow.dig("jobs", "validate", "steps") || []
 install = steps.find { |step| step["name"] == "Install cargo-unmaintained" }
 scan = steps.find { |step| step["name"] == "Report unmaintained Cargo dependencies" }
 
+install_script = install&.fetch("run", "") || ""
 abort "CI must install the pinned cargo-unmaintained release with its lockfile and repository Rust toolchain" unless
   install &&
     install["env"] == {
@@ -13,8 +14,10 @@ abort "CI must install the pinned cargo-unmaintained release with its lockfile a
       "CARGO_TARGET_DIR" => "target/cargo-unmaintained",
       "RUST_TOOLCHAIN_VERSION" => "${{ steps.rust-toolchain.outputs.version }}"
     } &&
-    install["run"].include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
-    install["run"].include?('echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"')
+    install_script.include?('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') &&
+    install_script.index('export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"') < install_script.index('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
+    install_script.include?('cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained') &&
+    install_script.include?('echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"')
 
 abort "The unmaintained dependency scan must use the read-only workflow token via a temporary file" unless
   scan &&
@@ -38,4 +41,24 @@ abort "Maintenance scanning must retain read-only workflow permissions" unless
 abort "The temporary dependency refresh command must not remain in CI" if
   steps.any? { |step| step["name"] == "Refresh pinned async dependency" }
 
-puts "CI runs a pinned, non-blocking unmaintained dependency report while preserving scanner failure visibility."
+metadata = File.read("Cargo.toml")
+ignore_match = metadata.match(/^\[workspace\.metadata\.unmaintained\]\s*\nignore\s*=\s*\[(.*?)\]/m)
+abort "The scanner must narrowly ignore the generated windows-rs target crates" unless ignore_match
+
+ignored_packages = ignore_match[1].scan(/"([^"]+)"/).flatten
+expected_ignored_packages = %w[
+  windows-targets
+  windows_aarch64_gnullvm
+  windows_aarch64_msvc
+  windows_i686_gnu
+  windows_i686_gnullvm
+  windows_i686_msvc
+  windows_x86_64_gnu
+  windows_x86_64_gnullvm
+  windows_x86_64_msvc
+]
+abort "The scanner ignore list must match only the generated windows-rs target crates" unless
+  ignored_packages == expected_ignored_packages &&
+    !ignored_packages.include?("cfg-if")
+
+puts "CI runs a pinned, non-blocking unmaintained dependency report with a narrow windows-rs exception."
