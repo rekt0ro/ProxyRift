@@ -15,8 +15,10 @@ const MAX_CUTOFF_AUDIT_REPOS: usize = 25;
 const MAX_TREE_SCANS: usize = 150;
 const MAX_TREE_FILES_PER_REPO: usize = 40;
 const MAX_ACTIVE_SOURCES: usize = 600;
+pub const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const SOURCE_CONTENT_STALE_SECS: u64 = 2 * 60 * 60;
 const MAX_STALE_SOURCE_PROBES_PER_RUN: usize = 100;
+const SOURCE_SIZE_PROBE_CONCURRENCY: usize = 16;
 const MAX_NEW_SOURCES: usize = 800;
 const MAX_NEW_SOURCES_PER_REPO: usize = 25;
 const MAX_KNOWN_REFRESH_SOURCES: usize = 800;
@@ -378,8 +380,13 @@ struct Candidate {
 pub enum CollectionOutcome {
     Success(usize),
     Failed,
+    Oversized(u64),
     NotFound(u16),
     PermanentlyFailed(u16),
+}
+
+pub fn source_size_exceeds_limit(size_bytes: u64) -> bool {
+    size_bytes > MAX_SOURCE_BYTES as u64
 }
 
 struct Registry {
@@ -913,6 +920,18 @@ impl Registry {
                 object.insert("not_found_streak".into(), Value::from(0u64));
                 object.remove("last_http_status");
                 false
+            }
+            CollectionOutcome::Oversized(size_bytes) => {
+                object.insert("configs_last_run".into(), Value::from(0u64));
+                object.insert("failures".into(), Value::from(failures.saturating_add(1)));
+                object.insert("failure_streak".into(), Value::from(MAX_FAILURE_STREAK));
+                object.insert("empty_streak".into(), Value::from(0u64));
+                object.insert("not_found_streak".into(), Value::from(0u64));
+                object.insert("permanently_failed".into(), Value::Bool(true));
+                object.remove("last_http_status");
+                object.insert("oversized_bytes".into(), Value::from(size_bytes));
+                object.insert("retired_at".into(), Value::from(now));
+                true
             }
             CollectionOutcome::NotFound(status) => {
                 let next_not_found_streak = not_found_streak.saturating_add(1);
@@ -1507,6 +1526,38 @@ async fn audit_cutoff_readme_yield(
     );
 }
 
+async fn declared_source_size(client: &Client, url: String) -> Option<(String, u64)> {
+    let parsed = Url::parse(&url).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("raw.githubusercontent.com") {
+        return None;
+    }
+
+    let response = client.head(parsed).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+
+    let size_bytes = response.content_length()?;
+    source_size_exceeds_limit(size_bytes).then_some((url, size_bytes))
+}
+
+async fn find_oversized_sources(client: &Client, urls: &[String]) -> Vec<(String, u64)> {
+    let mut probes = stream::iter(urls.iter().cloned().map(|url| {
+        let client = client.clone();
+        async move { declared_source_size(&client, url).await }
+    }))
+    .buffer_unordered(SOURCE_SIZE_PROBE_CONCURRENCY);
+
+    let mut oversized = Vec::new();
+    while let Some(result) = probes.next().await {
+        if let Some(result) = result {
+            oversized.push(result);
+        }
+    }
+    oversized.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    oversized
+}
+
 pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::Error + Send + Sync>>
 {
     let root = project_root()?;
@@ -1610,13 +1661,35 @@ pub async fn discover_and_write() -> Result<(usize, usize), Box<dyn std::error::
         registry.add_candidate(candidate, now);
     }
 
-    let ordered = select_active_sources(
+    let mut ordered = select_active_sources(
         &registry,
         &new_candidates,
         &known_candidates,
         now,
         MAX_ACTIVE_SOURCES,
     );
+
+    let newly_selected_sources = ordered
+        .iter()
+        .filter(|url| !existing_urls.contains(*url))
+        .cloned()
+        .collect::<Vec<_>>();
+    let oversized_sources = find_oversized_sources(&client, &newly_selected_sources).await;
+    if !oversized_sources.is_empty() {
+        let oversized_urls = oversized_sources
+            .iter()
+            .map(|(url, _)| url.clone())
+            .collect::<HashSet<_>>();
+        for (url, size_bytes) in &oversized_sources {
+            registry.record_outcome(url, CollectionOutcome::Oversized(*size_bytes), now);
+        }
+        ordered.retain(|url| !oversized_urls.contains(url));
+        println!(
+            "[INFO] [Discovery] New sources rejected by size preflight | Count: {} | Limit: {} bytes",
+            oversized_sources.len(),
+            MAX_SOURCE_BYTES
+        );
+    }
 
     let mut protected = ordered.iter().cloned().collect::<HashSet<_>>();
     let stale_probes = registry.stale_probe_urls(MAX_STALE_SOURCE_PROBES_PER_RUN, &protected);
@@ -3603,6 +3676,56 @@ mod tests {
             Some((812, 1000, 12345))
         );
         assert_eq!(super::parse_core_rate_limit(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn source_size_limit_is_exclusive_above_eight_mib() {
+        assert!(!super::source_size_exceeds_limit(
+            super::MAX_SOURCE_BYTES as u64
+        ));
+        assert!(super::source_size_exceeds_limit(
+            super::MAX_SOURCE_BYTES as u64 + 1
+        ));
+    }
+
+    #[test]
+    fn oversized_sources_are_quarantined_until_the_retry_cooldown() {
+        let mut registry = Registry::new(1);
+        let candidate = Candidate {
+            url: "https://raw.githubusercontent.com/example/repo/main/subscriptions/all.txt"
+                .to_string(),
+            repo: "example/repo".to_string(),
+            repo_rank: 0,
+            priority: 100,
+        };
+        let oversized_bytes = super::MAX_SOURCE_BYTES as u64 + 1;
+
+        registry.add_candidate(&candidate, 1);
+        assert!(registry.record_outcome(
+            &candidate.url,
+            CollectionOutcome::Oversized(oversized_bytes),
+            2
+        ));
+
+        let record = registry.sources().get(&candidate.url).expect("record");
+        assert_eq!(record["failure_streak"], MAX_FAILURE_STREAK);
+        assert_eq!(record["oversized_bytes"], oversized_bytes);
+        assert_eq!(record.get("last_http_status"), None);
+        assert_eq!(record["permanently_failed"], true);
+        assert!(
+            registry
+                .active_urls(1, &HashSet::new(), &HashSet::new())
+                .is_empty()
+        );
+        assert!(registry.stale_probe_urls(1, &HashSet::new()).is_empty());
+
+        let recoverable = HashSet::from([candidate.url.clone()]);
+        let after_cooldown = 2 + RETIRED_SOURCE_COOLDOWN_SECS + 1;
+        assert!(registry.is_recoverable(&candidate.url, after_cooldown));
+        assert_eq!(
+            registry.active_urls(1, &HashSet::new(), &recoverable),
+            vec![candidate.url]
+        );
     }
 
     #[test]
