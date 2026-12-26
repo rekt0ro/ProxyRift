@@ -132,6 +132,20 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
 
+      - name: Determine cargo-unmaintained cache date
+        id: cargo-unmaintained-cache-date
+        shell: bash
+        run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cargo-unmaintained data cache
+        id: cargo-unmaintained-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cargo-unmaintained
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-
+
       - name: Install cargo-unmaintained
         env:
           CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
@@ -153,6 +167,14 @@ jobs:
           printf '%s' "$CARGO_UNMAINTAINED_GITHUB_TOKEN" > "$token_path"
           chmod 600 "$token_path"
           GITHUB_TOKEN_PATH="$token_path" cargo unmaintained --all-targets --no-exit-code --tree --color never
+
+
+      - name: Save cargo-unmaintained data cache
+        if: steps.cargo-unmaintained-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cargo-unmaintained
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}
 
       - name: Verify Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
