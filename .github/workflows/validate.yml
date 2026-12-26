@@ -132,6 +132,25 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
 
+      - name: Install cargo-unmaintained
+        env:
+          CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
+        run: |
+          cargo install --locked --version 2.1.0 cargo-unmaintained
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+
+      - name: Report unmaintained Cargo dependencies
+        env:
+          CARGO_UNMAINTAINED_GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          token_path="$RUNNER_TEMP/cargo-unmaintained-github-token"
+          trap 'rm -f "$token_path"' EXIT
+          printf '%s' "$CARGO_UNMAINTAINED_GITHUB_TOKEN" > "$token_path"
+          chmod 600 "$token_path"
+          GITHUB_TOKEN_PATH="$token_path" cargo unmaintained --all-targets --no-exit-code --tree --color never
+
       - name: Verify Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
 
@@ -177,6 +196,8 @@ jobs:
       - name: Validate Dependabot auto-merge workflow
         run: ruby scripts/update/test_dependabot_auto_merge_workflow.rb
 
+      - name: Validate cargo-unmaintained workflow integration
+        run: ruby scripts/update/test_cargo_unmaintained_workflow.rb
       - name: Validate commit signing workflow
         run: ruby scripts/update/test_sign_commits_workflow.rb
       - name: Validate CI trigger policy
