@@ -957,7 +957,7 @@ def main():
 
     print(
         f"Resolved Python {python_version}, Ruby {ruby_version}, "
-        f"Xray {action_values['XRAY_VERSION_PIN']}, 
+        f"Xray {action_values['XRAY_VERSION_PIN']}, "
         f"sing-box {action_values['SINGBOX_VERSION_PIN']}, "
         f"and Mihomo {action_values['MIHOMO_VERSION_PIN']}; "
         f"updated {len(action_changes)} composite GitHub Action references; "
