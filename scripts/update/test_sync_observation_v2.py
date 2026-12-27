@@ -124,11 +124,46 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         }
         return json.dumps(record, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
 
-    def snapshot(self, *records: bytes) -> bytes:
-        return self.archive(
-            f"observations-v2.jsonl.{self.key_id}",
-            b"".join(records),
-        )
+    def snapshot(
+        self,
+        *records: bytes,
+        checkpoint: dict[str, object] | None = None,
+    ) -> bytes:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                f"observations-v2.jsonl.{self.key_id}",
+                b"".join(records),
+            )
+            if checkpoint is not None:
+                archive.writestr(
+                    f"observations-v2.inventory.{self.key_id}.json",
+                    json.dumps(checkpoint, separators=(",", ":"), sort_keys=True),
+                )
+        return stream.getvalue()
+
+    def checkpoint(
+        self,
+        run_id: str = "104_1",
+        pruned_at: int | None = None,
+    ) -> dict[str, object]:
+        timestamp = int(self.now - 30 if pruned_at is None else pruned_at)
+        return {
+            "schema_version": 1,
+            "key_id": self.key_id,
+            "pruned_at": timestamp,
+            "run_id": run_id,
+            "signature": sync.inventory_checkpoint_signature(
+                self.secret,
+                self.key_id,
+                timestamp,
+                run_id,
+            ),
+        }
+
+    def restore_status(self) -> dict[str, object]:
+        path = Path(self.env["PROXYRIFT_TMP_DIR"]) / sync.RESTORE_STATUS_FILE
+        return json.loads(path.read_text(encoding="utf-8"))
 
     def restored_records(self) -> list[dict[str, object]]:
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
@@ -179,6 +214,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         self.assertEqual(markers, {"latest", "previous", "oldest", "shared-legacy"})
         self.assertEqual(len(records), 4)
         self.assertEqual(download.call_count, 3)
+        self.assertEqual(self.restore_status(), {"complete": True})
         self.assertEqual(
             [record["marker"] for record in records],
             ["shared-legacy", "oldest", "previous", "latest"],
@@ -208,6 +244,8 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             [record["marker"] for record in self.restored_records()],
             ["latest"],
         )
+        self.assertEqual(self.restore_status(), {"complete": False})
+        self.assertFalse(sync._checkpoint_path(Path(self.env["PROXYRIFT_TMP_DIR"]), self.key_id).exists())
 
 
     def test_restore_rejects_observation_id_collisions_across_snapshots(self) -> None:
@@ -367,19 +405,21 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
     def test_restore_skips_without_an_available_previous_artifact(self) -> None:
         with self.api([]):
             self.assertEqual(sync.restore(self.env, self.now), 0)
-        self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
+        self.assertEqual(self.restore_status(), {"complete": True})
+        self.assertFalse((Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}").exists())
 
     def test_api_errors_do_not_block_update_collection(self) -> None:
         with patch.object(sync, "_github_json", side_effect=URLError("temporary network failure")):
             self.assertEqual(sync.restore(self.env, self.now), 0)
-        self.assertFalse(Path(self.env["PROXYRIFT_TMP_DIR"]).exists())
+        self.assertEqual(self.restore_status(), {"complete": False})
 
     def test_restore_skips_outside_allowlisted_branches(self) -> None:
         unsupported_branch = dict(self.env, GITHUB_REF_NAME="feature")
         with patch.object(sync, "_github_json") as api:
             self.assertEqual(sync.restore(unsupported_branch, self.now), 0)
         api.assert_not_called()
-        self.assertFalse(Path(unsupported_branch["PROXYRIFT_TMP_DIR"]).exists())
+        status_path = Path(unsupported_branch["PROXYRIFT_TMP_DIR"]) / sync.RESTORE_STATUS_FILE
+        self.assertEqual(json.loads(status_path.read_text(encoding="utf-8")), {"complete": False})
 
     def test_restore_skips_when_the_hmac_key_is_invalid_or_missing(self) -> None:
         invalid = dict(self.env, PROXYRIFT_OBSERVATION_HMAC_KEY="short")
@@ -389,11 +429,14 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             missing.pop("PROXYRIFT_OBSERVATION_HMAC_KEY")
             self.assertEqual(sync.restore(missing, self.now), 0)
         api.assert_not_called()
+        self.assertEqual(self.restore_status(), {"complete": False})
 
     def test_extract_store_accepts_a_store_above_the_previous_96_mib_limit(self) -> None:
         store = b"x" * (100 * 1024 * 1024)
         payload = self.archive(f"observations-v2.jsonl.{self.key_id}", store)
-        self.assertEqual(sync._extract_store(payload, self.key_id), store)
+        restored, checkpoint = sync._extract_store(payload, self.key_id, self.secret, self.now)
+        self.assertEqual(restored, store)
+        self.assertIsNone(checkpoint)
 
     def test_extract_store_rejects_a_store_above_the_configured_limit(self) -> None:
         payload = self.archive(
@@ -402,7 +445,122 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         )
         with patch.object(sync, "MAX_STORE_BYTES", 64):
             with self.assertRaisesRegex(ValueError, "invalid size"):
-                sync._extract_store(payload, self.key_id)
+                sync._extract_store(payload, self.key_id, self.secret, self.now)
+
+
+
+    def test_restore_does_not_mark_inventory_complete_when_artifact_metadata_is_malformed(self) -> None:
+        malformed = self.artifact(104, self.now - 60)
+        malformed.pop("workflow_run")
+        with self.api([malformed]):
+            self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(self.restore_status(), {"complete": False})
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
+
+    def test_restore_does_not_mark_inventory_complete_when_an_observation_artifact_expired_early(self) -> None:
+        expired = self.artifact(104, self.now - 60, expired=True)
+        with self.api([expired]):
+            self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(self.restore_status(), {"complete": False})
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
+
+    def test_inventory_checkpoint_signature_is_verified_and_supersedes_older_snapshots(self) -> None:
+        latest = self.artifact(105, self.now - 30)
+        checkpoint_artifact = self.artifact(104, self.now - 60)
+        oldest = self.artifact(103, self.now - 90)
+        checkpoint = self.checkpoint(run_id="104_1")
+        payloads = {
+            latest["archive_download_url"]: self.snapshot(
+                self.observation_record(105, "after-checkpoint")
+            ),
+            checkpoint_artifact["archive_download_url"]: self.snapshot(
+                self.observation_record(104, "checkpoint"),
+                checkpoint=checkpoint,
+            ),
+            oldest["archive_download_url"]: self.snapshot(
+                self.observation_record(103, "before-checkpoint")
+            ),
+        }
+        with self.api([latest, checkpoint_artifact, oldest]):
+            with patch.object(
+                sync,
+                "_download_artifact",
+                side_effect=lambda url, token: payloads[url],
+            ) as download:
+                self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(
+            {record["marker"] for record in self.restored_records()},
+            {"after-checkpoint", "checkpoint"},
+        )
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(self.restore_status(), {"complete": True})
+        restored_checkpoint = sync._checkpoint_path(
+            Path(self.env["PROXYRIFT_TMP_DIR"]),
+            self.key_id,
+        )
+        self.assertEqual(
+            json.loads(restored_checkpoint.read_text(encoding="utf-8")),
+            checkpoint,
+        )
+
+    def test_failed_newer_snapshot_prevents_checkpoint_propagation_and_cleanup(self) -> None:
+        latest = self.artifact(105, self.now - 30)
+        checkpoint_artifact = self.artifact(104, self.now - 60)
+        checkpoint = self.checkpoint(run_id="104_1")
+        payloads = {
+            latest["archive_download_url"]: b"invalid zip",
+            checkpoint_artifact["archive_download_url"]: self.snapshot(
+                self.observation_record(104, "checkpoint"),
+                checkpoint=checkpoint,
+            ),
+        }
+        with self.api([latest, checkpoint_artifact]):
+            with patch.object(
+                sync,
+                "_download_artifact",
+                side_effect=lambda url, token: payloads[url],
+            ):
+                self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["checkpoint"],
+        )
+        self.assertEqual(self.restore_status(), {"complete": False})
+        self.assertFalse(
+            sync._checkpoint_path(Path(self.env["PROXYRIFT_TMP_DIR"]), self.key_id).exists()
+        )
+
+
+    def test_inventory_checkpoint_must_match_the_artifact_run_attempt(self) -> None:
+        checkpoint = self.checkpoint(run_id="103_1")
+        payload = self.snapshot(
+            self.observation_record(104, "checkpoint"),
+            checkpoint=checkpoint,
+        )
+        artifact = self.artifact(104, self.now - 60)
+        with self.api([artifact]):
+            with patch.object(sync, "_download_artifact", return_value=payload):
+                self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(self.restore_status(), {"complete": False})
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
+
+    def test_inventory_checkpoint_rejects_an_invalid_signature(self) -> None:
+        checkpoint = self.checkpoint()
+        checkpoint["signature"] = "0" * 64
+        payload = self.snapshot(
+            self.observation_record(104, "checkpoint"),
+            checkpoint=checkpoint,
+        )
+        with self.assertRaisesRegex(ValueError, "signature is invalid"):
+            sync._extract_store(payload, self.key_id, self.secret, self.now)
 
     def test_observation_store_and_archive_limits_cover_live_history(self) -> None:
         self.assertEqual(sync.MAX_RECORDS, 1_536_000)
@@ -432,6 +590,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
             ["fallback"],
         )
         self.assertEqual(download.call_count, 2)
+        self.assertEqual(self.restore_status(), {"complete": False})
 
 
 if __name__ == "__main__":

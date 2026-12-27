@@ -33,6 +33,7 @@ MAX_RECORDS = 1_536_000
 MAX_STORE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ARCHIVE_BYTES = MAX_STORE_BYTES + 1024 * 1024
 ARTIFACT_PAGES = 10
+RESTORE_STATUS_FILE = "observations-v2-restore-status.json"
 
 
 def _artifact_run_attempt(
@@ -62,6 +63,67 @@ def observation_key_id(secret: str) -> str:
     ):
         raise ValueError("Observation HMAC key is invalid")
     return hmac.new(secret_bytes, KEY_ID_MESSAGE, hashlib.sha256).digest()[:8].hex()
+
+
+
+def inventory_checkpoint_signature(
+    secret: str,
+    key_id: str,
+    pruned_at: int,
+    run_id: str,
+) -> str:
+    payload = bytearray()
+    for component in (
+        key_id.encode("utf-8"),
+        pruned_at.to_bytes(8, "big"),
+        run_id.encode("utf-8"),
+    ):
+        payload.extend(len(component).to_bytes(8, "big"))
+        payload.extend(component)
+    domain = b"inventory-checkpoint"
+    message = bytearray(b"ProxyRift Observation V2\0")
+    message.extend(len(domain).to_bytes(8, "big"))
+    message.extend(domain)
+    message.extend(len(payload).to_bytes(8, "big"))
+    message.extend(payload)
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def _write_restore_status(temp_root: Path, complete: bool) -> None:
+    temp_root.mkdir(parents=True, exist_ok=True)
+    target = temp_root / RESTORE_STATUS_FILE
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        dir=temp_root,
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump({"complete": complete}, stream, separators=(",", ":"))
+            stream.write("\n")
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _checkpoint_path(temp_root: Path, key_id: str) -> Path:
+    return temp_root / f"observations-v2.inventory.{key_id}.json"
+
+
+def _write_checkpoint(temp_root: Path, checkpoint: dict[str, object], key_id: str) -> None:
+    target = _checkpoint_path(temp_root, key_id)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        dir=temp_root,
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(checkpoint, stream, sort_keys=True, separators=(",", ":"))
+            stream.write("\n")
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _utc_timestamp(value: str) -> float:
@@ -155,47 +217,61 @@ def _previous_artifacts_latest_first(
     current_run_id: int,
     branch: str,
     now: float,
-) -> tuple[list[dict[str, object]], set[tuple[int, int]]]:
+) -> tuple[list[dict[str, object]], set[tuple[int, int]], set[tuple[int, int]], bool]:
     cutoff = now - RETENTION_SECONDS
     candidates_by_attempt: dict[tuple[int, int], dict[str, object]] = {}
     excluded_attempts: set[tuple[int, int]] = set()
+    unverified_attempts: set[tuple[int, int]] = set()
+    history_truncated = False
     for page in range(1, ARTIFACT_PAGES + 1):
         url = f"{API_ROOT}/repos/{repository}/actions/artifacts?per_page=100&page={page}"
         payload = _github_json(url, token)
         artifacts = payload.get("artifacts")
-        if not isinstance(artifacts, list) or not artifacts:
+        if not isinstance(artifacts, list):
+            raise ValueError("GitHub artifact response does not contain a valid artifact list")
+        if not artifacts:
             break
         for artifact in artifacts:
-            if not isinstance(artifact, dict) or artifact.get("expired") is not False:
-                continue
+            if not isinstance(artifact, dict):
+                raise ValueError("GitHub artifact list contains an invalid entry")
             name = artifact.get("name")
-            match = ARTIFACT_NAME.fullmatch(name) if isinstance(name, str) else None
-            workflow_run = artifact.get("workflow_run")
-            if not match or not isinstance(workflow_run, dict):
+            if not isinstance(name, str):
+                raise ValueError("GitHub artifact entry has no valid name")
+            match = ARTIFACT_NAME.fullmatch(name)
+            if match is None:
+                if name.startswith("observation-v2-") or (
+                    name.startswith("ProxyRift • Run #")
+                    and "03 Observation V2 history" in name
+                ):
+                    raise ValueError("Observation V2 artifact name is malformed")
                 continue
+            workflow_run = artifact.get("workflow_run")
+            if not isinstance(workflow_run, dict):
+                raise ValueError("Observation V2 artifact has no workflow-run metadata")
             try:
                 workflow_run_id = int(workflow_run.get("id", -1))
                 run_attempt = _artifact_run_attempt(match, workflow_run_id)
                 if run_attempt is None:
-                    continue
+                    raise ValueError("Observation V2 artifact has an invalid run attempt")
                 artifact_run_id, artifact_attempt = run_attempt
                 repository_id = int(workflow_run.get("repository_id", -1))
                 head_repository_id = int(workflow_run.get("head_repository_id", -2))
                 created_at = _utc_timestamp(str(artifact["created_at"]))
                 size = int(artifact.get("size_in_bytes", 0))
-            except (KeyError, TypeError, ValueError):
-                continue
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError("Observation V2 artifact metadata is malformed") from error
             if (
                 artifact_run_id != workflow_run_id
                 or artifact_run_id >= current_run_id
                 or workflow_run.get("head_branch") != branch
                 or repository_id != head_repository_id
                 or created_at < cutoff
-                or size <= 0
-                or size > MAX_ARCHIVE_BYTES
-                or not isinstance(artifact.get("archive_download_url"), str)
             ):
                 continue
+            if artifact.get("expired") is not False:
+                raise ValueError("Observation V2 artifact expired before its retention window")
+            if size <= 0 or size > MAX_ARCHIVE_BYTES or not isinstance(artifact.get("archive_download_url"), str):
+                raise ValueError("Observation V2 artifact has invalid size or download metadata")
             pair = (artifact_run_id, artifact_attempt)
             previous = candidates_by_attempt.get(pair)
             if previous is None or created_at > float(previous["_created_at"]):
@@ -208,6 +284,8 @@ def _previous_artifacts_latest_first(
                 }
         if len(artifacts) < 100:
             break
+        if page == ARTIFACT_PAGES:
+            history_truncated = True
 
     candidates: list[dict[str, object]] = []
     for pair, artifact in sorted(
@@ -223,6 +301,7 @@ def _previous_artifacts_latest_first(
             run = _github_json(run_url, token)
         except Exception as error:
             excluded_attempts.add(pair)
+            unverified_attempts.add(pair)
             print(
                 "[WARN] [Observation V2] Could not verify Update Configs run "
                 f"{run_id} attempt {attempt}; its records will be excluded: {error}",
@@ -238,28 +317,81 @@ def _previous_artifacts_latest_first(
             branch,
         ):
             excluded_attempts.add(pair)
+            unverified_attempts.add(pair)
             continue
         if run.get("status") != "completed" or run.get("conclusion") != "success":
             excluded_attempts.add(pair)
             continue
         candidates.append(artifact)
 
-    return candidates, excluded_attempts
+    return candidates, excluded_attempts, unverified_attempts, history_truncated
 
 
-def _extract_store(payload: bytes, key_id: str) -> bytes:
-    expected_name = f"observations-v2.jsonl.{key_id}"
+def _extract_store(
+    payload: bytes,
+    key_id: str,
+    secret: str,
+    now: float,
+) -> tuple[bytes, dict[str, object] | None]:
+    expected_store = f"observations-v2.jsonl.{key_id}"
+    expected_checkpoint = f"observations-v2.inventory.{key_id}.json"
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         files = [entry for entry in archive.infolist() if not entry.is_dir()]
-        if len(files) != 1:
-            raise ValueError("Observation V2 artifact must contain exactly one file")
-        entry = files[0]
-        archive_path = PurePosixPath(entry.filename)
-        if archive_path.name != expected_name or str(archive_path) != expected_name:
-            raise ValueError("Observation V2 artifact key ID does not match the current HMAC key")
-        if entry.file_size <= 0 or entry.file_size > MAX_STORE_BYTES:
+        if not 1 <= len(files) <= 2:
+            raise ValueError("Observation V2 artifact must contain its store and optional checkpoint")
+        entries: dict[str, zipfile.ZipInfo] = {}
+        for entry in files:
+            archive_path = PurePosixPath(entry.filename)
+            if str(archive_path) != archive_path.name:
+                raise ValueError("Observation V2 artifact contains an unsupported archive path")
+            if archive_path.name not in {expected_store, expected_checkpoint}:
+                raise ValueError("Observation V2 artifact contains an unexpected file")
+            if archive_path.name in entries:
+                raise ValueError("Observation V2 artifact contains duplicate files")
+            entries[archive_path.name] = entry
+
+        store_entry = entries.get(expected_store)
+        if store_entry is None:
+            raise ValueError("Observation V2 artifact does not contain its key-matched store")
+        if store_entry.file_size <= 0 or store_entry.file_size > MAX_STORE_BYTES:
             raise ValueError("Observation V2 store has an invalid size")
-        return archive.read(entry)
+        store = archive.read(store_entry)
+
+        checkpoint_entry = entries.get(expected_checkpoint)
+        if checkpoint_entry is None:
+            return store, None
+        if checkpoint_entry.file_size <= 0 or checkpoint_entry.file_size > 4096:
+            raise ValueError("Observation V2 inventory checkpoint has an invalid size")
+        try:
+            checkpoint = json.loads(archive.read(checkpoint_entry))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError("Observation V2 inventory checkpoint is not valid JSON") from error
+        if (
+            not isinstance(checkpoint, dict)
+            or type(checkpoint.get("schema_version")) is not int
+            or checkpoint.get("schema_version") != 1
+            or checkpoint.get("key_id") != key_id
+            or type(checkpoint.get("pruned_at")) is not int
+            or checkpoint["pruned_at"] < 0
+            or checkpoint["pruned_at"] > now
+            or not isinstance(checkpoint.get("run_id"), str)
+            or re.fullmatch(
+                r"(?:[1-9]\d*_[1-9]\d*|local_[1-9]\d*_[1-9]\d*)",
+                checkpoint["run_id"],
+            ) is None
+            or not isinstance(checkpoint.get("signature"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", checkpoint["signature"]) is None
+        ):
+            raise ValueError("Observation V2 inventory checkpoint has invalid fields")
+        expected_signature = inventory_checkpoint_signature(
+            secret,
+            key_id,
+            checkpoint["pruned_at"],
+            checkpoint["run_id"],
+        )
+        if not hmac.compare_digest(checkpoint["signature"], expected_signature):
+            raise ValueError("Observation V2 inventory checkpoint signature is invalid")
+        return store, checkpoint
 
 
 def _record_run_attempt(record: dict[str, object]) -> tuple[int, int] | None:
@@ -321,14 +453,17 @@ def _merge_snapshot_artifacts(
     artifacts: list[dict[str, object]],
     excluded_attempts: set[tuple[int, int]],
     key_id: str,
+    secret: str,
     token: str,
     now: float,
-) -> tuple[bytes, int, int]:
+) -> tuple[bytes, int, int, dict[str, object] | None, bool]:
     merged: dict[str, tuple[dict[str, object], bytes]] = {}
     represented_attempts: set[tuple[int, int]] = set()
     downloaded_attempts: set[tuple[int, int]] = set()
     snapshot_count = 0
     last_error: Exception | None = None
+    checkpoint: dict[str, object] | None = None
+    all_snapshots_loaded = True
 
     for artifact in artifacts:
         pair = artifact["_run_attempt"]
@@ -337,9 +472,14 @@ def _merge_snapshot_artifacts(
         downloaded_attempts.add(pair)
         try:
             archive = _download_artifact(str(artifact["archive_download_url"]), token)
-            contents = _extract_store(archive, key_id)
+            contents, snapshot_checkpoint = _extract_store(archive, key_id, secret, now)
+            if snapshot_checkpoint is not None:
+                checkpoint_attempt = _record_run_attempt({"run_id": snapshot_checkpoint["run_id"]})
+                if checkpoint_attempt != pair:
+                    raise ValueError("Observation V2 inventory checkpoint does not match its artifact run attempt")
             snapshot = _snapshot_records(contents, key_id, now)
         except Exception as error:
+            all_snapshots_loaded = False
             last_error = error
             print(
                 "[WARN] [Observation V2] Previous signed snapshot skipped: "
@@ -363,6 +503,10 @@ def _merge_snapshot_artifacts(
             if record_attempt is not None:
                 represented_attempts.add(record_attempt)
 
+        if snapshot_checkpoint is not None:
+            checkpoint = snapshot_checkpoint
+            break
+
     if not merged:
         raise ValueError("No valid previous Observation V2 records could be restored") from last_error
 
@@ -377,12 +521,22 @@ def _merge_snapshot_artifacts(
         raise ValueError(
             "Merged Observation V2 store exceeds the configured size limit"
         )
-    return contents, snapshot_count, len(ordered)
+    return contents, snapshot_count, len(ordered), checkpoint, all_snapshots_loaded
 
 
 def restore(environ: dict[str, str] | None = None, now: float | None = None) -> int:
     env = os.environ if environ is None else environ
     branch = env.get("GITHUB_REF_NAME", "")
+    temp_root = Path(env.get("PROXYRIFT_TMP_DIR", "/tmp/proxyrift"))
+    try:
+        _write_restore_status(temp_root, False)
+    except OSError as error:
+        print(
+            f"[WARN] [Observation V2] Restore status could not be written: {error}",
+            file=sys.stderr,
+        )
+        return 0
+
     if branch not in {"main", "test"}:
         print("[INFO] [Observation V2] Restore skipped outside the allowlisted main/test branches.")
         return 0
@@ -402,29 +556,47 @@ def restore(environ: dict[str, str] | None = None, now: float | None = None) -> 
     except (TypeError, ValueError):
         print("[WARN] [Observation V2] Restore skipped because the run ID or HMAC key is invalid.", file=sys.stderr)
         return 0
+
+    checkpoint_path = _checkpoint_path(temp_root, key_id)
+    checkpoint_path.unlink(missing_ok=True)
     observed_at = time.time() if now is None else now
-    temp_root = Path(env.get("PROXYRIFT_TMP_DIR", "/tmp/proxyrift"))
     target = temp_root / f"observations-v2.jsonl.{key_id}"
     if target.exists():
         print("[INFO] [Observation V2] A local store already exists; no artifact restore is needed.")
         return 0
+
     try:
-        artifacts, excluded_attempts = _previous_artifacts_latest_first(
-            repository,
-            token,
-            current_run_id,
-            branch,
-            observed_at,
+        artifacts, excluded_attempts, unverified_attempts, history_truncated = (
+            _previous_artifacts_latest_first(
+                repository,
+                token,
+                current_run_id,
+                branch,
+                observed_at,
+            )
         )
         if not artifacts:
-            print("[INFO] [Observation V2] No previous successful seven-day Update Configs artifact is available.")
+            restore_complete = not unverified_attempts and not history_truncated
+            _write_restore_status(temp_root, restore_complete)
+            print(
+                "[INFO] [Observation V2] No previous successful seven-day Update Configs artifact is available."
+            )
             return 0
-        store, snapshot_count, record_count = _merge_snapshot_artifacts(
-            artifacts,
-            excluded_attempts,
-            key_id,
-            token,
-            observed_at,
+
+        store, snapshot_count, record_count, checkpoint, all_snapshots_loaded = (
+            _merge_snapshot_artifacts(
+                artifacts,
+                excluded_attempts,
+                key_id,
+                secret,
+                token,
+                observed_at,
+            )
+        )
+        restore_complete = (
+            all_snapshots_loaded
+            and not unverified_attempts
+            and (not history_truncated or checkpoint is not None)
         )
         temp_root.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -438,13 +610,23 @@ def restore(environ: dict[str, str] | None = None, now: float | None = None) -> 
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
+
+        if restore_complete and checkpoint is not None:
+            _write_checkpoint(temp_root, checkpoint, key_id)
+        else:
+            checkpoint_path.unlink(missing_ok=True)
+        _write_restore_status(temp_root, restore_complete)
         print(
-            "[INFO] [Observation V2] Restored merged key-matched signed corpus | "
+            "[INFO] [Observation V2] Restored signed observation history | "
             f"snapshots: {snapshot_count} | records: {record_count} | "
-            f"excluded unsuccessful attempts: {len(excluded_attempts)}"
+            f"excluded unsuccessful attempts: {len(excluded_attempts)} | "
+            f"inventory checkpoint: {'yes' if checkpoint is not None and restore_complete else 'no'} | "
+            f"complete: {str(restore_complete).lower()}"
         )
         return 0
     except Exception as error:
+        checkpoint_path.unlink(missing_ok=True)
+        _write_restore_status(temp_root, False)
         print(
             "[WARN] [Observation V2] Previous signed history could not be restored; "
             f"this run will continue with fresh observations: {error}",

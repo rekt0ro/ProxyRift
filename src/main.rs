@@ -817,7 +817,6 @@ fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<Stri
     )
 }
 
-
 fn observation_inventory_is_complete(
     inventory_sources: &HashSet<String>,
     source_health: &[(String, CollectionOutcome, Option<String>)],
@@ -856,6 +855,12 @@ fn prune_inactive_observation_history(
     current_candidate_sources: &HashMap<String, HashSet<usize>>,
     sources: &[String],
 ) {
+    if !observation_restore_is_complete() {
+        println!(
+            "[INFO] [Observation V2] Inventory retention skipped | previous artifact history was not completely restored"
+        );
+        return;
+    }
     if current_candidate_sources.is_empty() {
         println!(
             "[INFO] [Observation V2] Inventory retention skipped | current candidate inventory is empty"
@@ -864,6 +869,7 @@ fn prune_inactive_observation_history(
     }
 
     let mut inventory_sources = active_sources.clone();
+    inventory_sources.extend(sources.iter().cloned());
     for source_indices in current_candidate_sources.values() {
         for source_index in source_indices {
             let Some(source) = sources.get(*source_index) else {
@@ -963,6 +969,21 @@ fn prune_inactive_observation_history(
             "[WARN] [Observation V2] Inventory retention skipped | existing store was not changed: {error}"
         ),
     }
+}
+
+
+fn observation_restore_status_is_complete(contents: Option<&str>) -> bool {
+    contents
+        .and_then(|contents| serde_json::from_str::<Value>(contents).ok())
+        .and_then(|value| value.get("complete").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn observation_restore_is_complete() -> bool {
+    let temp_dir =
+        env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
+    let path = Path::new(&temp_dir).join("observations-v2-restore-status.json");
+    observation_restore_status_is_complete(std::fs::read_to_string(path).ok().as_deref())
 }
 
 fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
@@ -7135,12 +7156,16 @@ mod runtime_observation_evidence_tests {
 mod observation_inventory_tests {
     use super::{
         CollectionOutcome, MAX_CONFIGS_PER_SOURCE, MAX_SOURCE_CONFIG_CANDIDATES,
-        observation_inventory_is_complete,
+        observation_inventory_is_complete, observation_restore_status_is_complete,
     };
     use std::collections::HashSet;
 
     #[test]
     fn observation_inventory_cleanup_requires_complete_uncapped_source_fetches() {
+        assert!(observation_restore_status_is_complete(Some("{\"complete\":true}")));
+        assert!(!observation_restore_status_is_complete(Some("{\"complete\":false}")));
+        assert!(!observation_restore_status_is_complete(None));
+        assert!(!observation_restore_status_is_complete(Some("not-json")));
         let inventory_sources = HashSet::from(["source-a".to_string(), "source-b".to_string()]);
         let complete = vec![
             (
