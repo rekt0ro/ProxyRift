@@ -59,12 +59,37 @@ jobs:
 
       - name: Checkout source
         id: checkout
-        uses: ./.github/actions/checkout-update-source
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch_depth: 16
-          status_sha: ${{ steps.update-check.outputs.status_sha }}
-          current_stage: "Checkout source"
-          next_stage: "Preparing update environment"
+          fetch-depth: 16
+          show-progress: false
+
+      - name: Update status after checkout
+        if: always() && steps.checkout.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
+          STEP_OUTCOME: ${{ steps.checkout.outcome }}
+          CURRENT_STAGE: "Checkout source"
+          NEXT_STAGE: "Preparing update environment"
+        with:
+          script: |
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const success = process.env.STEP_OUTCOME === "success";
+            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+            await github.rest.repos.createCommitStatus({
+              ...context.repo,
+              sha: process.env.STATUS_SHA,
+              state: "pending",
+              target_url: runUrl,
+              description,
+              context: "Update Configs"
+            });
       - name: Prepare update environment
         id: prepare
         uses: ./.github/actions/prepare-update

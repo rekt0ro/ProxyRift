@@ -119,17 +119,12 @@ registry_save_index = save_update_steps.index { |step| step["name"] == "Save Rus
 abort "Update Configs must keep toolchain cache persistence between core binaries and Cargo caches" unless
   binary_save_index < toolchain_save_index && toolchain_save_index < registry_save_index
 
-checkout_update = actions.fetch(".github/actions/checkout-update-source/action.yml")
-checkout_update_steps = checkout_update.dig("runs", "steps")
-checkout_status = checkout_update_steps.find { |step| step["name"] == "Update Update Configs status" }
-abort "Grouped checkout must preserve its checkout action and progress-status boundary" unless
-  checkout_update_steps.length == 2 &&
-    checkout_update_steps.first["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" &&
-    checkout_update_steps.first.dig("env", "GIT_CONFIG_VALUE_0") == "main" &&
-    checkout_status && checkout_status["if"].include?("steps.checkout.outcome != 'skipped'") &&
-    checkout_status["continue-on-error"] == true &&
-    checkout_status["uses"] == "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
-
+update_workflow = workflows.fetch(".github/workflows/update.yml")
+update_collect_steps = update_workflow.dig("jobs", "collect", "steps")
+repository_checkout_index = update_collect_steps.index { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+abort "Update Configs must check out the repository before invoking local composite actions" unless
+  repository_checkout_index &&
+    update_collect_steps.each_with_index.all? { |step, index| !step["uses"].to_s.start_with?("./") || index > repository_checkout_index }
 prepare_update = actions.fetch(".github/actions/prepare-update/action.yml")
 prepare_update_steps = prepare_update.dig("runs", "steps")
 abort "Update Configs preparation must remain a concise logical stage list" unless prepare_update_steps.length <= 11

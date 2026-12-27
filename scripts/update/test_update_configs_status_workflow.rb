@@ -12,7 +12,7 @@ final_job = workflow.dig("jobs", "update-status")
 cleanup_steps = workflow.dig("jobs", "cleanup", "steps")
 cleanup_checkout = cleanup_steps.select { |step| step["uses"].to_s.start_with?("actions/checkout@") }
 
-abort "Update Configs collect job must retain its compact 15-step tree" unless steps.length == 15
+abort "Update Configs collect job must retain its compact 16-step tree" unless steps.length == 16
 abort "Update Configs cleanup must retain exactly one direct checkout" unless cleanup_checkout.length == 1
 abort "Cleanup checkout must configure Git initial branch as main" unless
   cleanup_checkout.first.dig("env", "GIT_CONFIG_COUNT") == "1" &&
@@ -31,28 +31,28 @@ abort "The initial Update Configs status must be attached to the workflow commit
     initial_status.dig("with", "script").include?("target_url: runUrl")
 
 checkout_step = steps.find { |step| step["name"] == "Checkout source" }
-abort "Update Configs must group checkout and its progress status into one step" unless
-  checkout_step && checkout_step["uses"] == "./.github/actions/checkout-update-source" &&
-    checkout_step["id"] == "checkout" && checkout_step.dig("with", "fetch_depth") == 16 &&
-    checkout_step.dig("with", "status_sha") == "${{ steps.update-check.outputs.status_sha }}" &&
-    !steps.any? { |step| step["name"] == "Update status after checkout" }
-
-checkout_action = YAML.load_file(".github/actions/checkout-update-source/action.yml")
-checkout_steps = checkout_action.dig("runs", "steps")
-checkout = checkout_steps.find { |step| step["name"] == "Checkout source" }
-checkout_status = checkout_steps.find { |step| step["name"] == "Update Update Configs status" }
-abort "Grouped checkout must preserve its checkout settings and default branch" unless
-  checkout && checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" &&
-    checkout.dig("with", "fetch-depth") == "${{ inputs.fetch_depth }}" && checkout.dig("with", "show-progress") == false &&
-    checkout.dig("env", "GIT_CONFIG_COUNT") == "1" && checkout.dig("env", "GIT_CONFIG_KEY_0") == "init.defaultBranch" &&
-    checkout.dig("env", "GIT_CONFIG_VALUE_0") == "main"
-abort "Grouped checkout must preserve always-on progress status behavior" unless
-  checkout_steps.length == 2 && checkout_status && checkout_status["if"].include?("always()") &&
-    checkout_status["if"].include?("steps.checkout.outcome != 'skipped'") && checkout_status["continue-on-error"] == true &&
+checkout_index = steps.index(checkout_step)
+checkout_status = steps.find { |step| step["name"] == "Update status after checkout" }
+abort "Update Configs must use the official checkout action before loading local actions" unless
+  checkout_step && checkout_step["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" &&
+    checkout_step["id"] == "checkout" && checkout_index == 1 &&
+    checkout_step.dig("with", "fetch-depth") == 16 && checkout_step.dig("with", "show-progress") == false &&
+    checkout_step.dig("env", "GIT_CONFIG_COUNT") == "1" &&
+    checkout_step.dig("env", "GIT_CONFIG_KEY_0") == "init.defaultBranch" &&
+    checkout_step.dig("env", "GIT_CONFIG_VALUE_0") == "main"
+abort "Update Configs must report checkout progress with the pinned GitHub script action" unless
+  checkout_status && steps.index(checkout_status) > checkout_index &&
+    checkout_status["if"].include?("steps.checkout.outcome != 'skipped'") &&
+    checkout_status["continue-on-error"] == true &&
     checkout_status["uses"] == "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3" &&
-    checkout_status.dig("with", "script").include?("github.rest.repos.createCommitStatus") &&
+    checkout_status.dig("env", "STATUS_SHA") == "${{ steps.update-check.outputs.status_sha }}" &&
+    checkout_status.dig("env", "STEP_OUTCOME") == "${{ steps.checkout.outcome }}" &&
+    checkout_status.dig("env", "CURRENT_STAGE") == "Checkout source" &&
+    checkout_status.dig("env", "NEXT_STAGE") == "Preparing update environment" &&
+    checkout_status.dig("with", "script").include?("Failed: ${process.env.CURRENT_STAGE}") &&
     checkout_status.dig("with", "script").include?('context: "Update Configs"')
-
+abort "No local composite action may be loaded before the repository checkout" unless
+  steps.each_with_index.all? { |step, index| !step["uses"].to_s.start_with?("./") || index > checkout_index }
 prepare_step = steps.find { |step| step["name"] == "Prepare update environment" }
 abort "Update Configs must group preparation and its progress status into one step" unless
   prepare_step && prepare_step["uses"] == "./.github/actions/prepare-update" &&
