@@ -1,0 +1,35 @@
+name: Save Rust validation caches
+description: Save Cargo dependency and build caches after validation
+inputs:
+  registry_key:
+    description: Cargo registry cache key.
+    required: true
+  build_key:
+    description: Rust build cache key.
+    required: true
+  registry_cache_hit:
+    description: Whether the Cargo registry cache was restored.
+    required: true
+  build_cache_hit:
+    description: Whether the Rust build cache was restored.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Save Rust registry cache
+      if: inputs.registry_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ inputs.registry_key }}
+
+    - name: Save Rust build cache
+      if: inputs.build_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: target
+        key: ${{ inputs.build_key }}

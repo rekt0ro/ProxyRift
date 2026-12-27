@@ -37,10 +37,12 @@ jobs:
           persist-credentials: true
           token: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
 
-      - name: Import GPG signing subkey
+      - name: Prepare signing and detect existing signature
+        id: signature
         env:
           GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
           GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
+        shell: bash
         run: |
           set -euo pipefail
           test -n "$GPG_SIGNING_SUBKEY"
@@ -65,12 +67,6 @@ jobs:
           git config gpg.program "$RUNNER_TEMP/gpg-sign"
           git config gpg.format openpgp
           git config commit.gpgsign true
-
-      - name: Check whether commit is already signed
-        id: signature
-        shell: bash
-        run: |
-          set -euo pipefail
           if verification="$(git verify-commit HEAD 2>&1)" &&
             grep -Fq ' [ultimate]' <<< "$verification" &&
             ! grep -Fq 'WARNING: This key is not certified with a trusted signature!' <<< "$verification"; then
@@ -79,7 +75,6 @@ jobs:
             printf '%s\n' "$verification"
             echo "already-signed=false" >> "$GITHUB_OUTPUT"
           fi
-
       - name: Sign and push commit
         if: steps.signature.outputs.already-signed != 'true'
         env:

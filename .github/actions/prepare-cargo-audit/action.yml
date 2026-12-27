@@ -1,0 +1,72 @@
+name: Prepare Cargo dependency audit
+description: Restore, install, and run the pinned cargo-unmaintained tool with its data cache
+inputs:
+  rust_version:
+    description: Pinned Rust toolchain used to install cargo-unmaintained.
+    required: true
+  github_token:
+    description: Token used for Cargo advisory metadata requests.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Determine audit cache date
+      id: cache-date
+      shell: bash
+      run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore audit data cache
+      id: data-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/cargo-unmaintained
+        key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cache-date.outputs.date }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-
+
+    - name: Restore audit binary cache
+      id: binary-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
+        key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ inputs.rust_version }}
+
+    - name: Install cargo-unmaintained
+      if: steps.binary-cache.outputs.cache-hit != 'true'
+      env:
+        CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
+        CARGO_TARGET_DIR: target/cargo-unmaintained
+        RUST_TOOLCHAIN_VERSION: ${{ inputs.rust_version }}
+      shell: bash
+      run: cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
+
+    - name: Add audit binary to PATH
+      shell: bash
+      run: echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
+
+    - name: Save audit binary cache
+      if: steps.binary-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
+        key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ inputs.rust_version }}
+
+    - name: Report unmaintained Cargo dependencies
+      env:
+        CARGO_UNMAINTAINED_GITHUB_TOKEN: ${{ inputs.github_token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        token_path="$RUNNER_TEMP/cargo-unmaintained-github-token"
+        trap 'rm -f "$token_path"' EXIT
+        printf '%s' "$CARGO_UNMAINTAINED_GITHUB_TOKEN" > "$token_path"
+        chmod 600 "$token_path"
+        GITHUB_TOKEN_PATH="$token_path" cargo unmaintained --all-targets --no-exit-code --tree --color never
+
+    - name: Save audit data cache
+      if: steps.data-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/cargo-unmaintained
+        key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cache-date.outputs.date }}

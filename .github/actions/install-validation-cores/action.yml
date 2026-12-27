@@ -1,0 +1,71 @@
+name: Install validation cores
+description: Verify pinned release archives and install Xray, sing-box, and Mihomo
+inputs:
+  xray_repository:
+    description: Xray release repository.
+    required: true
+  singbox_repository:
+    description: sing-box release repository.
+    required: true
+  mihomo_repository:
+    description: Mihomo release repository.
+    required: true
+  xray_key:
+    description: Xray verified archive cache key.
+    required: true
+  singbox_key:
+    description: sing-box verified archive cache key.
+    required: true
+  mihomo_key:
+    description: Mihomo verified archive cache key.
+    required: true
+  xray_cache_hit:
+    description: Whether the Xray archive cache was restored.
+    required: true
+  singbox_cache_hit:
+    description: Whether the sing-box archive cache was restored.
+    required: true
+  mihomo_cache_hit:
+    description: Whether the Mihomo archive cache was restored.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install pinned validation cores
+      env:
+        XRAY_REPOSITORY: ${{ inputs.xray_repository }}
+        SINGBOX_REPOSITORY: ${{ inputs.singbox_repository }}
+        MIHOMO_REPOSITORY: ${{ inputs.mihomo_repository }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo '::group::Install Xray'
+        bash scripts/update/install_xray.sh
+        echo '::endgroup::'
+        echo '::group::Install sing-box'
+        bash scripts/update/install_singbox.sh
+        echo '::endgroup::'
+        echo '::group::Install Mihomo'
+        bash scripts/update/install_mihomo.sh
+        echo '::endgroup::'
+
+    - name: Save Xray archive cache
+      if: inputs.xray_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/xray.zip
+        key: ${{ inputs.xray_key }}
+
+    - name: Save sing-box archive cache
+      if: inputs.singbox_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/sing-box.tar.gz
+        key: ${{ inputs.singbox_key }}
+
+    - name: Save Mihomo archive cache
+      if: inputs.mihomo_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/mihomo.gz
+        key: ${{ inputs.mihomo_key }}

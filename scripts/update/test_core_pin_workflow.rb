@@ -58,20 +58,16 @@ abort "Legacy bot PR replacement must run before creating the new owner-authored
     legacy_replacement["run"].include?(".github/actions/*)") &&
     legacy_replacement["run"].include?("action.yml|action.yaml") &&
     legacy_replacement["run"].include?(".python-version|.ruby-version|rust-toolchain.toml")
-label_setup = steps.find { |entry| entry["name"] == "Ensure selected update labels exist" }
-label_step = steps.find { |entry| entry["name"] == "Determine labels for changed pins" }
+label_setup = steps.find { |entry| entry["name"] == "Resolve and ensure update labels" }
 label_sync = steps.find { |entry| entry["name"] == "Synchronize core-pin PR labels" }
 expected_labels = %w[dependencies toolchain python ruby xray sing-box mihomo github-actions]
 
-abort "Core-pin workflow must create only selected, recognized labels" unless
-  label_setup && label_setup["run"].is_a?(String) &&
-    label_setup["run"].include?('gh api --method POST') &&
-    expected_labels.all? { |label| label_setup["run"].include?("#{label})") } &&
-    label_setup.dig("env", "LABELS") == "${{ steps.labels.outputs.value }}"
-
-abort "Core-pin workflow must delegate label classification to the tested resolver" unless
-  label_step && label_step["run"].is_a?(String) &&
-    label_step["run"].include?("bash scripts/update/resolve_core_pin_labels.sh")
+abort "Core-pin workflow must resolve and create only selected, recognized labels in one stage" unless
+  label_setup && label_setup["id"] == "labels" && label_setup["run"].is_a?(String) &&
+    label_setup.dig("env", "GH_TOKEN") == "${{ github.token }}" &&
+    label_setup["run"].include?("bash scripts/update/resolve_core_pin_labels.sh") &&
+    label_setup["run"].include?('gh api --method POST') && label_setup["run"].include?("value<<EOF") &&
+    expected_labels.all? { |label| label_setup["run"].include?("#{label})") }
 
 abort "Core-pin PR labels must be synchronized to the exact calculated labels" unless
   label_sync && label_sync["run"].is_a?(String) &&

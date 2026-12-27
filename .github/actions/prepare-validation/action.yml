@@ -1,0 +1,171 @@
+name: Prepare validation environment
+description: Resolve validation pins and restore compatible toolchain, dependency, and verified core archive caches
+inputs:
+  lock_hash:
+    description: Cargo.lock hash for the dependency cache.
+    required: true
+  source_hash:
+    description: Rust source hash for the incremental build cache.
+    required: true
+  runner_os:
+    description: Runner operating system.
+    required: true
+  runner_arch:
+    description: Runner architecture.
+    required: true
+outputs:
+  rust_version:
+    description: Pinned Rust version.
+    value: ${{ steps.keys.outputs.version }}
+  rust_toolchain_key:
+    description: Rust toolchain cache key.
+    value: ${{ steps.keys.outputs.rust-toolchain }}
+  registry_key:
+    description: Cargo registry cache key.
+    value: ${{ steps.keys.outputs.registry }}
+  build_key:
+    description: Rust build cache key.
+    value: ${{ steps.keys.outputs.build }}
+  registry_cache_hit:
+    description: Cargo registry cache hit.
+    value: ${{ steps.registry-cache.outputs.cache-hit }}
+  build_cache_hit:
+    description: Cargo build cache hit.
+    value: ${{ steps.build-cache.outputs.cache-hit }}
+  xray_key:
+    description: Xray archive cache key.
+    value: ${{ steps.keys.outputs.xray }}
+  singbox_key:
+    description: sing-box archive cache key.
+    value: ${{ steps.keys.outputs.singbox }}
+  mihomo_key:
+    description: Mihomo archive cache key.
+    value: ${{ steps.keys.outputs.mihomo }}
+  xray_cache_hit:
+    description: Xray archive cache hit.
+    value: ${{ steps.xray-cache.outputs.cache-hit }}
+  singbox_cache_hit:
+    description: sing-box archive cache hit.
+    value: ${{ steps.singbox-cache.outputs.cache-hit }}
+  mihomo_cache_hit:
+    description: Mihomo archive cache hit.
+    value: ${{ steps.mihomo-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve pins and cache keys
+      id: keys
+      shell: bash
+      env:
+        RUNNER_OS_NAME: ${{ inputs.runner_os }}
+        RUNNER_ARCH_NAME: ${{ inputs.runner_arch }}
+        LOCK_HASH: ${{ inputs.lock_hash }}
+        SOURCE_HASH: ${{ inputs.source_hash }}
+      run: |
+        set -euo pipefail
+        pins_file="$(mktemp)"
+        trap 'rm -f "$pins_file"' EXIT
+        ruby scripts/update/load_validation_core_pins.rb > "$pins_file"
+        cat "$pins_file" >> "$GITHUB_ENV"
+        while IFS='=' read -r name value; do
+          case "$name" in
+            XRAY_VERSION|XRAY_SHA256|XRAY_ASSET|SINGBOX_VERSION|SINGBOX_SHA256|SINGBOX_ASSET|MIHOMO_VERSION|MIHOMO_SHA256|MIHOMO_ASSET)
+              export "$name=$value"
+              ;;
+            *)
+              printf 'Unexpected validation pin output: %s\n' "$name" >&2
+              exit 1
+              ;;
+          esac
+        done < "$pins_file"
+        version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
+        [[ "$version" =~ ^1\.[0-9]+\.[0-9]+$ ]]
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+        RUST_VERSION="$version" bash scripts/update/compute_cache_keys.sh
+
+    - name: Restore Rust toolchain cache
+      id: rust-toolchain-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup/toolchains
+        key: ${{ steps.keys.outputs.rust-toolchain }}
+
+    - name: Install pinned Rust toolchain
+      if: steps.rust-toolchain-cache.outputs.cache-hit != 'true'
+      env:
+        RUST_TOOLCHAIN_VERSION: ${{ steps.keys.outputs.version }}
+      shell: bash
+      run: rustup toolchain install "$RUST_TOOLCHAIN_VERSION" --profile minimal --component clippy --component rustfmt
+
+    - name: Restore Rust registry cache
+      id: registry-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ steps.keys.outputs.registry }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-cargo-registry-
+
+    - name: Restore Rust build cache
+      id: build-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target
+        key: ${{ steps.keys.outputs.build }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-cargo-build-rust-${{ steps.keys.outputs.version }}-${{ inputs.lock_hash }}-
+
+    - name: Restore legacy x64 Rust build cache
+      id: legacy-build-cache
+      if: inputs.runner_arch == 'X64' && steps.build-cache.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target
+        key: ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ steps.keys.outputs.version }}-${{ inputs.lock_hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ steps.keys.outputs.version }}-${{ inputs.lock_hash }}-
+
+    - name: Restore Xray binary cache
+      id: xray-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/xray.zip
+        key: ${{ steps.keys.outputs.xray }}
+
+    - name: Restore sing-box binary cache
+      id: singbox-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/sing-box.tar.gz
+        key: ${{ steps.keys.outputs.singbox }}
+
+    - name: Restore Mihomo binary cache
+      id: mihomo-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/mihomo.gz
+        key: ${{ steps.keys.outputs.mihomo }}
+
+    - name: Set up Rust
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      with:
+        cache: false
+
+    - name: Verify Rust version
+      env:
+        RUST_TOOLCHAIN_VERSION: ${{ steps.keys.outputs.version }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        actual_version="$(rustc --version | awk '{print $2}')"
+        test "$actual_version" = "$RUST_TOOLCHAIN_VERSION"
+        printf 'Rust %s verified.\n' "$actual_version"
+
+    - name: Save Rust toolchain cache
+      if: steps.rust-toolchain-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup/toolchains
+        key: ${{ steps.keys.outputs.rust-toolchain }}

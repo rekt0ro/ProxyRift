@@ -1,0 +1,51 @@
+name: Checkout Update Configs source
+description: Check out the workflow revision and report preparation progress
+inputs:
+  fetch_depth:
+    description: Git fetch depth.
+    required: true
+  status_sha:
+    description: Commit SHA receiving the Update Configs status.
+    required: true
+  current_stage:
+    description: Stage name used when checkout fails.
+    required: true
+  next_stage:
+    description: Stage name published after checkout succeeds.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Checkout source
+      id: checkout
+      env:
+        GIT_CONFIG_COUNT: "1"
+        GIT_CONFIG_KEY_0: init.defaultBranch
+        GIT_CONFIG_VALUE_0: main
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: ${{ inputs.fetch_depth }}
+        show-progress: false
+
+    - name: Update Update Configs status
+      if: always() && steps.checkout.outcome != 'skipped' && inputs.status_sha != ''
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        STATUS_SHA: ${{ inputs.status_sha }}
+        STEP_OUTCOME: ${{ steps.checkout.outcome }}
+        CURRENT_STAGE: ${{ inputs.current_stage }}
+        NEXT_STAGE: ${{ inputs.next_stage }}
+      with:
+        script: |
+          const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+          const success = process.env.STEP_OUTCOME === "success";
+          const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+          await github.rest.repos.createCommitStatus({
+            ...context.repo,
+            sha: process.env.STATUS_SHA,
+            state: "pending",
+            target_url: runUrl,
+            description,
+            context: "Update Configs"
+          });

@@ -72,210 +72,51 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Verify Python version pin
-        run: |
-          python --version
-          python -c 'import pathlib, sys; expected = pathlib.Path(".python-version").read_text().strip(); actual = ".".join(map(str, sys.version_info[:3])); assert actual == expected, f"Python {actual} does not match .python-version ({expected})"'
-
       - name: Set up Ruby
         uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
 
-      - name: Verify Ruby version pin
-        run: |
-          ruby --version
-          ruby -e 'abort "Ruby version does not match .ruby-version" unless RUBY_VERSION == File.read(".ruby-version").strip'
-
-      - name: Validate Ruby source syntax
+      - name: Validate Python and Ruby
         shell: bash
         run: |
           set -euo pipefail
+          echo '::group::Python runtime'
+          python --version
+          python -c 'import pathlib, sys; expected = pathlib.Path(".python-version").read_text().strip(); actual = ".".join(map(str, sys.version_info[:3])); assert actual == expected, f"Python {actual} does not match .python-version ({expected})"'
+          echo '::endgroup::'
+          echo '::group::Ruby runtime and source'
+          ruby --version
+          ruby -e 'abort "Ruby version does not match .ruby-version" unless RUBY_VERSION == File.read(".ruby-version").strip'
           for script in scripts/update/*.rb; do
             ruby -c "$script"
           done
+          ruby scripts/update/test_validate_clash_output.rb
+          echo '::endgroup::'
 
-      - name: Test Ruby Clash output validator
-        run: ruby scripts/update/test_validate_clash_output.rb
-
-      - name: Read pinned Rust toolchain
-        id: rust-toolchain
-        shell: bash
-        run: |
-          version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"])')"
-          [[ "$version" =~ ^1\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Load pinned core versions for export validation
-        shell: bash
-        run: ruby scripts/update/load_validation_core_pins.rb >> "$GITHUB_ENV"
-
-      - name: Compute cache keys
-        id: cache-keys
-        env:
-          RUNNER_OS_NAME: ${{ runner.os }}
-          RUNNER_ARCH_NAME: ${{ runner.arch }}
-          LOCK_HASH: ${{ hashFiles('Cargo.lock') }}
-          SOURCE_HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
-          RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-        run: bash scripts/update/compute_cache_keys.sh
-
-      - name: Restore Rust toolchain cache
-        id: rust-toolchain-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Prepare validation
+        id: prepare-validation
+        uses: ./.github/actions/prepare-validation
         with:
-          path: ~/.rustup/toolchains
-          key: ${{ steps.cache-keys.outputs.rust-toolchain }}
+          lock_hash: ${{ hashFiles('Cargo.lock') }}
+          source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
+          runner_os: ${{ runner.os }}
+          runner_arch: ${{ runner.arch }}
 
-      - name: Install pinned Rust toolchain
-        if: steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
-        env:
-          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-        shell: bash
-        run: rustup toolchain install "$RUST_TOOLCHAIN_VERSION" --profile minimal --component clippy --component rustfmt
-
-      - name: Restore Rust registry cache
-        id: cargo-registry-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Audit dependencies
+        uses: ./.github/actions/prepare-cargo-audit
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ steps.cache-keys.outputs.registry }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-registry-
+          rust_version: ${{ steps.prepare-validation.outputs.rust_version }}
+          github_token: ${{ github.token }}
 
-      - name: Restore Rust build cache
-        id: cargo-build-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: ${{ steps.cache-keys.outputs.build }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
-
-      - name: Restore legacy x64 Rust build cache
-        id: cargo-build-legacy-restore
-        if: runner.arch == 'X64' && steps.cargo-build-restore.outputs.cache-matched-key == ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: ${{ runner.os }}-legacy-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ runner.os }}-legacy-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
-
-      - name: Restore Xray binary cache
-        id: xray-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/xray
-          key: ${{ steps.cache-keys.outputs.xray }}
-
-      - name: Restore sing-box binary cache
-        id: singbox-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/sing-box
-          key: ${{ steps.cache-keys.outputs.singbox }}
-
-      - name: Restore Mihomo binary cache
-        id: mihomo-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/mihomo
-          key: ${{ steps.cache-keys.outputs.mihomo }}
-
-      - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
-        with:
-          cache: false
-
-      - name: Record Rust version
-        id: rust-version
-        env:
-          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-        run: |
-          actual_version="$(rustc --version | awk '{print $2}')"
-          test "$actual_version" = "$RUST_TOOLCHAIN_VERSION"
-          echo "version=$actual_version" >> "$GITHUB_OUTPUT"
-
-      - name: Save Rust toolchain cache
-        if: steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.rustup/toolchains
-          key: ${{ steps.cache-keys.outputs.rust-toolchain }}
-      - name: Determine cargo-unmaintained cache date
-        id: cargo-unmaintained-cache-date
-        shell: bash
-        run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore cargo-unmaintained data cache
-        id: cargo-unmaintained-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/cargo-unmaintained
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-
-
-      - name: Restore cargo-unmaintained binary cache
-        id: cargo-unmaintained-binary-cache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ steps.rust-toolchain.outputs.version }}
-
-      - name: Install cargo-unmaintained
-        if: steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'
-        env:
-          CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-tools
-          CARGO_TARGET_DIR: target/cargo-unmaintained
-          RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-        run: cargo "+$RUST_TOOLCHAIN_VERSION" install --locked --version 2.1.0 cargo-unmaintained
-
-      - name: Add cargo-unmaintained to PATH
-        shell: bash
-        run: echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
-
-      - name: Save cargo-unmaintained binary cache
-        if: steps.cargo-unmaintained-binary-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        with:
-          path: ${{ runner.temp }}/cargo-tools/bin/cargo-unmaintained
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-bin-2.1.0-${{ steps.rust-toolchain.outputs.version }}
-
-      - name: Report unmaintained Cargo dependencies
-        env:
-          CARGO_UNMAINTAINED_GITHUB_TOKEN: ${{ github.token }}
+      - name: Validate source and policy
         shell: bash
         run: |
           set -euo pipefail
-          token_path="$RUNNER_TEMP/cargo-unmaintained-github-token"
-          trap 'rm -f "$token_path"' EXIT
-          printf '%s' "$CARGO_UNMAINTAINED_GITHUB_TOKEN" > "$token_path"
-          chmod 600 "$token_path"
-          GITHUB_TOKEN_PATH="$token_path" cargo unmaintained --all-targets --no-exit-code --tree --color never
-
-
-      - name: Save cargo-unmaintained data cache
-        if: steps.cargo-unmaintained-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/cargo-unmaintained
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-unmaintained-v2-2.1.0-${{ steps.cargo-unmaintained-cache-date.outputs.date }}
-
-      - name: Verify Cargo.lock
-        run: cargo metadata --locked --format-version 1 > /dev/null
-
-      - name: Shell syntax check
-        run: |
+          echo '::group::Cargo, shell, and workflow configuration'
+          cargo metadata --locked --format-version 1 > /dev/null
           for script in scripts/*.sh scripts/update/*.sh; do
             [[ -f "$script" ]] || continue
-            bash -n "$script" || exit 1
+            bash -n "$script"
           done
-
-      - name: Validate workflow and composite-action YAML
-        run: |
           ruby -e '
             require "yaml"
             paths = Dir.glob(".github/workflows/*.yml") + Dir.glob(".github/actions/**/*.yml")
@@ -283,83 +124,49 @@ jobs:
             paths.each { |path| YAML.parse_file(path) }
             puts "Validated #{paths.length} workflow/action YAML files."
           '
-
-      - name: Validate Python script syntax
-        run: find scripts -type f -name '*.py' -print0 | xargs -0 -r python3 -m py_compile
-
-      - name: Run all Python tests
-        shell: bash
-        run: |
-          set -euo pipefail
+          echo '::endgroup::'
+          echo '::group::Python syntax and tests'
+          find scripts -type f -name '*.py' -print0 | xargs -0 -r python3 -m py_compile
           for test_script in scripts/test_*.py scripts/update/test_*.py; do
             [[ -f "$test_script" ]] || continue
             echo "Running $test_script"
             python3 "$test_script"
           done
+          echo '::endgroup::'
+          echo '::group::Workflow and automation tests'
+          ruby scripts/update/test_observation_v2_runtime.rb
+          ruby scripts/update/test_core_pin_workflow.rb
+          bash scripts/update/test_dependabot_auto_merge_checks.sh
+          ruby scripts/update/test_dependabot_auto_merge_workflow.rb
+          ruby scripts/update/test_cargo_unmaintained_workflow.rb
+          ruby scripts/update/test_sign_commits_workflow.rb
+          ruby scripts/update/test_ci_trigger_policy.rb
+          ruby scripts/update/test_ci_workflow_policy.rb
+          ruby scripts/update/test_update_configs_status_workflow.rb
+          bash scripts/update/test_light_timeout_settings.sh
+          echo '::endgroup::'
 
-      - name: Validate Phase 4 Observation V2 runtime wiring
-        run: ruby scripts/update/test_observation_v2_runtime.rb
-
-      - name: Validate core-pin workflow shell syntax
-        run: ruby scripts/update/test_core_pin_workflow.rb
-
-      - name: Test Dependabot auto-merge check policy
-        run: bash scripts/update/test_dependabot_auto_merge_checks.sh
-
-      - name: Validate Dependabot auto-merge workflow
-        run: ruby scripts/update/test_dependabot_auto_merge_workflow.rb
-
-      - name: Validate cargo-unmaintained workflow integration
-        run: ruby scripts/update/test_cargo_unmaintained_workflow.rb
-      - name: Validate commit signing workflow
-        run: ruby scripts/update/test_sign_commits_workflow.rb
-      - name: Validate CI trigger policy
-        run: ruby scripts/update/test_ci_trigger_policy.rb
-
-      - name: Validate CI workflow policy
-        run: ruby scripts/update/test_ci_workflow_policy.rb
-
-      - name: Validate Update Configs status workflow
-        run: ruby scripts/update/test_update_configs_status_workflow.rb
-      - name: Test Light validation timeout settings
-        run: bash scripts/update/test_light_timeout_settings.sh
-
-      - name: Install pinned validation cores
-        env:
-          XRAY_REPOSITORY: "XTLS/Xray-core"
-          SINGBOX_REPOSITORY: "SagerNet/sing-box"
-          MIHOMO_REPOSITORY: "MetaCubeX/mihomo"
-        run: |
-          bash scripts/update/install_xray.sh
-          bash scripts/update/install_singbox.sh
-          bash scripts/update/install_mihomo.sh
-
-      - name: Save Xray binary cache
-        if: steps.xray-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install validation cores
+        uses: ./.github/actions/install-validation-cores
         with:
-          path: ~/.local/bin/xray
-          key: ${{ steps.cache-keys.outputs.xray }}
-
-      - name: Save sing-box binary cache
-        if: steps.singbox-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/sing-box
-          key: ${{ steps.cache-keys.outputs.singbox }}
-
-      - name: Save Mihomo binary cache
-        if: steps.mihomo-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/mihomo
-          key: ${{ steps.cache-keys.outputs.mihomo }}
-      - name: Smoke-test sing-box check on an exported subscription
+          xray_repository: XTLS/Xray-core
+          singbox_repository: SagerNet/sing-box
+          mihomo_repository: MetaCubeX/mihomo
+          xray_key: ${{ steps.prepare-validation.outputs.xray_key }}
+          singbox_key: ${{ steps.prepare-validation.outputs.singbox_key }}
+          mihomo_key: ${{ steps.prepare-validation.outputs.mihomo_key }}
+          xray_cache_hit: ${{ steps.prepare-validation.outputs.xray_cache_hit }}
+          singbox_cache_hit: ${{ steps.prepare-validation.outputs.singbox_cache_hit }}
+          mihomo_cache_hit: ${{ steps.prepare-validation.outputs.mihomo_cache_hit }}
+      - name: Validate exported configurations
         shell: bash
         run: |
-          config="$(mktemp)"
-          trap 'rm -f "$config"' EXIT
-          cat > "$config" <<'JSON'
+          set -euo pipefail
+          singbox_config="$(mktemp)"
+          mihomo_config="$(mktemp)"
+          trap 'rm -f "$singbox_config" "$mihomo_config"' EXIT
+          echo '::group::sing-box smoke test and exports'
+          cat > "$singbox_config" <<'JSON'
           {
             "$schema": "https://sing-box.sagernet.org/schema.json",
             "outbounds": [
@@ -370,79 +177,47 @@ jobs:
             ]
           }
           JSON
-          "$HOME/.local/bin/sing-box" check -c "$config"
-
-      - name: Validate published sing-box exports with sing-box
-        run: |
+          "$HOME/.local/bin/sing-box" check -c "$singbox_config"
           "$HOME/.local/bin/sing-box" check -c subscriptions/light-singbox.json
           "$HOME/.local/bin/sing-box" check -c subscriptions/all-singbox.json
-
-      - name: Smoke-test Mihomo validation on Clash proxy output
-        shell: bash
-        run: |
-          config="$(mktemp)"
-          trap 'rm -f "$config"' EXIT
-          cat > "$config" <<'YAML'
+          echo '::endgroup::'
+          echo '::group::Mihomo smoke test and exports'
+          cat > "$mihomo_config" <<'YAML'
           proxies:
             - name: "ProxyRift validation smoke test"
               type: socks5
               server: 127.0.0.1
               port: 1080
           YAML
-          "$HOME/.local/bin/mihomo" -t -f "$config"
-
-      - name: Validate published Clash exports with Mihomo
-        run: |
+          "$HOME/.local/bin/mihomo" -t -f "$mihomo_config"
           "$HOME/.local/bin/mihomo" -t -f subscriptions/light-clash.yaml
           "$HOME/.local/bin/mihomo" -t -f subscriptions/all-clash.yaml
+          echo '::endgroup::'
 
-      - name: Test source-sensitive build cache keys
-        run: bash scripts/update/test_compute_cache_keys.sh
+      - name: Run regression and Rust checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '::group::Cache, updater, and publishing regression tests'
+          bash scripts/update/test_compute_cache_keys.sh
+          bash scripts/update/test_pin_ruby_version.sh
+          bash scripts/update/test_resolve_validation_cores.sh
+          bash scripts/update/test_cleanup_caches.sh
+          bash scripts/update/test_publish_generated_changes.sh
+          bash scripts/update/test_curl_with_retry.sh
+          bash scripts/update/test_publish_light_state.sh
+          echo '::endgroup::'
+          echo '::group::Rust format, tests, and Clippy'
+          cargo fmt --all -- --check
+          cargo test --release --all-targets
+          cargo clippy --release --all-targets -- -D warnings
+          git diff --check
+          echo '::endgroup::'
 
-      - name: Test Ruby version pin updates
-        run: bash scripts/update/test_pin_ruby_version.sh
-
-      - name: Test pinned core release validation
-        run: bash scripts/update/test_resolve_validation_cores.sh
-
-      - name: Test cache cleanup safety when keys are unavailable
-        run: bash scripts/update/test_cleanup_caches.sh
-
-      - name: Test generated subscription publishing retries
-        run: bash scripts/update/test_publish_generated_changes.sh
-
-      - name: Test runner network retry handling
-        run: bash scripts/update/test_curl_with_retry.sh
-
-      - name: Test Light learning-state-only publishing
-        run: bash scripts/update/test_publish_light_state.sh
-
-      - name: Format check
-        run: cargo fmt --all -- --check
-
-      - name: Run Rust tests
-        run: cargo test --release --all-targets
-
-      - name: Run Clippy
-        run: cargo clippy --release --all-targets -- -D warnings
-
-      - name: Check whitespace
-        run: git diff --check
-
-      - name: Save Rust registry cache
-        if: steps.cargo-registry-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
+      - name: Save Cargo caches
+        uses: ./.github/actions/save-validation-caches
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ steps.cache-keys.outputs.registry }}
-
-      - name: Save Rust build cache
-        if: steps.cargo-build-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        continue-on-error: true
-        with:
-          path: target
-          key: ${{ steps.cache-keys.outputs.build }}
+          registry_key: ${{ steps.prepare-validation.outputs.registry_key }}
+          build_key: ${{ steps.prepare-validation.outputs.build_key }}
+          registry_cache_hit: ${{ steps.prepare-validation.outputs.registry_cache_hit }}
+          build_cache_hit: ${{ steps.prepare-validation.outputs.build_cache_hit }}

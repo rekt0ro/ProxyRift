@@ -50,7 +50,7 @@ if [[ "$1" == "cache" && "$2" == "list" ]]; then
       ;;
     Linux-X64-xray-)
       printf '302\tLinux-X64-xray-1.2.3-new-old\n'
-      printf '303\tLinux-X64-xray-1.2.3-hash-current-verified\n'
+      printf '303\tLinux-X64-xray-asset-1.2.3-hash-current-verified\n'
       ;;
     Linux-sing-box-)
       printf '401\tLinux-sing-box-1.14.11-legacy-old\n'
@@ -78,7 +78,7 @@ chmod +x "$tmp/bin/gh"
 
 : > "$tmp/gh.log"
 : > "$tmp/deletes.log"
-output="$(cd "$repo_root" && PATH="$tmp/bin:$PATH" CLEANUP_GH_LOG="$tmp/gh.log" CLEANUP_DELETE_LOG="$tmp/deletes.log" GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" RUST_TOOLCHAIN_KEY="Linux-X64-rust-toolchain-1.101.0-minimal-clippy-rustfmt" REGISTRY_KEY="Linux-cargo-registry-current" BUILD_KEY="Linux-X64-cargo-build-rust-1.101.0-lock-current" XRAY_KEY="Linux-X64-xray-1.2.3-hash-current-verified" SINGBOX_KEY="Linux-X64-sing-box-1.14.11-current-verified" MIHOMO_KEY="Linux-X64-mihomo-1.19.36-current-verified" bash scripts/update/cleanup_caches.sh 2>&1)"
+output="$(cd "$repo_root" && PATH="$tmp/bin:$PATH" CLEANUP_GH_LOG="$tmp/gh.log" CLEANUP_DELETE_LOG="$tmp/deletes.log" GH_TOKEN="test-token" GH_REPO="rekt0ro/ProxyRift" RUNNER_OS_NAME="Linux" RUNNER_ARCH_NAME="X64" RUST_TOOLCHAIN_KEY="Linux-X64-rust-toolchain-1.101.0-minimal-clippy-rustfmt" REGISTRY_KEY="Linux-cargo-registry-current" BUILD_KEY="Linux-X64-cargo-build-rust-1.101.0-lock-current" XRAY_KEY="Linux-X64-xray-asset-1.2.3-hash-current-verified" SINGBOX_KEY="Linux-X64-sing-box-1.14.11-current-verified" MIHOMO_KEY="Linux-X64-mihomo-1.19.36-current-verified" bash scripts/update/cleanup_caches.sh 2>&1)"
 
 for prefix in Linux-X64-rust-toolchain- Linux-cargo-registry- Linux-cargo-build-rust- Linux-legacy-cargo-build-rust- Linux-X64-cargo-build-rust- Linux-xray- Linux-X64-xray- Linux-sing-box- Linux-X64-sing-box- Linux-mihomo- Linux-X64-mihomo-; do
   grep -Fxq "$prefix" "$tmp/gh.log" || { cat "$tmp/gh.log" >&2; echo "[ERROR] Missing cache cleanup prefix $prefix." >&2; exit 1; }

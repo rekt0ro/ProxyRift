@@ -7,6 +7,15 @@ inputs:
   source_hash:
     description: "Hash of the Rust source files used to key the build cache."
     required: true
+  status_sha:
+    description: Commit SHA receiving the Update Configs status.
+    required: true
+  current_stage:
+    description: Stage name used when preparation fails.
+    required: true
+  next_stage:
+    description: Stage name published after preparation succeeds.
+    required: true
   runner_os:
     description: "Operating system label for the runner cache keys."
     required: true
@@ -24,13 +33,13 @@ outputs:
     description: "Rust build cache key."
     value: ${{ steps.keys.outputs.build }}
   xray_key:
-    description: "Xray binary cache key."
+    description: "Xray archive cache key."
     value: ${{ steps.keys.outputs.xray }}
   singbox_key:
-    description: "sing-box binary cache key."
+    description: "sing-box archive cache key."
     value: ${{ steps.keys.outputs.singbox }}
   mihomo_key:
-    description: "Mihomo binary cache key."
+    description: "Mihomo archive cache key."
     value: ${{ steps.keys.outputs.mihomo }}
   xray_version:
     description: "Resolved Xray version."
@@ -44,24 +53,19 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: "Initialize compatibility rejection artifacts"
-      shell: bash
-      run: |
-        mkdir -p /tmp/proxyrift
-        : > /tmp/proxyrift/compatibility-rejections.jsonl
-  
-    - name: "Resolve pinned Rust toolchain"
+    - name: "Prepare runtime and compatibility state"
       id: rust-toolchain
       shell: bash
       run: |
         set -euo pipefail
+        mkdir -p /tmp/proxyrift
+        : > /tmp/proxyrift/compatibility-rejections.jsonl
         version="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*(#.*)?$/\1/p' rust-toolchain.toml)"
         if [[ ! "$version" =~ ^1\.[0-9]+\.[0-9]+$ ]]; then
           echo "Expected exactly one pinned stable Rust toolchain version." >&2
           exit 1
         fi
         printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
     - name: "Resolve pinned validation cores"
       id: validation-cores
       env:
@@ -86,19 +90,27 @@ runs:
         RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         XRAY_VERSION: ${{ steps.validation-cores.outputs.xray_version }}
         XRAY_SHA256: ${{ steps.validation-cores.outputs.xray_sha256 }}
+        SINGBOX_REPOSITORY: "SagerNet/sing-box"
         SINGBOX_VERSION: ${{ steps.validation-cores.outputs.singbox_version }}
         SINGBOX_SHA256: ${{ steps.validation-cores.outputs.singbox_sha256 }}
         MIHOMO_VERSION: ${{ steps.validation-cores.outputs.mihomo_version }}
         MIHOMO_SHA256: ${{ steps.validation-cores.outputs.mihomo_sha256 }}
       shell: bash
       run: bash scripts/update/compute_cache_keys.sh
-    - name: "Restore Rust toolchain cache"
-      id: rust-toolchain-cache-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: "Restore reusable caches"
+      id: caches
+      uses: ./.github/actions/restore-update-caches
       with:
-        path: ~/.rustup/toolchains
-        key: ${{ steps.keys.outputs.rust-toolchain }}
-  
+        runner_os: ${{ inputs.runner_os }}
+        runner_arch: ${{ inputs.runner_arch }}
+        rust_version: ${{ steps.rust-toolchain.outputs.version }}
+        lock_hash: ${{ inputs.lock_hash }}
+        rust_toolchain_key: ${{ steps.keys.outputs.rust-toolchain }}
+        registry_key: ${{ steps.keys.outputs.registry }}
+        build_key: ${{ steps.keys.outputs.build }}
+        xray_key: ${{ steps.keys.outputs.xray }}
+        singbox_key: ${{ steps.keys.outputs.singbox }}
+        mihomo_key: ${{ steps.keys.outputs.mihomo }}
     - name: "Set up Rust and record version"
       id: rust-version
       env:
@@ -108,59 +120,11 @@ runs:
         bash scripts/update/setup_rust.sh
         bash scripts/update/record_rust_version.sh
 
-    - name: "Restore Rust registry cache"
-      id: cargo-registry-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-        key: ${{ steps.keys.outputs.registry }}
-        restore-keys: |
-          ${{ inputs.runner_os }}-cargo-registry-
-  
-    - name: "Restore Rust build cache"
-      id: cargo-build-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: target
-        key: ${{ steps.keys.outputs.build }}
-        restore-keys: |
-          ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ inputs.lock_hash }}-
 
-    - name: "Restore legacy x64 Rust build cache"
-      id: cargo-build-legacy-restore
-      if: inputs.runner_arch == 'X64' && steps.cargo-build-restore.outputs.cache-matched-key == ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: target
-        key: ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ inputs.lock_hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: |
-          ${{ inputs.runner_os }}-cargo-build-rust-${{ steps.rust-toolchain.outputs.version }}-${{ inputs.lock_hash }}-
-  
-    - name: "Restore Xray binary cache"
-      id: xray-cache-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/bin/xray
-        key: ${{ steps.keys.outputs.xray }}
-  
-    - name: "Restore sing-box binary cache"
-      id: singbox-cache-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/bin/sing-box
-        key: ${{ steps.keys.outputs.singbox }}
-  
-    - name: "Restore Mihomo binary cache"
-      id: mihomo-cache-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/bin/mihomo
-        key: ${{ steps.keys.outputs.mihomo }}
-
-    - name: "Install validation core binaries"
+    - name: "Install validation cores and build Rust"
+      id: install-build
       env:
+        XRAY_REPOSITORY: "XTLS/Xray-core"
         XRAY_VERSION: ${{ steps.validation-cores.outputs.xray_version }}
         XRAY_SHA256: ${{ steps.validation-cores.outputs.xray_sha256 }}
         XRAY_ASSET: ${{ steps.validation-cores.outputs.xray_asset }}
@@ -173,65 +137,39 @@ runs:
         MIHOMO_ASSET: ${{ steps.validation-cores.outputs.mihomo_asset }}
       shell: bash
       run: |
+        set -euo pipefail
+        echo '::group::Install validation cores'
         bash scripts/update/install_xray.sh
         bash scripts/update/install_singbox.sh
         bash scripts/update/install_mihomo.sh
-
-    - name: "Validate and build Rust binaries"
-      shell: bash
-      run: |
+        echo '::endgroup::'
+        echo '::group::Validate and build Rust binaries'
         cargo fmt --all -- --check
         bash scripts/update/check_runner_network.sh
         bash scripts/update/build_rust_binaries.sh
+        echo '::endgroup::'
 
-    - name: "Save Xray binary cache"
-      if: steps.xray-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: "Save reusable caches"
+      id: save-caches
+      uses: ./.github/actions/save-update-caches
       with:
-        path: ~/.local/bin/xray
-        key: ${{ steps.keys.outputs.xray }}
-  
-    - name: "Save sing-box binary cache"
-      if: steps.singbox-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/bin/sing-box
-        key: ${{ steps.keys.outputs.singbox }}
-
-    - name: "Save Mihomo binary cache"
-      if: steps.mihomo-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.local/bin/mihomo
-        key: ${{ steps.keys.outputs.mihomo }}
-  
-    - name: "Save Rust toolchain cache"
-      if: steps.rust-toolchain-cache-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.rustup/toolchains
-        key: ${{ steps.keys.outputs.rust-toolchain }}
-  
-    - name: "Save Rust registry cache"
-      if: steps.cargo-registry-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      continue-on-error: true
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-        key: ${{ steps.keys.outputs.registry }}
-  
-    - name: "Save Rust build cache"
-      if: steps.cargo-build-restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      continue-on-error: true
-      with:
-        path: target
-        key: ${{ steps.keys.outputs.build }}
+        rust_toolchain_key: ${{ steps.keys.outputs.rust-toolchain }}
+        rust_toolchain_cache_hit: ${{ steps.caches.outputs.rust_toolchain_cache_hit }}
+        registry_key: ${{ steps.keys.outputs.registry }}
+        registry_cache_hit: ${{ steps.caches.outputs.registry_cache_hit }}
+        build_key: ${{ steps.keys.outputs.build }}
+        build_cache_hit: ${{ steps.caches.outputs.build_cache_hit }}
+        xray_key: ${{ steps.keys.outputs.xray }}
+        xray_cache_hit: ${{ steps.caches.outputs.xray_cache_hit }}
+        singbox_key: ${{ steps.keys.outputs.singbox }}
+        singbox_cache_hit: ${{ steps.caches.outputs.singbox_cache_hit }}
+        mihomo_key: ${{ steps.keys.outputs.mihomo }}
+        mihomo_cache_hit: ${{ steps.caches.outputs.mihomo_cache_hit }}
     - name: "Set up Ruby"
+      id: ruby-setup
       uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
     - name: "Verify Ruby version and dependency lock"
+      id: ruby-verify
       shell: bash
       run: |
         ruby --version
@@ -239,7 +177,51 @@ runs:
         test -s Cargo.lock
 
     - name: "Set up Python"
+      id: python-setup
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version-file: .python-version
 
+    - name: "Update Update Configs status"
+      if: always() && inputs.status_sha != ''
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        STATUS_SHA: ${{ inputs.status_sha }}
+        CURRENT_STAGE: ${{ inputs.current_stage }}
+        NEXT_STAGE: ${{ inputs.next_stage }}
+        PREPARE_OUTCOME: ${{ steps.rust-toolchain.outcome }}
+        CORE_PINS_OUTCOME: ${{ steps.validation-cores.outcome }}
+        CACHE_KEYS_OUTCOME: ${{ steps.keys.outcome }}
+        CACHE_RESTORE_OUTCOME: ${{ steps.caches.outcome }}
+        RUST_SETUP_OUTCOME: ${{ steps.rust-version.outcome }}
+        VALIDATION_BUILD_OUTCOME: ${{ steps.install-build.outcome }}
+        CACHE_SAVE_OUTCOME: ${{ steps.save-caches.outcome }}
+        RUBY_SETUP_OUTCOME: ${{ steps.ruby-setup.outcome }}
+        RUBY_VERIFY_OUTCOME: ${{ steps.ruby-verify.outcome }}
+        PYTHON_SETUP_OUTCOME: ${{ steps.python-setup.outcome }}
+      with:
+        script: |
+          const stages = [
+            { name: "Prepare runtime and compatibility state", outcome: process.env.PREPARE_OUTCOME },
+            { name: "Resolve pinned validation cores", outcome: process.env.CORE_PINS_OUTCOME },
+            { name: "Compute cache keys", outcome: process.env.CACHE_KEYS_OUTCOME },
+            { name: "Restore reusable caches", outcome: process.env.CACHE_RESTORE_OUTCOME },
+            { name: "Set up Rust and record version", outcome: process.env.RUST_SETUP_OUTCOME },
+            { name: "Install validation cores and build Rust", outcome: process.env.VALIDATION_BUILD_OUTCOME },
+            { name: "Save reusable caches", outcome: process.env.CACHE_SAVE_OUTCOME },
+            { name: "Set up Ruby", outcome: process.env.RUBY_SETUP_OUTCOME },
+            { name: "Verify Ruby version and dependency lock", outcome: process.env.RUBY_VERIFY_OUTCOME },
+            { name: "Set up Python", outcome: process.env.PYTHON_SETUP_OUTCOME }
+          ];
+          const failed = stages.some(stage => stage.outcome !== "success");
+          const description = failed ? `Failed: ${process.env.CURRENT_STAGE}` : process.env.NEXT_STAGE;
+          const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+          await github.rest.repos.createCommitStatus({
+            ...context.repo,
+            sha: process.env.STATUS_SHA,
+            state: "pending",
+            target_url: runUrl,
+            description,
+            context: "Update Configs"
+          });

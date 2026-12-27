@@ -57,40 +57,14 @@ jobs:
             });
             core.setOutput("status_sha", context.sha);
 
-      - name: "Checkout source"
+      - name: Checkout source
         id: checkout
-        env:
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: init.defaultBranch
-          GIT_CONFIG_VALUE_0: main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: ./.github/actions/checkout-update-source
         with:
-          fetch-depth: 16
-          show-progress: false
-
-      - name: Update status after checkout
-        if: always() && steps.checkout.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.checkout.outcome }}
-          CURRENT_STAGE: "Checkout source"
-          NEXT_STAGE: "Preparing update environment"
-        with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
+          fetch_depth: 16
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Checkout source"
+          next_stage: "Preparing update environment"
       - name: Prepare update environment
         id: prepare
         uses: ./.github/actions/prepare-update
@@ -99,60 +73,19 @@ jobs:
           source_hash: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', '**/*.rs') }}
           runner_os: ${{ runner.os }}
           runner_arch: ${{ runner.arch }}
-
-      - name: Update status after preparation
-        if: always() && steps.prepare.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.prepare.outcome }}
-          CURRENT_STAGE: "Prepare update environment"
-          NEXT_STAGE: "Discovering GitHub subscription sources"
-        with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
-      - name: "Discover GitHub subscription sources"
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Prepare update environment"
+          next_stage: "Discovering GitHub subscription sources"
+      - name: Discover sources
         id: discovery
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          ./target/release/discover_sources
-
-      - name: Update status after source discovery
-        if: always() && steps.discovery.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.discovery.outcome }}
-          CURRENT_STAGE: "Discover GitHub subscription sources"
-          NEXT_STAGE: "Collecting and transport-testing configs"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
+          stage_name: Discover GitHub subscription sources
+          command: ./target/release/discover_sources
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Discover GitHub subscription sources"
+          next_stage: "Collecting and transport-testing configs"
+          github_token: ${{ github.token }}
       - name: Restore prior signed Observation V2 history
         continue-on-error: true
         env:
@@ -164,180 +97,65 @@ jobs:
           PROXYRIFT_TMP_DIR: /tmp/proxyrift
         run: python3 scripts/update/sync_observation_v2.py restore
 
-      - name: "Collect & transport-test configs"
+      - name: Collect and validate configs
         id: collect_transport
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_OBSERVATION_TARGET_HEALTH: "enabled"
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: |
-          ./target/release/ProxyRift
-
-      - name: Update status after config collection
-        if: always() && steps.collect_transport.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.collect_transport.outcome }}
-          CURRENT_STAGE: "Collect & transport-test configs"
-          NEXT_STAGE: "Building Light subscription"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
-      - name: "Build Light subscription"
+          stage_name: Collect and transport-test configs
+          command: ./target/release/ProxyRift
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Collect & transport-test configs"
+          next_stage: "Building Light subscription"
+          observation_hmac_key: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+          observation_target_health: "enabled"
+      - name: Build Light subscription
         id: build_light
-        env:
-          PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
-          PROXYRIFT_TMP_DIR: /tmp/proxyrift
-        run: python3 scripts/update/build_light_subscription.py
-
-      - name: Update status after Light subscription
-        if: always() && steps.build_light.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.build_light.outcome }}
-          CURRENT_STAGE: "Build Light subscription"
-          NEXT_STAGE: "Generating subscriptions"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
-      - name: "Generate subscriptions"
+          stage_name: Build Light subscription
+          command: python3 scripts/update/build_light_subscription.py
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Build Light subscription"
+          next_stage: "Generating subscriptions"
+          observation_hmac_key: ${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}
+      - name: Generate subscriptions
         id: generate_base64
-        run: |
-          ./target/release/encode_subscriptions
-
-      - name: Update status after subscription generation
-        if: always() && steps.generate_base64.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.generate_base64.outcome }}
-          CURRENT_STAGE: "Generate subscriptions"
-          NEXT_STAGE: "Preparing published outputs"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
-      - name: "Prepare published outputs"
+          stage_name: Generate subscriptions
+          command: ./target/release/encode_subscriptions
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Generate subscriptions"
+          next_stage: "Preparing published outputs"
+      - name: Prepare published outputs
         id: prepare_outputs
-        run: python3 scripts/update/prepare_published_outputs.py
-
-      - name: Update status after output validation
-        if: always() && steps.prepare_outputs.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.prepare_outputs.outcome }}
-          CURRENT_STAGE: "Prepare published outputs"
-          NEXT_STAGE: "Publishing generated changes"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
-      - name: "Publish generated changes"
+          stage_name: Prepare published outputs
+          command: python3 scripts/update/prepare_published_outputs.py
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Prepare published outputs"
+          next_stage: "Publishing generated changes"
+      - name: Publish generated changes
         id: publish
-        run: python3 scripts/update/publish_generated_changes.py
-
-      - name: Update status after publishing
-        if: always() && steps.publish.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.publish.outcome }}
-          CURRENT_STAGE: "Publish generated changes"
-          NEXT_STAGE: "Finalizing update results"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
+          stage_name: Publish generated changes
+          command: python3 scripts/update/publish_generated_changes.py
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Publish generated changes"
+          next_stage: "Finalizing update results"
       - name: Persist Light learning state
         id: persist_light_state
         if: always() && steps.build_light.outcome == 'success' && steps.prepare_outputs.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/update/publish_light_state.py
-
-      - name: Update status after Light state persistence
-        if: always() && steps.persist_light_state.outcome != 'skipped' && steps.update-check.outputs.status_sha != ''
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          STATUS_SHA: ${{ steps.update-check.outputs.status_sha }}
-          STEP_OUTCOME: ${{ steps.persist_light_state.outcome }}
-          CURRENT_STAGE: "Persist Light learning state"
-          NEXT_STAGE: "Finalizing update results"
+        uses: ./.github/actions/run-update-stage
         with:
-          script: |
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const success = process.env.STEP_OUTCOME === "success";
-            const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: process.env.STATUS_SHA,
-              state: "pending",
-              target_url: runUrl,
-              description,
-              context: "Update Configs"
-            });
-
+          stage_name: Persist Light learning state
+          command: python3 scripts/update/publish_light_state.py
+          status_sha: ${{ steps.update-check.outputs.status_sha }}
+          current_stage: "Persist Light learning state"
+          next_stage: "Finalizing update results"
+          gh_token: ${{ github.token }}
       - name: Evaluate ML Intelligence V2 in shadow mode
         id: ml_intelligence_v2
         if: always() && steps.prepare.outcome == 'success'

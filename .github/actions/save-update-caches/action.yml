@@ -1,0 +1,87 @@
+name: Save update caches
+description: Save Cargo and verified core release archive caches after successful preparation
+inputs:
+  rust_toolchain_key:
+    description: Rust toolchain cache key.
+    required: true
+  rust_toolchain_cache_hit:
+    description: Whether the Rust toolchain cache was restored.
+    required: true
+  registry_key:
+    description: Cargo registry cache key.
+    required: true
+  registry_cache_hit:
+    description: Whether the Cargo registry cache was restored.
+    required: true
+  build_key:
+    description: Rust build cache key.
+    required: true
+  build_cache_hit:
+    description: Whether the Rust build cache was restored.
+    required: true
+  xray_key:
+    description: Xray archive cache key.
+    required: true
+  xray_cache_hit:
+    description: Whether the Xray archive cache was restored.
+    required: true
+  singbox_key:
+    description: sing-box archive cache key.
+    required: true
+  singbox_cache_hit:
+    description: Whether the sing-box archive cache was restored.
+    required: true
+  mihomo_key:
+    description: Mihomo archive cache key.
+    required: true
+  mihomo_cache_hit:
+    description: Whether the Mihomo archive cache was restored.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Save Xray archive cache
+      if: inputs.xray_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/xray.zip
+        key: ${{ inputs.xray_key }}
+
+    - name: Save sing-box archive cache
+      if: inputs.singbox_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/sing-box.tar.gz
+        key: ${{ inputs.singbox_key }}
+
+    - name: Save Mihomo archive cache
+      if: inputs.mihomo_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/mihomo.gz
+        key: ${{ inputs.mihomo_key }}
+
+
+    - name: Save Rust toolchain cache
+      if: inputs.rust_toolchain_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup/toolchains
+        key: ${{ inputs.rust_toolchain_key }}
+    - name: Save Rust registry cache
+      if: inputs.registry_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ inputs.registry_key }}
+
+    - name: Save Rust build cache
+      if: inputs.build_cache_hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      continue-on-error: true
+      with:
+        path: target
+        key: ${{ inputs.build_key }}
