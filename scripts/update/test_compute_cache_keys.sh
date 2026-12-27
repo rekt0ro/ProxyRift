@@ -84,12 +84,28 @@ grep -Fq 'uses: ./.github/actions/prepare-validation' "$validate"
 grep -Fq 'uses: ./.github/actions/install-validation-cores' "$validate"
 grep -Fq 'uses: ./.github/actions/save-validation-caches' "$validate"
 
-for script in install_xray.sh install_singbox.sh install_mihomo.sh; do
-  installer="$repo_root/scripts/update/$script"
-  grep -Fq 'sha256sum -c -' "$installer"
-  grep -Fq '.cache/proxyrift/cores/' "$installer"
+check_core_installer() {
+  local script="$1"
+  local archive_name="$2"
+  local installer="$repo_root/scripts/update/$script"
+  local cached_check_line
+  local download_line
+  local final_check_line
+  local checksum_count
+  grep -Fq 'archive_dir="$HOME/.cache/proxyrift/cores"' "$installer"
+  grep -Fq "archive_path=\"\$archive_dir/$archive_name\"" "$installer"
   grep -Fq 'curl_with_retry.sh' "$installer"
-done
+  checksum_count="$(grep -Fc 'sha256sum -c -' "$installer")"
+  [[ "$checksum_count" == "2" ]]
+  cached_check_line="$(grep -nF 'if [[ -f "$archive_path" ]]' "$installer" | cut -d: -f1)"
+  download_line="$(grep -nF 'if [[ ! -f "$archive_path" ]]' "$installer" | cut -d: -f1)"
+  final_check_line="$(grep -nF 'sha256sum -c -' "$installer" | tail -n 1 | cut -d: -f1)"
+  (( cached_check_line < download_line && download_line < final_check_line ))
+}
+
+check_core_installer install_xray.sh xray.zip
+check_core_installer install_singbox.sh sing-box.tar.gz
+check_core_installer install_mihomo.sh mihomo.gz
 
 if grep -Fq 'path: ~/.local/bin/' "$prepare_validation" "$restore_update" "$save_update" "$install_cores"; then
   echo "[ERROR] Executable caches bypass verified release-archive integrity." >&2
