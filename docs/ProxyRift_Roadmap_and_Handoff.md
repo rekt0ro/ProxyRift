@@ -3372,3 +3372,29 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - CI run [#3322](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823083) is running on exact head `e9d41effc95750462854981a471275131e17e124`. Dependency Review and the Python/Ruby validation stage have passed. The dependency audit stage was still running at this checkpoint; source/policy, core exports, Rust formatting, Rust tests, and Clippy had not yet reported final outcomes.
 - CodeQL run [#503](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823103) is running on the same exact head. Actions, Python, and Ruby analysis completed successfully; Rust analysis remained in progress.
 - No green final CI/CodeQL result is claimed in this checkpoint. The PR remains open for review and is not merged. The ML V2 production boundary, Phase 4 acceptance blockers, Phase 5 block, and deployment freeze described in §14.61 remain unchanged.
+
+
+### 14.63 PR #403 final exact-head CI and security-analysis result (2026-12-27)
+
+#### Final review state
+
+- PR [#403 — Improve ML V2 evidence collection and readiness gates](https://github.com/rekt0ro/ProxyRift/pull/403) remains **OPEN / UNMERGED**. No merge or auto-merge was performed.
+- Final feature branch and PR head: `e9d41effc95750462854981a471275131e17e124`; base `main` snapshot: `edf2f323bb7682451d510ce27986a1f0449883ff`. The current `main` ref at this checkpoint is still `edf2f323bb7682451d510ce27986a1f0449883ff`; this remediation was not committed to `main`.
+- GitHub reports the final PR head as GPG-verified (`verification.verified=true`, reason `valid`). The implementation commit and the formatting-only follow-up commit are both signed and verified. Signing run [#1193](https://github.com/rekt0ro/ProxyRift/actions/runs/52125817098) completed successfully.
+- PR #403 contains two commits and changes eight files (+225 / -18). The ML implementation remains isolated on `fix/ml-v2-evidence-readiness`, separate from `main` and `test`.
+
+#### Exact-head validation — all required checks successful
+
+- CI run [#3322](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823083) completed **SUCCESS** on the exact final head `e9d41effc95750462854981a471275131e17e124`. Both Dependency Review and the full `validate` job completed successfully.
+- The validation job passed `cargo fmt --all -- --check`, `cargo test --release --all-targets`, `cargo clippy --release --all-targets -- -D warnings`, and `git diff --check`, in addition to repository policy, shell/workflow, Python/Ruby, Observation V2 sync, dependency audit, pinned-core installation, and exported-configuration checks.
+- Rust test logs show **621 passed, 0 failed** across the test binaries (415 + 89 + 3 + 6 + 108). No failing or ignored tests were reported in those groups.
+- CodeQL run [#503](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823103) completed **SUCCESS** on the same exact head. All four analyzers — Rust, Actions, Python, and Ruby — completed successfully.
+- The initial formatting-only CI failure from run #3320 is superseded by the successful exact-head run #3322. The format correction is included in the signed final head; no checks from an earlier head are used as final evidence.
+- The canonical handoff update remains documentation-only on `test`. Its immediately preceding checkpoint commit `b47e6065ae902a962c94c7f13bfa5c4b2b88a5ff` is GPG-verified; signing run [#1194](https://github.com/rekt0ro/ProxyRift/actions/runs/52126066616) completed successfully.
+
+#### Promotion and production boundary
+
+- CI and CodeQL success establish that the PR head passed repository validation and static analysis; they do **not** constitute ML Phase 4 approval or production activation.
+- ML V2 remains **SHADOW ONLY / NOT ACCEPTED** until representative evidence and model-quality blockers are clear and explicit formal review is completed. Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**.
+- No production Update Configs dispatch or subscription publication was triggered by this work. Production ranking, validation, eligibility, and publication behavior remain unchanged.
+- The `test` handoff branch remains independent from `main`; no merge, rebase, or history synchronization was performed. This section is the authoritative final validation checkpoint for PR #403 and supersedes the pending exact-head status recorded in §14.62.
