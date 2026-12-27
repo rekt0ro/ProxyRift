@@ -269,18 +269,19 @@ prepare_action = YAML.load_file(".github/actions/prepare-update/action.yml")
 prepare_steps = prepare_action.dig("runs", "steps")
 setup_python_index = prepare_steps.index { |entry| entry["name"] == "Set up Python" }
 setup_ruby_index = prepare_steps.index { |entry| entry["name"] == "Set up Ruby" }
-cache_restore_indices = prepare_steps.each_index.select do |index|
-  prepare_steps[index]["uses"].to_s.start_with?("actions/cache/restore@")
-end
-abort "Pinned Python setup must be the final composite step" unless setup_python_index == prepare_steps.length - 1
-abort "Python and Ruby setup must happen after all cache restores" unless
-  !cache_restore_indices.empty? && cache_restore_indices.all? { |index| index < setup_ruby_index } &&
-    setup_ruby_index < setup_python_index
+cache_restore_index = prepare_steps.index { |entry| entry["name"] == "Restore reusable caches" }
+status_index = prepare_steps.index { |entry| entry["name"] == "Update Update Configs status" }
+abort "Pinned Python setup must remain immediately before the final progress-status step" unless
+  setup_python_index && status_index && status_index == prepare_steps.length - 1 && setup_python_index < status_index
+abort "Python and Ruby setup must happen after the grouped cache restore" unless
+  cache_restore_index && prepare_steps[cache_restore_index]["uses"] == "./.github/actions/restore-update-caches" &&
+    cache_restore_index < setup_ruby_index && setup_ruby_index < setup_python_index
 abort "Prepare action must not install a third-party ML runtime" unless
   prepare_steps.none? { |entry| entry["name"].to_s.match?(/install .*model runtime/i) }
-rust_resolver = prepare_steps.find { |entry| entry["name"] == "Resolve pinned Rust toolchain" }
+rust_resolver = prepare_steps.find { |entry| entry["id"] == "rust-toolchain" }
 abort "Rust toolchain resolution must not require the pinned Python runtime" unless
-  rust_resolver && rust_resolver["run"].include?("sed -nE") &&
+  rust_resolver && rust_resolver["name"] == "Prepare runtime and compatibility state" &&
+    rust_resolver["run"].include?("sed -nE") &&
     !rust_resolver["run"].include?("python3 scripts/update/resolve_stable_rust.py")
 
 updater_source = File.read("scripts/update/update_core_pins.py", encoding: "UTF-8")
