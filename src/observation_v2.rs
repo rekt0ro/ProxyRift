@@ -1737,10 +1737,9 @@ impl ObservationStore {
                             .get(&record.candidate_fingerprint)
                             .is_some_and(|fingerprints| fingerprints.contains(source_fingerprint))
                     });
-            if current_candidate_source
-                || record.source_fingerprint.is_none()
-                || current_source_health
-            {
+            // Unscoped candidate records cannot be matched to the verified inventory.
+            // Retaining them would let observations from vanished proxies accumulate indefinitely.
+            if current_candidate_source || current_source_health {
                 records.insert(record.observation_id.clone(), record);
             } else {
                 inactive_removed += 1;
