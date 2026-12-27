@@ -7153,8 +7153,8 @@ mod runtime_observation_evidence_tests {
 #[cfg(test)]
 mod observation_inventory_tests {
     use super::{
-        CollectionOutcome, MAX_CONFIGS_PER_SOURCE, MAX_SOURCE_CONFIG_CANDIDATES,
-        observation_inventory_is_complete, observation_restore_status_is_complete,
+        CollectionOutcome, MAX_CONFIGS_PER_SOURCE, observation_inventory_is_complete,
+        observation_restore_status_is_complete,
     };
     use std::collections::HashSet;
 
