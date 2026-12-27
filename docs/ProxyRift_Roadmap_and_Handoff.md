@@ -3423,7 +3423,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - CI run [#3342](https://github.com/rekt0ro/ProxyRift/actions/runs/52148155205) completed **SUCCESS** on exact head \`64f6033c789fd6762b86891921c43a7550812537\`. Dependency Review and the full validation job passed.
 - The validation job passed \`cargo fmt --all -- --check\`, \`cargo test --release --all-targets\`, \`cargo clippy --release --all-targets -- -D warnings\`, and \`git diff --check\`, together with dependency audit, source/policy validation, Python/Ruby tests, pinned-core installation, and exported-configuration checks.
 - Rust test output reported **624 passed, 0 failed** across the configured test binaries (417 + 90 + 3 + 6 + 108; two additional targets reported zero tests).
-- CodeQL run [#523](https://github.com/rekt0ro/ProxyRift/actions/runs/52148155209) is running on the same exact head at this handoff checkpoint. Actions, Python, and Ruby analyzers have completed successfully; Rust analysis remains in progress. No final CodeQL success is claimed here.
+- CodeQL run [#523](https://github.com/rekt0ro/ProxyRift/actions/runs/52148155209) completed **SUCCESS** on the same exact head. All four analyzers — Rust, Actions, Python, and Ruby — completed successfully.
 - The earlier CI and CodeQL runs on the unsigned intermediate head are not used as final-head evidence.
 
 #### Operational boundary and next action
