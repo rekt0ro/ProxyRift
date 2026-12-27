@@ -163,7 +163,7 @@ abort "Auto-merge must re-check PR state after a concurrent merge attempt" unles
 abort "Core-pin updater must only modify composite-action manifests and managed runtime pins" unless
   body.include?(".github/actions/*)") &&
     body.include?("action.yml|action.yaml") &&
-    body.include?(".python-version|.ruby-version|rust-toolchain.toml")
+    body.include?(".python-version|.ruby-version)")
 abort "Auto-merge must not suppress GitHub CLI errors or diagnostics" if
   body.include?("2>/dev/null") || body.include?("|| true")
 abort "Unconfigured requirements-file updates must not be auto-merged" if body.include?('requirements*.txt')
