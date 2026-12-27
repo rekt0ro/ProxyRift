@@ -3398,3 +3398,37 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - ML V2 remains **SHADOW ONLY / NOT ACCEPTED** until representative evidence and model-quality blockers are clear and explicit formal review is completed. Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**.
 - No production Update Configs dispatch or subscription publication was triggered by this work. Production ranking, validation, eligibility, and publication behavior remain unchanged.
 - The `test` handoff branch remains independent from `main`; no merge, rebase, or history synchronization was performed. This section is the authoritative final validation checkpoint for PR #403 and supersedes the pending exact-head status recorded in §14.62.
+
+
+### 14.64 Inventory-aware Observation V2 retention correction — PR #403 (2026-12-27)
+
+#### Root cause and implementation correction
+
+- Review of the current \`fix/ml-v2-evidence-readiness\` branch found that inventory-aware pruning already required a complete verified artifact restore and a complete, uncapped source inventory. It retained observations for active candidate/source pairs and active source-health records, and it wrote a signed inventory checkpoint so older artifacts would not reintroduce pruned records.
+- One exemption undermined that lifecycle: records with no \`source_fingerprint\` were retained unconditionally. Proxy-candidate observations without source provenance therefore survived inventory pruning and could accumulate until the seven-day age limit, even though they could not be matched to the current source inventory.
+- Removed that exemption. After a complete inventory is verified, an observation is retained only when it maps to a currently present candidate/source pair or to an active source-health record. Unscoped candidate observations are now removed and included in the inactive-record removal count.
+- Fail-safe guards remain unchanged: cleanup is skipped if the prior artifact restore is incomplete, the current candidate inventory is empty, any required source fetch is failed/missing/oversized, a feed yields an untrusted empty result, or source/global inventory caps are reached. A temporary source outage therefore cannot be mistaken for proof that its proxies disappeared.
+- The seven-day age retention and the 1,536,000-record / 2 GiB capacity limits remain. This is not a wholesale purge: history for proxies still represented in the verified current inventory remains available for ML, while inactive or unscoped proxy evidence is removed.
+- Updated the inventory-pruning regression test: active candidate evidence and active source-health evidence remain; retired candidate evidence, retired source-health evidence, and an unscoped proxy observation are removed. The test continues to verify the signed inventory checkpoint.
+
+#### Branch, PR, and exact-head state
+
+- PR [#403 — Improve ML V2 evidence collection and readiness gates](https://github.com/rekt0ro/ProxyRift/pull/403) remains **OPEN / UNMERGED** and targets \`main\`. No merge or auto-merge was performed.
+- Exact feature branch / PR head: \`64f6033c789fd6762b86891921c43a7550812537\`; current \`main\` base: \`0b7f9e5773c9925dbf88e9f822cac2840f5f9b3f\`. The implementation remains on \`fix/ml-v2-evidence-readiness\`, separate from \`main\` and \`test\`.
+- The two retention-fix commits are \`5855a34b806e9481b4f50577fc5a4dc80f4f7f71\` (pruning correction) and \`64f6033c789fd6762b86891921c43a7550812537\` (regression test). GitHub reports both signatures as verified (\`verification.verified=true\`, reason \`valid\`). Signing runs [#1216](https://github.com/rekt0ro/ProxyRift/actions/runs/52147790473) and [#1218](https://github.com/rekt0ro/ProxyRift/actions/runs/52147986276) completed successfully; run [#1219](https://github.com/rekt0ro/ProxyRift/actions/runs/52148150164) confirmed the final head was already signed.
+- PR #403 currently contains 12 commits and changes 11 files (+1300 / -82). Its description was updated to document inventory-aware retention and the fail-safe cleanup conditions.
+
+#### Exact-head validation and security status
+
+- CI run [#3342](https://github.com/rekt0ro/ProxyRift/actions/runs/52148155205) completed **SUCCESS** on exact head \`64f6033c789fd6762b86891921c43a7550812537\`. Dependency Review and the full validation job passed.
+- The validation job passed \`cargo fmt --all -- --check\`, \`cargo test --release --all-targets\`, \`cargo clippy --release --all-targets -- -D warnings\`, and \`git diff --check\`, together with dependency audit, source/policy validation, Python/Ruby tests, pinned-core installation, and exported-configuration checks.
+- Rust test output reported **624 passed, 0 failed** across the configured test binaries (417 + 90 + 3 + 6 + 108; two additional targets reported zero tests).
+- CodeQL run [#523](https://github.com/rekt0ro/ProxyRift/actions/runs/52148155209) is running on the same exact head at this handoff checkpoint. Actions, Python, and Ruby analyzers have completed successfully; Rust analysis remains in progress. No final CodeQL success is claimed here.
+- The earlier CI and CodeQL runs on the unsigned intermediate head are not used as final-head evidence.
+
+#### Operational boundary and next action
+
+- The PR remains open for review. No production Update Configs dispatch, artifact mutation, or subscription publication was triggered by this correction. The new cleanup takes effect only after the PR is merged and a subsequent Update Configs run completes a verified artifact restore and complete source inventory.
+- The next successful complete inventory cleanup will remove inactive and unscoped proxy-candidate observations while preserving current candidate/source evidence and active source-health records. If inventory completeness cannot be proven, cleanup remains skipped.
+- The canonical roadmap/handoff remains maintained **only on \`test\`**. This section is documentation-only; no implementation files were copied to \`test\`, and the divergent \`test\` and \`main\` histories were not merged, rebased, or synchronized.
+- ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED** until representative evidence and model-quality blockers are clear and formal review is completed. Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**.
