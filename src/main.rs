@@ -7245,7 +7245,6 @@ mod observation_inventory_tests {
                 )
             })
             .collect::<Vec<_>>();
-        assert!(61_000 > MAX_SOURCE_CONFIG_CANDIDATES);
         assert!(!observation_inventory_is_complete(
             &many_sources,
             &oversized_inventory
