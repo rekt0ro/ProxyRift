@@ -2014,7 +2014,11 @@ fn regression_readiness(split: &Split<RegressionSample>) -> ReadinessDiagnostics
     add_readiness_check(
         &mut readiness,
         "target_variance",
-        if regression_target_has_variance(split) { 1 } else { 0 },
+        if regression_target_has_variance(split) {
+            1
+        } else {
+            0
+        },
         1,
     );
     add_readiness_check(
@@ -2398,7 +2402,10 @@ fn classifier_phase4_blockers(task: &ClassifierTaskReport) -> Vec<String> {
         blockers.push(format!("{}:source_prior_pr_auc_not_beaten", task.task));
     }
     if holdout.true_positive == 0 || holdout.true_negative == 0 {
-        blockers.push(format!("{}:default_threshold_misses_a_holdout_class", task.task));
+        blockers.push(format!(
+            "{}:default_threshold_misses_a_holdout_class",
+            task.task
+        ));
     }
     if task.subgroup_metrics.is_empty() {
         blockers.push(format!("{}:subgroup_diagnostics_missing", task.task));
@@ -2409,13 +2416,19 @@ fn classifier_phase4_blockers(task: &ClassifierTaskReport) -> Vec<String> {
         ("endpoint", task.endpoint_disjoint_holdout_metrics.as_ref()),
     ] {
         if metrics.map_or(0, |value| value.samples) < MIN_TEST_ROWS {
-            blockers.push(format!("{}:{}_disjoint_holdout_insufficient", task.task, name));
+            blockers.push(format!(
+                "{}:{}_disjoint_holdout_insufficient",
+                task.task, name
+            ));
         }
     }
     if task.task == "sustained_transfer_probability"
         && task.beats_speed_prior_at_top_10_percent != Some(true)
     {
-        blockers.push(format!("{}:speed_prior_top_10_percent_not_beaten", task.task));
+        blockers.push(format!(
+            "{}:speed_prior_top_10_percent_not_beaten",
+            task.task
+        ));
     }
     blockers
 }
@@ -2435,10 +2448,11 @@ fn regressor_phase4_blockers(task: &RegressionTaskReport) -> Vec<String> {
     if task.beats_source_prior != Some(true) {
         blockers.push(format!("{}:source_prior_not_beaten", task.task));
     }
-    if task.task == "throughput_kbps"
-        && task.beats_speed_prior_at_top_10_percent != Some(true)
-    {
-        blockers.push(format!("{}:speed_prior_top_10_percent_not_beaten", task.task));
+    if task.task == "throughput_kbps" && task.beats_speed_prior_at_top_10_percent != Some(true) {
+        blockers.push(format!(
+            "{}:speed_prior_top_10_percent_not_beaten",
+            task.task
+        ));
     }
     for (name, rows) in [
         ("source", task.source_disjoint_holdout_rows),
@@ -2446,7 +2460,10 @@ fn regressor_phase4_blockers(task: &RegressionTaskReport) -> Vec<String> {
         ("endpoint", task.endpoint_disjoint_holdout_rows),
     ] {
         if rows < MIN_TEST_ROWS {
-            blockers.push(format!("{}:{}_disjoint_holdout_insufficient", task.task, name));
+            blockers.push(format!(
+                "{}:{}_disjoint_holdout_insufficient",
+                task.task, name
+            ));
         }
     }
     blockers
@@ -3024,7 +3041,11 @@ mod tests {
                     true,
                     EvidenceKind::DirectProbe,
                     now,
-                    Some(if index.is_multiple_of(2) { 18_000.0 } else { 4_000.0 }),
+                    Some(if index.is_multiple_of(2) {
+                        18_000.0
+                    } else {
+                        4_000.0
+                    }),
                 )
             })
             .collect::<Vec<_>>();
@@ -3032,9 +3053,18 @@ mod tests {
             record.jitter_ms = Some(0.0);
         }
         let report = evaluate(&records, now + 300 * 60, None);
-        let jitter = report.regressors.iter().find(|task| task.task == "jitter_ms").unwrap();
+        let jitter = report
+            .regressors
+            .iter()
+            .find(|task| task.task == "jitter_ms")
+            .unwrap();
         assert_eq!(jitter.status, "not_ready");
-        assert!(jitter.readiness.blocking_reasons.contains(&"target_variance".to_string()));
+        assert!(
+            jitter
+                .readiness
+                .blocking_reasons
+                .contains(&"target_variance".to_string())
+        );
         assert!(jitter.model.is_none());
     }
 
