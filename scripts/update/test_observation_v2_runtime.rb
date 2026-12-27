@@ -76,7 +76,9 @@ abort "Observation archive must be optional, signed, and retained for seven days
     observation_upload.dig("with", "name") == "ProxyRift • Run #${{ github.run_number }} • 03 Observation V2 history • Attempt ${{ github.run_attempt }}" &&
     observation_upload.dig("with", "if-no-files-found") == "ignore" &&
     observation_upload.dig("with", "retention-days").to_s == "7" &&
-    observation_upload.dig("with", "path").to_s.scan(/\[0-9a-f\]/).length == 16
+    observation_upload.dig("with", "path").to_s.lines.map(&:strip).length == 2 &&
+    observation_upload.dig("with", "path").to_s.lines.map(&:strip).any? { |path| path.start_with?("/tmp/proxyrift/observations-v2.jsonl.") && path.scan(/\[0-9a-f\]/).length == 16 } &&
+    observation_upload.dig("with", "path").to_s.lines.map(&:strip).any? { |path| path.start_with?("/tmp/proxyrift/observations-v2.inventory.") && path.end_with?(".json") && path.scan(/\[0-9a-f\]/).length == 16 }
 
 abort "Aggregate ML report must be archived with the same branch-local retention" unless
   report_upload &&
