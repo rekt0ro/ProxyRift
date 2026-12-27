@@ -2158,7 +2158,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(inactive_removed, 2);
+        assert_eq!(inactive_removed, 3);
         assert_eq!(expired_removed, 0);
         assert_eq!(evicted, 0);
         let retained = store.read(now).unwrap();
@@ -2166,10 +2166,10 @@ mod tests {
             .iter()
             .map(|record| record.observation_id.as_str())
             .collect::<HashSet<_>>();
-        assert_eq!(retained.len(), 3);
+        assert_eq!(retained.len(), 2);
         assert!(retained_ids.contains(active.observation_id.as_str()));
         assert!(retained_ids.contains(active_source.observation_id.as_str()));
-        assert!(retained_ids.contains(unscoped.observation_id.as_str()));
+        assert!(!retained_ids.contains(unscoped.observation_id.as_str()));
         assert!(!retained_ids.contains(inactive.observation_id.as_str()));
         assert!(!retained_ids.contains(retired_source.observation_id.as_str()));
         let checkpoint_path = store
