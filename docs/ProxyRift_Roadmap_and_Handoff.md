@@ -3351,3 +3351,24 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - The earlier Update Configs checkout-order regression was fixed by merged PR #402; run #2445 completed successfully after that fix. This ML remediation is separate from the checkout fix.
 - PR #403 does not dispatch Update Configs, run a production workload, alter the scheduler, or activate ML V2. The canonical handoff remains maintained **only on `test`**.
 - ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED** until the evidence and model-quality blockers are clear and formal review is completed. Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**.
+
+
+### 14.62 PR #403 exact-head validation checkpoint after formatting correction (2026-12-27)
+
+#### Updated PR head and signature
+
+- This checkpoint supersedes the initial head and queued-run state recorded in §14.61. PR [#403](https://github.com/rekt0ro/ProxyRift/pull/403) remains **OPEN / UNMERGED** and still targets `main`.
+- Exact current feature-branch / PR head: `e9d41effc95750462854981a471275131e17e124`. The branch now has two commits: the ML evidence/readiness implementation and a formatting-only correction to `src/ml_intelligence_v2.rs`. The PR still changes eight files (+225 / -18).
+- GitHub reports the final head commit as GPG-verified (`verification.verified=true`, reason `valid`). Its parent implementation commit `f459d64843f24c7c84793610dc16017ab07b97eb` is also GPG-verified. Signing run [#1193](https://github.com/rekt0ro/ProxyRift/actions/runs/52125817098) completed successfully for the final head.
+- The canonical handoff update on `test` is itself signed: the documentation-only commit `c19107fe7f5aaef93992870c5413d3894d65e4fc` is GPG-verified, and signing run [#1190](https://github.com/rekt0ro/ProxyRift/actions/runs/52125472353) completed successfully.
+
+#### Initial validation failure and corrective action
+
+- The first PR CI run [#3320](https://github.com/rekt0ro/ProxyRift/actions/runs/52125329124), on the initial implementation head, completed with a failure in `cargo fmt --all -- --check`. The reported differences were Rust formatting only in `src/ml_intelligence_v2.rs`; the workflow's Python/Ruby tests, observation sync tests, workflow regression tests, configuration export checks, dependency review, and earlier validation stages had passed. Because the shell uses `set -e`, Rust tests and Clippy did not run after the formatting check failed.
+- Corrected the reported formatting and pushed a dedicated style-only commit. The previous run on the intermediate unsigned head was cancelled when the signed head was updated; it is not used as final validation evidence.
+
+#### Current exact-head checks
+
+- CI run [#3322](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823083) is running on exact head `e9d41effc95750462854981a471275131e17e124`. Dependency Review and the Python/Ruby validation stage have passed. The dependency audit stage was still running at this checkpoint; source/policy, core exports, Rust formatting, Rust tests, and Clippy had not yet reported final outcomes.
+- CodeQL run [#503](https://github.com/rekt0ro/ProxyRift/actions/runs/52125823103) is running on the same exact head. Actions, Python, and Ruby analysis completed successfully; Rust analysis remained in progress.
+- No green final CI/CodeQL result is claimed in this checkpoint. The PR remains open for review and is not merged. The ML V2 production boundary, Phase 4 acceptance blockers, Phase 5 block, and deployment freeze described in §14.61 remain unchanged.
