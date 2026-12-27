@@ -971,7 +971,6 @@ fn prune_inactive_observation_history(
     }
 }
 
-
 fn observation_restore_status_is_complete(contents: Option<&str>) -> bool {
     contents
         .and_then(|contents| serde_json::from_str::<Value>(contents).ok())
@@ -980,8 +979,7 @@ fn observation_restore_status_is_complete(contents: Option<&str>) -> bool {
 }
 
 fn observation_restore_is_complete() -> bool {
-    let temp_dir =
-        env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
+    let temp_dir = env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string());
     let path = Path::new(&temp_dir).join("observations-v2-restore-status.json");
     observation_restore_status_is_complete(std::fs::read_to_string(path).ok().as_deref())
 }
@@ -7162,8 +7160,12 @@ mod observation_inventory_tests {
 
     #[test]
     fn observation_inventory_cleanup_requires_complete_uncapped_source_fetches() {
-        assert!(observation_restore_status_is_complete(Some("{\"complete\":true}")));
-        assert!(!observation_restore_status_is_complete(Some("{\"complete\":false}")));
+        assert!(observation_restore_status_is_complete(Some(
+            "{\"complete\":true}"
+        )));
+        assert!(!observation_restore_status_is_complete(Some(
+            "{\"complete\":false}"
+        )));
         assert!(!observation_restore_status_is_complete(None));
         assert!(!observation_restore_status_is_complete(Some("not-json")));
         let inventory_sources = HashSet::from(["source-a".to_string(), "source-b".to_string()]);
@@ -7179,7 +7181,10 @@ mod observation_inventory_tests {
                 Some("fingerprint-b".to_string()),
             ),
         ];
-        assert!(observation_inventory_is_complete(&inventory_sources, &complete));
+        assert!(observation_inventory_is_complete(
+            &inventory_sources,
+            &complete
+        ));
 
         let failed = vec![
             (
@@ -7189,7 +7194,10 @@ mod observation_inventory_tests {
             ),
             ("source-b".to_string(), CollectionOutcome::Failed, None),
         ];
-        assert!(!observation_inventory_is_complete(&inventory_sources, &failed));
+        assert!(!observation_inventory_is_complete(
+            &inventory_sources,
+            &failed
+        ));
 
         let empty = vec![
             (
@@ -7203,7 +7211,10 @@ mod observation_inventory_tests {
                 Some("fingerprint-b".to_string()),
             ),
         ];
-        assert!(!observation_inventory_is_complete(&inventory_sources, &empty));
+        assert!(!observation_inventory_is_complete(
+            &inventory_sources,
+            &empty
+        ));
 
         let capped_source = vec![
             (
@@ -7241,4 +7252,3 @@ mod observation_inventory_tests {
         ));
     }
 }
-
