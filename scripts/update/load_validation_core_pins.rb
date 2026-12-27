@@ -13,6 +13,9 @@ abort "Pinned validation-core step is missing from #{action_path}" unless step
 
 environment = step.fetch("env")
 pins = {
+  "XRAY_VERSION" => ["XRAY_VERSION_PIN", /\A\d+\.\d+\.\d+\z/],
+  "XRAY_SHA256" => ["XRAY_SHA256_PIN", /\A[0-9a-f]{64}\z/],
+  "XRAY_ASSET" => ["XRAY_ASSET_PIN", /\AXray-linux-64\.zip\z/],
   "SINGBOX_VERSION" => ["SINGBOX_VERSION_PIN", /\A\d+\.\d+\.\d+\z/],
   "SINGBOX_SHA256" => ["SINGBOX_SHA256_PIN", /\A[0-9a-f]{64}\z/],
   "SINGBOX_ASSET" => ["SINGBOX_ASSET_PIN", /\Asing-box-\d+\.\d+\.\d+-linux-amd64\.tar\.gz\z/],

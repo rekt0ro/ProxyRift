@@ -9,6 +9,7 @@ on:
     branches:
       - 'dependabot/github_actions/**'
       - 'dependabot/cargo/**'
+      - 'dependabot/rust-toolchain/**'
       - 'automation/update-core-pins'
   workflow_dispatch:
 
@@ -17,15 +18,24 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   merge:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
 
     steps:
       - name: Checkout trusted merge-gate scripts
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -50,6 +60,7 @@ jobs:
                     and (
                       (.head.ref | startswith("dependabot/github_actions/"))
                       or (.head.ref | startswith("dependabot/cargo/"))
+                      or (.head.ref | startswith("dependabot/rust-toolchain/"))
                     )
                   )
                   or (
@@ -120,6 +131,16 @@ jobs:
                         ;;
                     esac
                     ;;
+                  dependabot/rust-toolchain/*)
+                    case "${path}" in
+                      rust-toolchain.toml)
+                        ;;
+                      *)
+                        valid=false
+                        echo "PR #${pr} has a file outside the Rust toolchain allowlist: ${path}"
+                        ;;
+                    esac
+                    ;;
                   *)
                     valid=false
                     echo "PR #${pr} has an unrecognized Dependabot update branch: ${head_ref}"
@@ -137,7 +158,7 @@ jobs:
                         ;;
                     esac
                     ;;
-                  .python-version|.ruby-version|rust-toolchain.toml)
+                  .python-version|.ruby-version)
                     ;;
                   *)
                     valid=false
@@ -157,10 +178,26 @@ jobs:
             checks_deadline=$((SECONDS + 900))
 
             while (( SECONDS < checks_deadline )); do
-              checks="$(gh pr checks "${pr}" \
+              checks_output=""
+              if checks_output="$(gh pr checks "${pr}" \
                 --repo "${GITHUB_REPOSITORY}" \
-                --json name,workflow,bucket 2>/dev/null || true)"
-              checks="${checks:-[]}"
+                --json name,workflow,bucket)"; then
+                checks="${checks_output:-[]}"
+              else
+                checks_status=$?
+                printf "Unable to read checks for PR #%s (exit %s); retrying.\n" "${pr}" "${checks_status}" >&2
+                if [ -n "${checks_output}" ]; then
+                  printf "%s\n" "${checks_output}" >&2
+                fi
+                sleep 15
+                continue
+              fi
+
+              if ! jq -e 'type == "array"' <<< "${checks}" >/dev/null; then
+                echo "GitHub returned invalid check JSON for PR #${pr}." >&2
+                printf "%s\n" "${checks}" >&2
+                exit 1
+              fi
 
               if [[ "${pr_author}" == "github-actions[bot]" && "${head_ref}" == "automation/update-core-pins" ]]; then
                 checks="$(jq '[.[] | select(.workflow != "CI")]' <<< "${checks}")"
@@ -227,7 +264,10 @@ jobs:
               merged_by_another_run=false
               state=""
               for attempt in {1..10}; do
-                state="$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" --json state --jq '.state' 2>/dev/null || true)"
+                if ! state="$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" --json state --jq '.state')"; then
+                  echo "Unable to verify the state of PR #${pr} after a merge attempt." >&2
+                  exit 1
+                fi
                 if [ "${state}" = "MERGED" ]; then
                   merged_by_another_run=true
                   break

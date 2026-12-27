@@ -1,0 +1,74 @@
+name: Run Update Configs stage
+description: Execute one update stage and publish its progress status
+inputs:
+  stage_name:
+    description: Short name of the operation.
+    required: true
+  command:
+    description: Bash commands for the operation.
+    required: true
+  status_sha:
+    description: Commit SHA receiving the Update Configs status.
+    required: true
+  current_stage:
+    description: Stage name used when publishing a failure status.
+    required: true
+  next_stage:
+    description: Stage name used after a successful operation.
+    required: true
+  github_token:
+    description: Token passed to source discovery.
+    required: false
+    default: ""
+  gh_token:
+    description: Token passed to Light state persistence.
+    required: false
+    default: ""
+  observation_hmac_key:
+    description: HMAC key used by observation-aware stages.
+    required: false
+    default: ""
+  observation_target_health:
+    description: Observation target health mode.
+    required: false
+    default: ""
+  tmp_dir:
+    description: Temporary directory used by update stages.
+    required: false
+    default: /tmp/proxyrift
+runs:
+  using: composite
+  steps:
+    - name: ${{ inputs.stage_name }}
+      id: stage
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.gh_token }}
+        PROXYRIFT_OBSERVATION_HMAC_KEY: ${{ inputs.observation_hmac_key }}
+        PROXYRIFT_OBSERVATION_TARGET_HEALTH: ${{ inputs.observation_target_health }}
+        PROXYRIFT_TMP_DIR: ${{ inputs.tmp_dir }}
+      run: ${{ inputs.command }}
+
+    - name: Update Update Configs status
+      if: always() && steps.stage.outcome != 'skipped' && inputs.status_sha != ''
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        STATUS_SHA: ${{ inputs.status_sha }}
+        STEP_OUTCOME: ${{ steps.stage.outcome }}
+        CURRENT_STAGE: ${{ inputs.current_stage }}
+        NEXT_STAGE: ${{ inputs.next_stage }}
+      with:
+        script: |
+          const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+          const success = process.env.STEP_OUTCOME === "success";
+          const description = success ? process.env.NEXT_STAGE : `Failed: ${process.env.CURRENT_STAGE}`;
+          await github.rest.repos.createCommitStatus({
+            ...context.repo,
+            sha: process.env.STATUS_SHA,
+            state: "pending",
+            target_url: runUrl,
+            description,
+            context: "Update Configs"
+          });

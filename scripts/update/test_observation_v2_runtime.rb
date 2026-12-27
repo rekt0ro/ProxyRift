@@ -6,8 +6,10 @@ update = YAML.load_file(".github/workflows/update.yml")
 collect = update.fetch("jobs").fetch("collect")
 steps = collect.fetch("steps")
 restore = steps.find { |step| step["name"] == "Restore prior signed Observation V2 history" }
-collector = steps.find { |step| step["name"] == "Collect & transport-test configs" }
-light = steps.find { |step| step["name"] == "Build Light subscription" }
+collector = steps.find { |step| step["id"] == "collect_transport" }
+light = steps.find { |step| step["id"] == "build_light" }
+stage_action = YAML.load_file(".github/actions/run-update-stage/action.yml")
+stage_run = stage_action.dig("runs", "steps").find { |step| step["id"] == "stage" }
 evaluator = steps.find { |step| step["name"] == "Evaluate ML Intelligence V2 in shadow mode" }
 summary = steps.find { |step| step["name"] == "Add Phase 4 shadow status to run summary" }
 persist = steps.find { |step| step["name"] == "Persist Light learning state" }
@@ -30,14 +32,20 @@ abort "Observation restore must use the scoped GitHub artifact context" unless
 
 abort "Production collection must receive the signed-observation key and direct target-health switch" unless
   collector &&
-    collector.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
-    collector.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "enabled" &&
-    collector.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
+    collector.dig("with", "observation_hmac_key") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
+    collector.dig("with", "observation_target_health") == "enabled"
 
 abort "Light builder must receive the Observation V2 key for any future stage capture" unless
-  light &&
-    light.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}" &&
-    light.dig("env", "PROXYRIFT_TMP_DIR") == "/tmp/proxyrift"
+  light && light.dig("with", "observation_hmac_key") == "${{ secrets.PROXYRIFT_OBSERVATION_HMAC_KEY }}"
+
+abort "Grouped production stages must receive their original observation environment" unless
+  stage_run &&
+    stage_run.dig("env", "PROXYRIFT_OBSERVATION_HMAC_KEY") == "${{ inputs.observation_hmac_key }}" &&
+    stage_run.dig("env", "PROXYRIFT_OBSERVATION_TARGET_HEALTH") == "${{ inputs.observation_target_health }}" &&
+    stage_run.dig("env", "PROXYRIFT_TMP_DIR") == "${{ inputs.tmp_dir }}" &&
+    stage_action.dig("inputs", "observation_hmac_key", "default") == "" &&
+    stage_action.dig("inputs", "observation_target_health", "default") == "" &&
+    stage_action.dig("inputs", "tmp_dir", "default") == "/tmp/proxyrift"
 
 abort "ML Intelligence V2 must run after production Light state persistence" unless
   evaluator && persist && steps.index(persist) < steps.index(evaluator) &&

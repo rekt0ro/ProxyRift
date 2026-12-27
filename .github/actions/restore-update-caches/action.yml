@@ -1,0 +1,112 @@
+name: Restore update caches
+description: Restore reusable Rust toolchain, Cargo, and verified core release archives
+inputs:
+  runner_os:
+    description: Runner operating system.
+    required: true
+  runner_arch:
+    description: Runner architecture.
+    required: true
+  rust_version:
+    description: Pinned Rust version.
+    required: true
+  lock_hash:
+    description: Cargo.lock hash for the build cache fallback.
+    required: true
+  rust_toolchain_key:
+    description: Rust toolchain cache key.
+    required: true
+  registry_key:
+    description: Cargo registry cache key.
+    required: true
+  build_key:
+    description: Rust build cache key.
+    required: true
+  xray_key:
+    description: Xray archive cache key.
+    required: true
+  singbox_key:
+    description: sing-box archive cache key.
+    required: true
+  mihomo_key:
+    description: Mihomo archive cache key.
+    required: true
+outputs:
+  rust_toolchain_cache_hit:
+    description: Rust toolchain cache hit.
+    value: ${{ steps.rust-toolchain.outputs.cache-hit }}
+  registry_cache_hit:
+    description: Cargo registry cache hit.
+    value: ${{ steps.registry.outputs.cache-hit }}
+  build_cache_hit:
+    description: Rust build cache hit.
+    value: ${{ steps.build.outputs.cache-hit }}
+  xray_cache_hit:
+    description: Xray archive cache hit.
+    value: ${{ steps.xray.outputs.cache-hit }}
+  singbox_cache_hit:
+    description: sing-box archive cache hit.
+    value: ${{ steps.singbox.outputs.cache-hit }}
+  mihomo_cache_hit:
+    description: Mihomo archive cache hit.
+    value: ${{ steps.mihomo.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Restore Rust toolchain cache
+      id: rust-toolchain
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup/toolchains
+        key: ${{ inputs.rust_toolchain_key }}
+
+    - name: Restore Rust registry cache
+      id: registry
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: ${{ inputs.registry_key }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-cargo-registry-
+
+    - name: Restore Rust build cache
+      id: build
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target
+        key: ${{ inputs.build_key }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-cargo-build-rust-${{ inputs.rust_version }}-${{ inputs.lock_hash }}-
+
+    - name: Restore legacy x64 Rust build cache
+      id: legacy-build
+      if: inputs.runner_arch == 'X64' && steps.build.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target
+        key: ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ inputs.rust_version }}-${{ inputs.lock_hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ inputs.runner_os }}-legacy-cargo-build-rust-${{ inputs.rust_version }}-${{ inputs.lock_hash }}-
+
+    - name: Restore Xray archive cache
+      id: xray
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/xray.zip
+        key: ${{ inputs.xray_key }}
+
+    - name: Restore sing-box archive cache
+      id: singbox
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/sing-box.tar.gz
+        key: ${{ inputs.singbox_key }}
+
+    - name: Restore Mihomo archive cache
+      id: mihomo
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/proxyrift/cores/mihomo.gz
+        key: ${{ inputs.mihomo_key }}

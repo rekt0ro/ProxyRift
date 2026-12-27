@@ -19,6 +19,7 @@ jobs:
   sign:
     if: ${{ !startsWith(github.ref, 'refs/heads/dependabot/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Require the owner token for approval-free signing
         env:
@@ -31,14 +32,17 @@ jobs:
           GIT_CONFIG_KEY_0: init.defaultBranch
           GIT_CONFIG_VALUE_0: main
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
           token: ${{ secrets.CORE_PIN_UPDATE_TOKEN }}
 
-      - name: Import GPG signing subkey
+      - name: Prepare signing and detect existing signature
+        id: signature
         env:
           GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
           GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
+        shell: bash
         run: |
           set -euo pipefail
           test -n "$GPG_SIGNING_SUBKEY"
@@ -63,20 +67,14 @@ jobs:
           git config gpg.program "$RUNNER_TEMP/gpg-sign"
           git config gpg.format openpgp
           git config commit.gpgsign true
-
-      - name: Check whether commit is already signed
-        id: signature
-        shell: bash
-        run: |
-          set -euo pipefail
           if verification="$(git verify-commit HEAD 2>&1)" &&
             grep -Fq ' [ultimate]' <<< "$verification" &&
             ! grep -Fq 'WARNING: This key is not certified with a trusted signature!' <<< "$verification"; then
             echo "already-signed=true" >> "$GITHUB_OUTPUT"
           else
+            printf '%s\n' "$verification"
             echo "already-signed=false" >> "$GITHUB_OUTPUT"
           fi
-
       - name: Sign and push commit
         if: steps.signature.outputs.already-signed != 'true'
         env:
@@ -84,7 +82,13 @@ jobs:
         run: |
           set -euo pipefail
           branch="${GITHUB_REF#refs/heads/}"
-          git commit --amend --no-edit --reset-author -S
+          current_sha="$(git rev-parse HEAD)"
+          test "$current_sha" = "$PUSHED_SHA"
+          original_tree="$(git rev-parse 'HEAD^{tree}')"
+          original_author="$(git show -s --format='%an <%ae>' HEAD)"
+          git commit --amend --no-edit -S
+          test "$(git rev-parse 'HEAD^{tree}')" = "$original_tree"
+          test "$(git show -s --format='%an <%ae>' HEAD)" = "$original_author"
           verification="$(git verify-commit HEAD 2>&1)"
           printf '%s\n' "$verification"
           grep -Fq ' [ultimate]' <<< "$verification"
@@ -94,4 +98,4 @@ jobs:
           fi
           git push --force-with-lease="refs/heads/${branch}:${PUSHED_SHA}" origin "HEAD:refs/heads/${branch}"
           rm -f "$RUNNER_TEMP/gpg-passphrase" "$RUNNER_TEMP/gpg-sign"
-          gpgconf --kill gpg-agent || true
+          gpgconf --kill gpg-agent
