@@ -174,12 +174,24 @@ archive_paths.each do |name, path|
       install_cores_steps.any? { |step| step.dig("with", "path") == path } &&
       save_update_steps.any? { |step| step.dig("with", "path") == path }
 end
-installer_paths = %w[install_xray.sh install_singbox.sh install_mihomo.sh]
-installer_paths.each do |script|
+installer_archives = {
+  "install_xray.sh" => "xray.zip",
+  "install_singbox.sh" => "sing-box.tar.gz",
+  "install_mihomo.sh" => "mihomo.gz"
+}
+installer_archives.each do |script, archive_name|
   content = File.read(File.join("scripts/update", script), encoding: "UTF-8")
-  abort "#{script} must checksum-verify cached and freshly downloaded release archives" unless
-    content.include?("sha256sum -c -") && content.include?(".cache/proxyrift/cores/") &&
-      content.include?("curl_with_retry.sh")
+  cached_check = content.index('if [[ -f "$archive_path" ]]')
+  download = content.index('if [[ ! -f "$archive_path" ]]')
+  downloaded_check = content.index("sha256sum -c -", download || 0)
+  abort "#{script} must checksum-verify the cached and downloaded #{archive_name} archive before extraction" unless
+    content.include?('archive_dir="$HOME/.cache/proxyrift/cores"') &&
+      content.include?(%Q{archive_path="$archive_dir/#{archive_name}"}) &&
+      content.scan("sha256sum -c -").length == 2 &&
+      cached_check && download && downloaded_check &&
+      cached_check < download && download < downloaded_check &&
+      content.include?("curl_with_retry.sh") &&
+      content.include?(%Q{if [[ ! -f "$archive_path" ]]})
 end
 
 update = workflows.fetch(".github/workflows/update.yml")
