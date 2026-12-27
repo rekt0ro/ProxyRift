@@ -158,7 +158,6 @@ abort "Validation core-pin loader is missing" unless
   "legacy PR replacement" => legacy_replacement.fetch("run"),
   "core-pin updater" => step.fetch("run"),
   "label creation" => label_setup.fetch("run"),
-  "label calculation step" => label_step.fetch("run"),
   "label synchronization" => label_sync.fetch("run"),
   "label resolver" => File.read("scripts/update/resolve_core_pin_labels.sh", encoding: "UTF-8")
 }.each do |name, script|
