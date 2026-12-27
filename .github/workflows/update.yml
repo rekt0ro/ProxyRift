@@ -195,7 +195,10 @@ jobs:
         if: always()
         continue-on-error: true
         shell: bash
+        env:
+          ML_V2_OUTCOME: ${{ steps.ml_intelligence_v2.outcome }}
         run: |
+          echo "ML_INTELLIGENCE_V2_OUTCOME=$ML_V2_OUTCOME" >> "$GITHUB_ENV"
           git fetch --no-tags origin main
           echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
 

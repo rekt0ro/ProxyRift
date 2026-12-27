@@ -405,8 +405,8 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
                 sync._extract_store(payload, self.key_id)
 
     def test_observation_store_and_archive_limits_cover_live_history(self) -> None:
-        self.assertEqual(sync.MAX_RECORDS, 384_000)
-        self.assertEqual(sync.MAX_STORE_BYTES, 512 * 1024 * 1024)
+        self.assertEqual(sync.MAX_RECORDS, 1_536_000)
+        self.assertEqual(sync.MAX_STORE_BYTES, 2 * 1024 * 1024 * 1024)
         self.assertEqual(sync.MAX_ARCHIVE_BYTES, sync.MAX_STORE_BYTES + 1024 * 1024)
 
     def test_restore_falls_back_when_the_newest_artifact_is_invalid(self) -> None:

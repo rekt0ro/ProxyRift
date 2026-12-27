@@ -526,6 +526,7 @@ pub(crate) enum ProbeError {
     RateLimited,
     TargetCoolingDown,
     TargetError,
+    ConnectionFailure,
     Ambiguous,
 }
 
@@ -540,6 +541,9 @@ pub(crate) fn record_probe_evidence(
             evidence.candidate_successes = evidence.candidate_successes.saturating_add(1);
         }
         Ok(_) => {
+            evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
+        }
+        Err(ProbeError::ConnectionFailure) => {
             evidence.candidate_failures = evidence.candidate_failures.saturating_add(1);
         }
         Err(ProbeError::RateLimited | ProbeError::TargetCoolingDown | ProbeError::TargetError) => {
@@ -4287,7 +4291,13 @@ async fn probe_request_with_minimum_mode(
     if is_throughput_target(url.as_str()) || minimum_body_bytes.is_some() {
         request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
     }
-    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
+    let response = request.send().await.map_err(|error| {
+        if error.is_connect() && !error.is_timeout() {
+            ProbeError::ConnectionFailure
+        } else {
+            ProbeError::Ambiguous
+        }
+    })?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4383,7 +4393,13 @@ async fn probe_request_sustained_mode(
 
     let mut request = client.get(url.as_str());
     request = request.timeout(SUSTAINED_THROUGHPUT_TIMEOUT);
-    let response = request.send().await.map_err(|_| ProbeError::Ambiguous)?;
+    let response = request.send().await.map_err(|error| {
+        if error.is_connect() && !error.is_timeout() {
+            ProbeError::ConnectionFailure
+        } else {
+            ProbeError::Ambiguous
+        }
+    })?;
 
     if response.status().as_u16() == 429 {
         let wait = rate_limit_wait(response.headers());
@@ -4547,6 +4563,7 @@ pub(crate) async fn validate_clients_with_target_pool(
                     | Err(
                         ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
+                        | ProbeError::ConnectionFailure
                         | ProbeError::Ambiguous,
                     ) => {}
                 }
@@ -4854,6 +4871,7 @@ async fn check_batch(
                         ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
+                        | ProbeError::ConnectionFailure
                         | ProbeError::Ambiguous,
                     ) => {}
                 }
@@ -6020,6 +6038,7 @@ async fn check_batch_targets(
                         ProbeError::RateLimited
                         | ProbeError::TargetCoolingDown
                         | ProbeError::TargetError
+                        | ProbeError::ConnectionFailure
                         | ProbeError::Ambiguous,
                     ) => late_streak[entry_index] = 0,
                 }
@@ -6378,6 +6397,17 @@ mod tests {
         assert_eq!(non_candidate_errors.target_errors, 3);
         assert_eq!(non_candidate_errors.ambiguous_errors, 1);
         assert!(!non_candidate_errors.is_definite_failure());
+
+        let mut connection_failures = CandidateProbeEvidence::default();
+        record_probe_evidence(
+            &mut connection_failures,
+            &Err(ProbeError::ConnectionFailure),
+            1_000.0,
+        );
+        assert_eq!(connection_failures.candidate_failures, 1);
+        assert_eq!(connection_failures.target_errors, 0);
+        assert_eq!(connection_failures.ambiguous_errors, 0);
+        assert!(connection_failures.is_definite_failure());
 
         let mut passing = CandidateProbeEvidence::default();
         record_probe_evidence(

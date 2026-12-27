@@ -9,11 +9,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u8 = 2;
-pub const VALIDATOR_VERSION: &str = "2.5.0";
+pub const VALIDATOR_VERSION: &str = "2.6.0";
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
-pub const MAX_RECORDS: usize = 384_000;
-pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_RECORDS: usize = 1_536_000;
+pub const MAX_STORE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -3173,8 +3173,8 @@ mod tests {
     }
 
     const _: () = {
-        assert!(MAX_RECORDS >= 288_000);
-        assert!(MAX_STORE_BYTES >= 512 * 1024 * 1024);
+        assert!(MAX_RECORDS >= 1_000_000);
+        assert!(MAX_STORE_BYTES >= 2 * 1024 * 1024 * 1024);
     };
 
     #[test]

@@ -6,9 +6,9 @@ use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub const MODEL_VERSION: &str = "ml-intelligence-v2.5.0";
+pub const MODEL_VERSION: &str = "ml-intelligence-v2.6.0";
 pub const FEATURE_SCHEMA_VERSION: u32 = 3;
-pub const REPORT_SCHEMA_VERSION: u32 = 4;
+pub const REPORT_SCHEMA_VERSION: u32 = 5;
 pub const MIN_TRAIN_ROWS: usize = 80;
 pub const MIN_CALIBRATION_ROWS: usize = 30;
 pub const MIN_TEST_ROWS: usize = 40;
@@ -1994,11 +1994,29 @@ fn build_regression_samples(
     (samples, audit)
 }
 
+fn regression_target_has_variance(split: &Split<RegressionSample>) -> bool {
+    let mut values = split
+        .train
+        .iter()
+        .chain(split.calibration.iter())
+        .map(|sample| sample.value);
+    let Some(first) = values.next() else {
+        return false;
+    };
+    values.any(|value| (value - first).abs() > 1e-9 * first.abs().max(1.0))
+}
+
 fn regression_readiness(split: &Split<RegressionSample>) -> ReadinessDiagnostics {
     let training_rows = split.train.len() + split.calibration.len();
     let training_candidates = split.summary.train_candidates + split.summary.calibration_candidates;
     let mut readiness = ReadinessDiagnostics::default();
 
+    add_readiness_check(
+        &mut readiness,
+        "target_variance",
+        if regression_target_has_variance(split) { 1 } else { 0 },
+        1,
+    );
     add_readiness_check(
         &mut readiness,
         "training_rows",
@@ -2333,6 +2351,7 @@ pub struct EvaluationReport {
     pub mode: String,
     pub input_status: String,
     pub phase4_acceptance_status: String,
+    pub phase4_acceptance_blockers: Vec<String>,
     pub code_sha: Option<String>,
     pub created_at: u64,
     pub observation_records: usize,
@@ -2346,6 +2365,91 @@ pub struct EvaluationReport {
     pub stability: DeferredTaskStatus,
     pub regional_model: DeferredTaskStatus,
     pub limitations: Vec<String>,
+}
+
+fn classifier_phase4_blockers(task: &ClassifierTaskReport) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if task.status != "shadow_ready" {
+        blockers.push(format!("{}:training_data_not_ready", task.task));
+        return blockers;
+    }
+    let Some(holdout) = task.holdout_metrics.as_ref() else {
+        blockers.push(format!("{}:holdout_metrics_missing", task.task));
+        return blockers;
+    };
+    let Some(protocol_prior) = task.protocol_prior_metrics.as_ref() else {
+        blockers.push(format!("{}:protocol_prior_missing", task.task));
+        return blockers;
+    };
+    let Some(source_prior) = task.source_prior_metrics.as_ref() else {
+        blockers.push(format!("{}:source_prior_missing", task.task));
+        return blockers;
+    };
+    if task.beats_protocol_prior != Some(true) {
+        blockers.push(format!("{}:protocol_prior_not_beaten", task.task));
+    }
+    if task.beats_source_prior != Some(true) {
+        blockers.push(format!("{}:source_prior_not_beaten", task.task));
+    }
+    if holdout.precision_recall_auc <= protocol_prior.precision_recall_auc {
+        blockers.push(format!("{}:protocol_prior_pr_auc_not_beaten", task.task));
+    }
+    if holdout.precision_recall_auc <= source_prior.precision_recall_auc {
+        blockers.push(format!("{}:source_prior_pr_auc_not_beaten", task.task));
+    }
+    if holdout.true_positive == 0 || holdout.true_negative == 0 {
+        blockers.push(format!("{}:default_threshold_misses_a_holdout_class", task.task));
+    }
+    if task.subgroup_metrics.is_empty() {
+        blockers.push(format!("{}:subgroup_diagnostics_missing", task.task));
+    }
+    for (name, metrics) in [
+        ("source", task.source_disjoint_holdout_metrics.as_ref()),
+        ("target", task.target_disjoint_holdout_metrics.as_ref()),
+        ("endpoint", task.endpoint_disjoint_holdout_metrics.as_ref()),
+    ] {
+        if metrics.map_or(0, |value| value.samples) < MIN_TEST_ROWS {
+            blockers.push(format!("{}:{}_disjoint_holdout_insufficient", task.task, name));
+        }
+    }
+    if task.task == "sustained_transfer_probability"
+        && task.beats_speed_prior_at_top_10_percent != Some(true)
+    {
+        blockers.push(format!("{}:speed_prior_top_10_percent_not_beaten", task.task));
+    }
+    blockers
+}
+
+fn regressor_phase4_blockers(task: &RegressionTaskReport) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if task.status != "shadow_ready" {
+        blockers.push(format!("{}:training_data_not_ready", task.task));
+        return blockers;
+    }
+    if task.holdout_metrics.is_none() {
+        blockers.push(format!("{}:holdout_metrics_missing", task.task));
+    }
+    if task.beats_protocol_prior != Some(true) {
+        blockers.push(format!("{}:protocol_prior_not_beaten", task.task));
+    }
+    if task.beats_source_prior != Some(true) {
+        blockers.push(format!("{}:source_prior_not_beaten", task.task));
+    }
+    if task.task == "throughput_kbps"
+        && task.beats_speed_prior_at_top_10_percent != Some(true)
+    {
+        blockers.push(format!("{}:speed_prior_top_10_percent_not_beaten", task.task));
+    }
+    for (name, rows) in [
+        ("source", task.source_disjoint_holdout_rows),
+        ("target", task.target_disjoint_holdout_rows),
+        ("endpoint", task.endpoint_disjoint_holdout_rows),
+    ] {
+        if rows < MIN_TEST_ROWS {
+            blockers.push(format!("{}:{}_disjoint_holdout_insufficient", task.task, name));
+        }
+    }
+    blockers
 }
 
 fn dataset_fingerprint(records: &[ObservationRecord]) -> String {
@@ -2442,13 +2546,26 @@ pub fn evaluate(
         stability_classifier.dataset.accepted_samples
     );
 
+    let mut phase4_acceptance_blockers = classifiers
+        .iter()
+        .flat_map(classifier_phase4_blockers)
+        .collect::<Vec<_>>();
+    phase4_acceptance_blockers.extend(regressors.iter().flat_map(regressor_phase4_blockers));
+    phase4_acceptance_blockers.extend(classifier_phase4_blockers(&stability_classifier));
+    let phase4_acceptance_status = if phase4_acceptance_blockers.is_empty() {
+        "ready_for_formal_acceptance_review"
+    } else {
+        "not_accepted_model_or_evidence_gates"
+    };
+
     EvaluationReport {
         report_schema_version: REPORT_SCHEMA_VERSION,
         model_version: MODEL_VERSION.to_string(),
         feature_schema_version: FEATURE_SCHEMA_VERSION,
         mode: "shadow_only".to_string(),
         input_status: "verified_records_supplied".to_string(),
-        phase4_acceptance_status: "not_accepted_requires_representative_live_evidence".to_string(),
+        phase4_acceptance_status: phase4_acceptance_status.to_string(),
+        phase4_acceptance_blockers,
         code_sha: code_sha.map(str::to_string),
         created_at: now,
         observation_records: records.len(),
@@ -2554,7 +2671,7 @@ mod tests {
                 source_identity: Some(&source),
                 target_identity: Some(&target),
                 pipeline_version: Some("2"),
-                validator_version: Some("2.5.0"),
+                validator_version: Some("2.6.0"),
                 model_version: None,
                 target_version: None,
                 probe_profile,
@@ -2647,7 +2764,7 @@ mod tests {
                 source_identity: Some(&source),
                 target_identity: Some(&target),
                 pipeline_version: Some("2"),
-                validator_version: Some("2.5.0"),
+                validator_version: Some("2.6.0"),
                 model_version: None,
                 target_version: None,
                 probe_profile: Some(probe_profile),
@@ -2705,7 +2822,7 @@ mod tests {
                 source_identity: Some(&source),
                 target_identity: Some(&target),
                 pipeline_version: Some("2"),
-                validator_version: Some("2.5.0"),
+                validator_version: Some("2.6.0"),
                 model_version: None,
                 target_version: None,
                 probe_profile: Some(ProbeProfile::TransportTcpConnect),
@@ -2892,6 +3009,33 @@ mod tests {
                 .is_some()
         );
         assert!(throughput.endpoint_disjoint_holdout_metrics.is_some());
+    }
+
+    #[test]
+    fn zero_variance_regression_targets_are_not_training_ready() {
+        let key = test_key();
+        let now = 1_800_000_000;
+        let mut records = (0..300)
+            .map(|index| {
+                make_record(
+                    &key,
+                    index,
+                    ObservationStage::SustainedStream9MiB,
+                    true,
+                    EvidenceKind::DirectProbe,
+                    now,
+                    Some(if index.is_multiple_of(2) { 18_000.0 } else { 4_000.0 }),
+                )
+            })
+            .collect::<Vec<_>>();
+        for record in &mut records {
+            record.jitter_ms = Some(0.0);
+        }
+        let report = evaluate(&records, now + 300 * 60, None);
+        let jitter = report.regressors.iter().find(|task| task.task == "jitter_ms").unwrap();
+        assert_eq!(jitter.status, "not_ready");
+        assert!(jitter.readiness.blocking_reasons.contains(&"target_variance".to_string()));
+        assert!(jitter.model.is_none());
     }
 
     #[test]
@@ -3330,8 +3474,9 @@ mod tests {
         let report = evaluate(&[], 1_800_000_000, None);
         assert_eq!(
             report.phase4_acceptance_status,
-            "not_accepted_requires_representative_live_evidence"
+            "not_accepted_model_or_evidence_gates"
         );
+        assert!(!report.phase4_acceptance_blockers.is_empty());
         assert_eq!(
             report.stability.status,
             "not_ready_waiting_for_cross_run_followups"

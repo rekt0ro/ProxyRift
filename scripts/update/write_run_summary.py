@@ -318,6 +318,7 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
     )
 
     shadow_report = read_json(tmp_dir / "ml-intelligence-v2-report.json")
+    ml_v2_outcome = env.get("ML_INTELLIGENCE_V2_OUTCOME", "unknown")
     shadow_classifiers = shadow_report.get("classifiers", []) if isinstance(shadow_report, dict) else []
     shadow_regressors = shadow_report.get("regressors", []) if isinstance(shadow_report, dict) else []
     shadow_classifier_ready = sum(
@@ -533,7 +534,28 @@ def make_summary(env: dict[str, str], workdir: Path) -> str:
             f"- Classifiers ready: {shadow_classifier_ready} / {len(shadow_classifiers) if isinstance(shadow_classifiers, list) else 0}",
             f"- Regressors ready: {shadow_regressor_ready} / {len(shadow_regressors) if isinstance(shadow_regressors, list) else 0}",
             f"- Acceptance: {shadow_status}",
+            f"- Evaluator step: {ml_v2_outcome}",
             "- Shadow-only experiment; it does not affect production ranking or subscription publication.",
+            "",
+        ])
+        blockers = shadow_report.get("phase4_acceptance_blockers", [])
+        if isinstance(blockers, list) and blockers:
+            rows.append("- Phase 4 blockers:")
+            rows.extend(f"  - {str(blocker)}" for blocker in blockers[:10])
+            if len(blockers) > 10:
+                rows.append(f"  - {len(blockers) - 10} additional blockers omitted")
+        rows.extend([
+            "",
+            "</details>",
+            "",
+        ])
+    else:
+        rows.extend([
+            "<details>",
+            "<summary>ML Intelligence V2 · experimental shadow report</summary>",
+            "",
+            f"- Evaluator step: {ml_v2_outcome}",
+            "- No ML V2 report was generated for this run.",
             "",
             "</details>",
             "",
