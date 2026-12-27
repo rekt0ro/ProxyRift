@@ -9,6 +9,19 @@ abort "Composite action inventory is empty" if action_paths.empty?
 workflows = workflow_paths.to_h { |path| [path, YAML.load_file(path)] }
 actions = action_paths.to_h { |path| [path, YAML.load_file(path)] }
 
+checkout_documents = workflows.merge(actions)
+checkout_steps = checkout_documents.flat_map do |path, document|
+  job_steps = document.fetch("jobs", {}).values.flat_map { |job| job["steps"] || [] }
+  action_steps = document.fetch("runs", {}).fetch("steps", [])
+  (job_steps + action_steps).select { |step| step["uses"].to_s.start_with?("actions/checkout@") }.map { |step| [path, step] }
+end
+checkout_steps.each do |path, step|
+  abort "#{path} checkout must set the initial branch to main" unless
+    step.dig("env", "GIT_CONFIG_COUNT") == "1" &&
+      step.dig("env", "GIT_CONFIG_KEY_0") == "init.defaultBranch" &&
+      step.dig("env", "GIT_CONFIG_VALUE_0") == "main"
+end
+
 workflow_paths.each do |path|
   workflow = workflows.fetch(path)
   permissions = workflow["permissions"]
