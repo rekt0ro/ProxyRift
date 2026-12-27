@@ -136,10 +136,16 @@ abort "Validation workflow must use the pinned Python runtime" unless
     action_ref?(entry, "actions/setup-python") &&
       entry.dig("with", "python-version-file") == ".python-version"
   end
-abort "Validation workflow must use the pinned Rust toolchain" unless
-  validation_workflow.dig("jobs", "validate", "steps").any? do |entry|
-    action_ref?(entry, "actions-rust-lang/setup-rust-toolchain")
-  end
+validation_prepare = validation_workflow.dig("jobs", "validate", "steps").find do |entry|
+  entry["name"] == "Prepare validation"
+end
+validation_action = YAML.load_file(".github/actions/prepare-validation/action.yml")
+validation_action_steps = validation_action.dig("runs", "steps") || []
+rust_setup = validation_action_steps.find { |entry| entry["name"] == "Set up Rust" }
+abort "Validation workflow must use the grouped Rust preparation action" unless
+  validation_prepare && validation_prepare["uses"] == "./.github/actions/prepare-validation" &&
+    rust_setup && action_ref?(rust_setup, "actions-rust-lang/setup-rust-toolchain") &&
+    rust_setup.dig("with", "cache") == false
 abort "Both push and pull-request filters must include .python-version" unless
   File.read(".github/workflows/validate.yml").scan(/^\s*- "\.python-version"\s*$/).length == 2
 abort "Both push and pull-request filters must include rust-toolchain.toml" unless
