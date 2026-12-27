@@ -101,8 +101,11 @@ abort "ProxyRift Dependabot auto-merge exception must remain enabled and CI-gate
     !merge_script.include?("2>/dev/null") && !merge_script.include?("|| true")
 abort "Rust toolchain auto-merge must only permit rust-toolchain.toml" unless
   merge_script.include?("dependabot/rust-toolchain/*)") && merge_script.include?("rust-toolchain.toml)")
+core_pin_workflow = workflows.fetch(".github/workflows/update-core-pins.yml")
+core_pin_steps = core_pin_workflow.dig("jobs", "update-pins", "steps")
+legacy_replacement = core_pin_steps.find { |step| step["name"] == "Replace legacy bot-authored core-pin PR" }
 abort "Legacy core-pin PR cleanup must retain its Rust toolchain allowlist" unless
-  merge_script.include?(".python-version|.ruby-version|rust-toolchain.toml")
+  legacy_replacement && legacy_replacement.fetch("run", "").include?(".python-version|.ruby-version|rust-toolchain.toml")
 
 dependabot_config = YAML.load_file(".github/dependabot.yml")
 ecosystems = dependabot_config.fetch("updates").map { |entry| entry.fetch("package-ecosystem") }
