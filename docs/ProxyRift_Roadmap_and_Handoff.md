@@ -3324,7 +3324,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - Pull request [#403 — Improve ML V2 evidence collection and readiness gates](https://github.com/rekt0ro/ProxyRift/pull/403) targets `main` and is **OPEN / UNMERGED**. No merge or auto-merge was performed.
 - Implementation is isolated on `fix/ml-v2-evidence-readiness`, separate from both `main` and `test`. Exact PR head: `f459d64843f24c7c84793610dc16017ab07b97eb`; base snapshot: `edf2f323bb7682451d510ce27986a1f0449883ff`.
 - GitHub reports the final implementation commit signature as GPG-verified (`verification.verified=true`, reason `valid`). The signed commit has the same implementation tree as the original push; the signing workflow amended only the commit signature.
-- PR #403 changes eight files (+225 / -18). This entry is the canonical documentation-only checkpoint on `test`; no implementation files are copied to `test`, and the divergent `test` and `main` histories are not merged, rebased, or synchronized.
+- PR #403 changes eight files (+255 / -18). This entry is the canonical documentation-only checkpoint on `test`; no implementation files are copied to `test`, and the divergent `test` and `main` histories are not merged, rebased, or synchronized.
 - Exact-head CI run [#3320](https://github.com/rekt0ro/ProxyRift/actions/runs/52125329124) and CodeQL run [#501](https://github.com/rekt0ro/ProxyRift/actions/runs/52125329119) were **IN PROGRESS** at this handoff checkpoint. Dependency Review in CI had completed successfully; the main validation job and CodeQL analyzers were still running. No test or analysis success is claimed before their completion.
 - The signing workflow for the final signed head was also running at this checkpoint. The actual commit signature was independently verified by GitHub as valid; the workflow's eventual conclusion is not substituted for that cryptographic verification.
 
@@ -3358,7 +3358,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 #### Updated PR head and signature
 
 - This checkpoint supersedes the initial head and queued-run state recorded in §14.61. PR [#403](https://github.com/rekt0ro/ProxyRift/pull/403) remains **OPEN / UNMERGED** and still targets `main`.
-- Exact current feature-branch / PR head: `e9d41effc95750462854981a471275131e17e124`. The branch now has two commits: the ML evidence/readiness implementation and a formatting-only correction to `src/ml_intelligence_v2.rs`. The PR still changes eight files (+225 / -18).
+- Exact current feature-branch / PR head: `e9d41effc95750462854981a471275131e17e124`. The branch now has two commits: the ML evidence/readiness implementation and a formatting-only correction to `src/ml_intelligence_v2.rs`. The PR still changes eight files (+255 / -18).
 - GitHub reports the final head commit as GPG-verified (`verification.verified=true`, reason `valid`). Its parent implementation commit `f459d64843f24c7c84793610dc16017ab07b97eb` is also GPG-verified. Signing run [#1193](https://github.com/rekt0ro/ProxyRift/actions/runs/52125817098) completed successfully for the final head.
 - The canonical handoff update on `test` is itself signed: the documentation-only commit `c19107fe7f5aaef93992870c5413d3894d65e4fc` is GPG-verified, and signing run [#1190](https://github.com/rekt0ro/ProxyRift/actions/runs/52125472353) completed successfully.
 
@@ -3381,7 +3381,7 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - PR [#403 — Improve ML V2 evidence collection and readiness gates](https://github.com/rekt0ro/ProxyRift/pull/403) remains **OPEN / UNMERGED**. No merge or auto-merge was performed.
 - Final feature branch and PR head: `e9d41effc95750462854981a471275131e17e124`; base `main` snapshot: `edf2f323bb7682451d510ce27986a1f0449883ff`. The current `main` ref at this checkpoint is still `edf2f323bb7682451d510ce27986a1f0449883ff`; this remediation was not committed to `main`.
 - GitHub reports the final PR head as GPG-verified (`verification.verified=true`, reason `valid`). The implementation commit and the formatting-only follow-up commit are both signed and verified. Signing run [#1193](https://github.com/rekt0ro/ProxyRift/actions/runs/52125817098) completed successfully.
-- PR #403 contains two commits and changes eight files (+225 / -18). The ML implementation remains isolated on `fix/ml-v2-evidence-readiness`, separate from `main` and `test`.
+- PR #403 contains two commits and changes eight files (+255 / -18). The ML implementation remains isolated on `fix/ml-v2-evidence-readiness`, separate from `main` and `test`.
 
 #### Exact-head validation — all required checks successful
 
