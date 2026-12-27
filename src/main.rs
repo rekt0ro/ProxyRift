@@ -7,7 +7,7 @@ use proxyrift::backend::backend_for_config;
 use proxyrift::observation_v2::{
     Backend, EvidenceKind, FailureCategory, ObservationInput, ObservationMetadata,
     ObservationOutcome, ObservationRecord, ObservationStage, ObservationStore, ProbeProfile,
-    ProbeVantage, TargetHealth, TargetProfile, VALIDATOR_VERSION,
+    ProbeVantage, SOURCE_DISCOVERY_CONFIG, TargetHealth, TargetProfile, VALIDATOR_VERSION,
 };
 use proxyrift::source_discovery::{
     CollectionOutcome, MAX_SOURCE_BYTES, content_fingerprint_changed,
@@ -522,7 +522,6 @@ fn write_runtime_observations_with_speed_ranking(
     }
 }
 fn write_source_health_observations(source_health: &[(String, CollectionOutcome, Option<String>)]) {
-    const SOURCE_EVENT_CONFIG: &str = "source_discovery://feed";
     let mut events = Vec::with_capacity(source_health.len().saturating_mul(2));
     for (source, outcome, _) in source_health {
         let source_set = HashSet::from([source.clone()]);
@@ -540,7 +539,7 @@ fn write_source_health_observations(source_health: &[(String, CollectionOutcome,
             ),
         };
         events.push(RuntimeObservationEvent::new(
-            SOURCE_EVENT_CONFIG,
+            SOURCE_DISCOVERY_CONFIG,
             Some(&source_set),
             ObservationStage::SourceDiscovery,
             discovery_outcome,
@@ -568,7 +567,7 @@ fn write_source_health_observations(source_health: &[(String, CollectionOutcome,
             ),
         };
         events.push(RuntimeObservationEvent::new(
-            SOURCE_EVENT_CONFIG,
+            SOURCE_DISCOVERY_CONFIG,
             Some(&source_set),
             ObservationStage::Parse,
             parse_outcome,
@@ -816,6 +815,154 @@ fn observation_source_identity(sources: Option<&HashSet<String>>) -> Option<Stri
             .map(|byte| format!("{byte:02x}"))
             .collect(),
     )
+}
+
+
+fn observation_inventory_is_complete(
+    inventory_sources: &HashSet<String>,
+    source_health: &[(String, CollectionOutcome, Option<String>)],
+) -> bool {
+    if inventory_sources.is_empty() {
+        return false;
+    }
+
+    let mut verified_inventory_sources = HashSet::new();
+    let mut collected_configs = 0usize;
+    for (source, outcome, fingerprint) in source_health {
+        if let CollectionOutcome::Success(count) = outcome {
+            if *count >= MAX_CONFIGS_PER_SOURCE {
+                return false;
+            }
+            collected_configs = collected_configs.saturating_add(*count);
+        }
+        if inventory_sources.contains(source) {
+            if !verified_inventory_sources.insert(source.as_str()) {
+                return false;
+            }
+            match outcome {
+                CollectionOutcome::Success(count) if *count > 0 && fingerprint.is_some() => {}
+                _ => return false,
+            }
+        }
+    }
+
+    verified_inventory_sources.len() == inventory_sources.len()
+        && collected_configs <= MAX_SOURCE_CONFIG_CANDIDATES
+}
+
+fn prune_inactive_observation_history(
+    active_sources: &HashSet<String>,
+    source_health: &[(String, CollectionOutcome, Option<String>)],
+    current_candidate_sources: &HashMap<String, HashSet<usize>>,
+    sources: &[String],
+) {
+    if current_candidate_sources.is_empty() {
+        println!(
+            "[INFO] [Observation V2] Inventory retention skipped | current candidate inventory is empty"
+        );
+        return;
+    }
+
+    let mut inventory_sources = active_sources.clone();
+    for source_indices in current_candidate_sources.values() {
+        for source_index in source_indices {
+            let Some(source) = sources.get(*source_index) else {
+                println!(
+                    "[WARN] [Observation V2] Inventory retention skipped | candidate source index is invalid"
+                );
+                return;
+            };
+            inventory_sources.insert(source.clone());
+        }
+    }
+    if !observation_inventory_is_complete(&inventory_sources, source_health) {
+        println!(
+            "[INFO] [Observation V2] Inventory retention skipped | current source inventory is incomplete or capped"
+        );
+        return;
+    }
+
+    let base_path =
+        Path::new(&env::var("PROXYRIFT_TMP_DIR").unwrap_or_else(|_| "/tmp/proxyrift".to_string()))
+            .join("observations-v2.jsonl");
+    let store = match ObservationStore::from_env(&base_path) {
+        Ok(Some(store)) => store,
+        Ok(None) => return,
+        Err(error) => {
+            println!(
+                "[WARN] [Observation V2] Inventory retention skipped | HMAC store initialization failed: {error}"
+            );
+            return;
+        }
+    };
+    let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(value) => value.as_secs(),
+        Err(error) => {
+            println!(
+                "[WARN] [Observation V2] Inventory retention skipped | system clock unavailable: {error}"
+            );
+            return;
+        }
+    };
+
+    let mut active_candidate_sources = HashMap::<String, HashSet<String>>::new();
+    for (config, source_indices) in current_candidate_sources {
+        let source_set = source_indices
+            .iter()
+            .filter_map(|index| sources.get(*index).cloned())
+            .collect::<HashSet<_>>();
+        let Some(identity) = observation_source_identity(Some(&source_set)) else {
+            println!(
+                "[WARN] [Observation V2] Inventory retention skipped | candidate source identity is unavailable"
+            );
+            return;
+        };
+        let source_fingerprint = match store.key().source_fingerprint(&identity) {
+            Ok(fingerprint) => fingerprint,
+            Err(error) => {
+                println!(
+                    "[WARN] [Observation V2] Inventory retention skipped | candidate source fingerprint failed: {error}"
+                );
+                return;
+            }
+        };
+        active_candidate_sources
+            .entry(store.key().candidate_fingerprint(config))
+            .or_default()
+            .insert(source_fingerprint);
+    }
+
+    let source_fingerprints = inventory_sources
+        .iter()
+        .map(|source| {
+            let source_set = HashSet::from([source.clone()]);
+            let identity = observation_source_identity(Some(&source_set))
+                .ok_or_else(|| "active source identity is unavailable".to_string())?;
+            store.key().source_fingerprint(&identity)
+        })
+        .collect::<Result<HashSet<_>, _>>();
+    let source_fingerprints = match source_fingerprints {
+        Ok(fingerprints) => fingerprints,
+        Err(error) => {
+            println!(
+                "[WARN] [Observation V2] Inventory retention skipped | source fingerprint failed: {error}"
+            );
+            return;
+        }
+    };
+
+    match store.prune_inventory(&active_candidate_sources, &source_fingerprints, now) {
+        Ok((inactive_removed, expired_removed, evicted)) => {
+            if inactive_removed > 0 || expired_removed > 0 || evicted > 0 {
+                println!(
+                    "[INFO] [Observation V2] Inventory-aware retention | inactive records removed: {inactive_removed} | expired records removed: {expired_removed} | capacity evictions: {evicted}"
+                );
+            }
+        }
+        Err(error) => println!(
+            "[WARN] [Observation V2] Inventory retention skipped | existing store was not changed: {error}"
+        ),
+    }
 }
 
 fn transport_probe_profile(config: &str) -> Option<ProbeProfile> {
@@ -1740,6 +1887,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let mut config_sources = deduped.into_values().collect::<HashMap<_, _>>();
+    prune_inactive_observation_history(&active_set, &source_health, &config_sources, &sources);
     let mut configs = config_sources.keys().cloned().collect::<Vec<_>>();
     configs.sort_unstable();
 
@@ -6982,3 +7130,90 @@ mod runtime_observation_evidence_tests {
         assert_eq!(transport.evidence_kind, Some(EvidenceKind::DirectProbe));
     }
 }
+
+#[cfg(test)]
+mod observation_inventory_tests {
+    use super::{
+        CollectionOutcome, MAX_CONFIGS_PER_SOURCE, MAX_SOURCE_CONFIG_CANDIDATES,
+        observation_inventory_is_complete,
+    };
+    use std::collections::HashSet;
+
+    #[test]
+    fn observation_inventory_cleanup_requires_complete_uncapped_source_fetches() {
+        let inventory_sources = HashSet::from(["source-a".to_string(), "source-b".to_string()]);
+        let complete = vec![
+            (
+                "source-a".to_string(),
+                CollectionOutcome::Success(100),
+                Some("fingerprint-a".to_string()),
+            ),
+            (
+                "source-b".to_string(),
+                CollectionOutcome::Success(50),
+                Some("fingerprint-b".to_string()),
+            ),
+        ];
+        assert!(observation_inventory_is_complete(&inventory_sources, &complete));
+
+        let failed = vec![
+            (
+                "source-a".to_string(),
+                CollectionOutcome::Success(100),
+                Some("fingerprint-a".to_string()),
+            ),
+            ("source-b".to_string(), CollectionOutcome::Failed, None),
+        ];
+        assert!(!observation_inventory_is_complete(&inventory_sources, &failed));
+
+        let empty = vec![
+            (
+                "source-a".to_string(),
+                CollectionOutcome::Success(100),
+                Some("fingerprint-a".to_string()),
+            ),
+            (
+                "source-b".to_string(),
+                CollectionOutcome::Success(0),
+                Some("fingerprint-b".to_string()),
+            ),
+        ];
+        assert!(!observation_inventory_is_complete(&inventory_sources, &empty));
+
+        let capped_source = vec![
+            (
+                "source-a".to_string(),
+                CollectionOutcome::Success(MAX_CONFIGS_PER_SOURCE),
+                Some("fingerprint-a".to_string()),
+            ),
+            (
+                "source-b".to_string(),
+                CollectionOutcome::Success(50),
+                Some("fingerprint-b".to_string()),
+            ),
+        ];
+        assert!(!observation_inventory_is_complete(
+            &inventory_sources,
+            &capped_source
+        ));
+
+        let many_sources = (0..61)
+            .map(|index| format!("source-{index}"))
+            .collect::<HashSet<_>>();
+        let oversized_inventory = (0..61)
+            .map(|index| {
+                (
+                    format!("source-{index}"),
+                    CollectionOutcome::Success(1_000),
+                    Some(format!("fingerprint-{index}")),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(61_000 > MAX_SOURCE_CONFIG_CANDIDATES);
+        assert!(!observation_inventory_is_complete(
+            &many_sources,
+            &oversized_inventory
+        ));
+    }
+}
+
