@@ -260,9 +260,10 @@ def _previous_artifacts_latest_first(
                 size = int(artifact.get("size_in_bytes", 0))
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError("Observation V2 artifact metadata is malformed") from error
+            if artifact_run_id != workflow_run_id:
+                raise ValueError("Observation V2 artifact run ID does not match its filename")
             if (
-                artifact_run_id != workflow_run_id
-                or artifact_run_id >= current_run_id
+                artifact_run_id >= current_run_id
                 or workflow_run.get("head_branch") != branch
                 or repository_id != head_repository_id
                 or created_at < cutoff

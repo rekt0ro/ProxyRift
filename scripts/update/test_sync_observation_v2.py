@@ -349,6 +349,7 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         download.assert_not_called()
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
+        self.assertEqual(self.restore_status(), {"complete": False})
 
     def test_restore_uses_only_the_current_test_branch_history(self) -> None:
         env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="600")
