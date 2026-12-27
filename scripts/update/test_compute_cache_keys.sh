@@ -43,6 +43,20 @@ grep -Fq '${{ inputs.runner_os }}-${{ inputs.runner_arch }}-cargo-build-rust-${{
 grep -Fq '${{ runner.os }}-${{ runner.arch }}-cargo-build-rust-${{ steps.rust-version.outputs.version }}-' "$workflow_file"
 
 mihomo_key="$(sed -n 's/^mihomo=//p' "$tmp/first")"
-[[ "$mihomo_key" == "Linux-mihomo-1.19.32-mihomo-hash-verified" ]]
+[[ "$mihomo_key" == "Linux-X64-mihomo-1.19.32-mihomo-hash-verified" ]]
+xray_key="$(sed -n 's/^xray=//p' "$tmp/first")"
+singbox_key="$(sed -n 's/^singbox=//p' "$tmp/first")"
+[[ "$xray_key" == "Linux-X64-xray-1.2.3-xray-hash-verified" ]]
+[[ "$singbox_key" == "Linux-X64-sing-box-4.5.6-singbox-hash-verified" ]]
+grep -Fq 'steps.keys.outputs.rust-toolchain' "$repo_root/.github/actions/prepare-update/action.yml"
+grep -Fq 'steps.keys.outputs.registry' "$repo_root/.github/actions/prepare-update/action.yml"
+grep -Fq 'steps.keys.outputs.build' "$repo_root/.github/actions/prepare-update/action.yml"
+grep -Fq 'steps.cache-keys.outputs.rust-toolchain' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'steps.cache-keys.outputs.registry' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'steps.cache-keys.outputs.build' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'cache: false' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'Restore Xray binary cache' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'Restore sing-box binary cache' "$repo_root/.github/workflows/validate.yml"
+grep -Fq 'Restore Mihomo binary cache' "$repo_root/.github/workflows/validate.yml"
 
 printf '[OK] Rust and validation-core cache keys are computed correctly.\n'

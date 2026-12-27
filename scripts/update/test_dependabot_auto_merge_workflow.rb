@@ -14,6 +14,7 @@ workflow_run = triggers&.fetch("workflow_run")
 expected_workflow_run_branches = [
   "dependabot/github_actions/**",
   "dependabot/cargo/**",
+  "dependabot/rust-toolchain/**",
   "automation/update-core-pins"
 ]
 abort "Auto-merge must only run after CI on Dependabot or core-pin update branches" unless
@@ -44,6 +45,15 @@ abort "Auto-merge workflow must checkout trusted scripts from the default branch
 
 merge = steps.find { |step| step["name"] == "Merge ready automated dependency and core-pin updates" }
 abort "Auto-merge workflow step is missing" unless merge && merge["run"].is_a?(String)
+abort "Auto-merge must have an explicit timeout and least-privilege permissions" unless
+  workflow.dig("permissions") == { "contents" => "read" } &&
+    workflow.dig("jobs", "merge", "timeout-minutes") == 20 &&
+    workflow.dig("jobs", "merge", "permissions") == {
+      "actions" => "read",
+      "checks" => "read",
+      "contents" => "write",
+      "pull-requests" => "write"
+    }
 abort "Legacy bot PRs must use a successful workflow_dispatch run for the exact PR head SHA" unless
   merge["run"].include?("--event workflow_dispatch") &&
     merge["run"].include?("--json headSha,status,conclusion") &&
@@ -106,13 +116,14 @@ abort "Auto-merge must validate the author and branch from the same GitHub API P
     !body.include?("--json author --jq") &&
     !body.include?("--json headRefName --jq")
 abort "Runtime pins must be restricted to the trusted core-pin updater PR" unless
-  body.include?(".python-version|.ruby-version|rust-toolchain.toml") &&
+  body.include?(".python-version|.ruby-version)") &&
     body.include?('elif [[ ( "${pr_author}" == "github-actions[bot]" || "${pr_author}" == "rekt0ro" ) && "${head_ref}" == "automation/update-core-pins" ]]')
 
 
 dependabot_branch_rules =
   body.include?('(.head.ref | startswith("dependabot/github_actions/"))') &&
     body.include?('(.head.ref | startswith("dependabot/cargo/"))') &&
+    body.include?('(.head.ref | startswith("dependabot/rust-toolchain/"))') &&
     body.include?('"automation/update-core-pins"') &&
     body.include?('"rekt0ro"')
 abort "Auto-merge may only select configured Dependabot ecosystems or the core-pin update branch" unless
@@ -126,6 +137,11 @@ abort "GitHub Actions updates must be limited to workflow/composite-action files
 abort "Cargo updates must only modify Cargo manifests/lockfiles" unless
   body.include?('dependabot/cargo/*)') &&
     body.include?('Cargo.toml|Cargo.lock)')
+
+abort "Rust toolchain updates must only modify rust-toolchain.toml" unless
+  body.include?('dependabot/rust-toolchain/*)') &&
+    body.include?('rust-toolchain.toml)') &&
+    body.include?("file outside the Rust toolchain allowlist")
 
 abort "Core-pin squash merges must include the current PR title and PR number in the commit subject" unless
   body.include?('merge_args+=(--subject "${pr_title} (#${pr})")') &&
@@ -148,6 +164,8 @@ abort "Core-pin updater must only modify composite-action manifests and managed 
   body.include?(".github/actions/*)") &&
     body.include?("action.yml|action.yaml") &&
     body.include?(".python-version|.ruby-version|rust-toolchain.toml")
+abort "Auto-merge must not suppress GitHub CLI errors or diagnostics" if
+  body.include?("2>/dev/null") || body.include?("|| true")
 abort "Unconfigured requirements-file updates must not be auto-merged" if body.include?('requirements*.txt')
 gate_path = "scripts/update/verify_dependabot_auto_merge_checks.sh"
 gate = File.read(gate_path, encoding: "UTF-8")

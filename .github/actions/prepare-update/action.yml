@@ -62,22 +62,6 @@ runs:
         fi
         printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
-    - name: "Restore Rust toolchain cache"
-      id: rust-toolchain-cache-restore
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.rustup/toolchains
-        key: ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-rust-toolchain-${{ steps.rust-toolchain.outputs.version }}
-  
-    - name: "Set up Rust and record version"
-      id: rust-version
-      env:
-        RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
-      shell: bash
-      run: |
-        bash scripts/update/setup_rust.sh
-        bash scripts/update/record_rust_version.sh
-
     - name: "Resolve pinned validation cores"
       id: validation-cores
       env:
@@ -99,7 +83,7 @@ runs:
         RUNNER_ARCH_NAME: ${{ inputs.runner_arch }}
         LOCK_HASH: ${{ inputs.lock_hash }}
         SOURCE_HASH: ${{ inputs.source_hash }}
-        RUST_VERSION: ${{ steps.rust-version.outputs.version }}
+        RUST_VERSION: ${{ steps.rust-toolchain.outputs.version }}
         XRAY_VERSION: ${{ steps.validation-cores.outputs.xray_version }}
         XRAY_SHA256: ${{ steps.validation-cores.outputs.xray_sha256 }}
         SINGBOX_VERSION: ${{ steps.validation-cores.outputs.singbox_version }}
@@ -108,6 +92,22 @@ runs:
         MIHOMO_SHA256: ${{ steps.validation-cores.outputs.mihomo_sha256 }}
       shell: bash
       run: bash scripts/update/compute_cache_keys.sh
+    - name: "Restore Rust toolchain cache"
+      id: rust-toolchain-cache-restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup/toolchains
+        key: ${{ steps.keys.outputs.rust-toolchain }}
+  
+    - name: "Set up Rust and record version"
+      id: rust-version
+      env:
+        RUST_TOOLCHAIN_VERSION: ${{ steps.rust-toolchain.outputs.version }}
+      shell: bash
+      run: |
+        bash scripts/update/setup_rust.sh
+        bash scripts/update/record_rust_version.sh
+
     - name: "Restore Rust registry cache"
       id: cargo-registry-restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

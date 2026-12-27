@@ -403,6 +403,7 @@ jobs:
     name: "Cleanup Caches"
     needs: collect
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       actions: write
       contents: read
@@ -440,6 +441,7 @@ jobs:
       - collect
       - cleanup
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       statuses: write
 

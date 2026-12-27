@@ -3,7 +3,19 @@ set -euo pipefail
 
 mkdir -p "$HOME/.local/bin" /tmp/mihomo-download
 
-if [ ! -x "$HOME/.local/bin/mihomo" ]; then
+cached_ok=false
+if [ -x "$HOME/.local/bin/mihomo" ]; then
+  if cached_version="$("$HOME/.local/bin/mihomo" -v)"; then
+    printf '%s\n' "$cached_version"
+    if grep -Fq "$MIHOMO_VERSION" <<< "$cached_version"; then cached_ok=true; fi
+  fi
+fi
+
+if [ "$cached_ok" != "true" ]; then
+  if [ -e "$HOME/.local/bin/mihomo" ]; then
+    echo "[WARN] Cached Mihomo binary does not match pinned version $MIHOMO_VERSION; downloading a verified binary." >&2
+    rm -f "$HOME/.local/bin/mihomo"
+  fi
   if [[ ! "$MIHOMO_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
     echo "MIHOMO_SHA256 is not a valid SHA-256 from the release metadata." >&2
     exit 1
@@ -17,6 +29,6 @@ if [ ! -x "$HOME/.local/bin/mihomo" ]; then
 fi
 
 echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-mihomo_version="$("$HOME/.local/bin/mihomo" -v 2>&1)"
-echo "$mihomo_version"
-grep -F "$MIHOMO_VERSION" <<< "$mihomo_version" >/dev/null
+mihomo_version="$("$HOME/.local/bin/mihomo" -v)"
+printf '%s\n' "$mihomo_version"
+grep -Fq "$MIHOMO_VERSION" <<< "$mihomo_version"

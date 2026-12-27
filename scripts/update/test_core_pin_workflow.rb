@@ -61,7 +61,7 @@ abort "Legacy bot PR replacement must run before creating the new owner-authored
 label_setup = steps.find { |entry| entry["name"] == "Ensure selected update labels exist" }
 label_step = steps.find { |entry| entry["name"] == "Determine labels for changed pins" }
 label_sync = steps.find { |entry| entry["name"] == "Synchronize core-pin PR labels" }
-expected_labels = %w[dependencies toolchain python ruby rust xray sing-box mihomo github-actions]
+expected_labels = %w[dependencies toolchain python ruby xray sing-box mihomo github-actions]
 
 abort "Core-pin workflow must create only selected, recognized labels" unless
   label_setup && label_setup["run"].is_a?(String) &&
@@ -77,7 +77,7 @@ abort "Core-pin PR labels must be synchronized to the exact calculated labels" u
   label_sync && label_sync["run"].is_a?(String) &&
     label_sync["if"] == "steps.cpr.outputs.pull-request-number != ''" &&
     label_sync.dig("env", "SELECTED_LABELS") == "${{ steps.labels.outputs.value }}" &&
-    label_sync["run"].include?("managed_labels=(dependencies toolchain python ruby rust xray sing-box mihomo github-actions)") &&
+    label_sync["run"].include?("managed_labels=(dependencies toolchain python ruby xray sing-box mihomo github-actions)") &&
     label_sync["run"].include?("--add-label") &&
     label_sync["run"].include?("--remove-label") &&
     label_sync["run"].include?("gh pr view")
@@ -93,8 +93,10 @@ abort "Core-pin updater must include the Python runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ".python-version" }
 abort "Core-pin updater must include the Ruby runtime pin" unless
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == ".ruby-version" }
-abort "Core-pin updater must include the Rust runtime pin" unless
+abort "Core-pin updater must not stage the Rust toolchain file managed by Dependabot" if
   create_pr.dig("with", "add-paths").lines.any? { |line| line.strip == "rust-toolchain.toml" }
+abort "Legacy core-pin PR replacement must continue to allow the Rust toolchain file" unless
+  legacy_replacement["run"].include?(".python-version|.ruby-version|rust-toolchain.toml")
 action_manifest_pathspec = create_pr.dig("with", "add-paths").lines.map(&:strip).find do |line|
   line == ":(glob).github/actions/**/action.y*ml"
 end
@@ -107,7 +109,7 @@ abort "Core-pin updater must stage both nested action manifest extensions" unles
     FileUtils.mkdir_p(File.dirname(full_path))
     File.write(full_path, "name: test\n")
     abort "Could not initialize action manifest pathspec test repository" unless
-      system("git", "-C", directory, "init", "--quiet")
+      system("git", "-C", directory, "init", "--quiet", "--initial-branch=main")
     _, stderr, status = Open3.capture3(
       "git", "-C", directory, "add", "--", action_manifest_pathspec
     )
@@ -125,7 +127,7 @@ dependabot_config = YAML.load_file(".github/dependabot.yml")
 dependabot_ecosystems = dependabot_config.fetch("updates").map { |entry| entry.fetch("package-ecosystem") }
 abort "Cargo dependency updates must remain enabled in Dependabot" unless
   dependabot_ecosystems.include?("cargo")
-abort "Rust toolchain updates must have one owner: the coordinated runtime-pin updater" if
+abort "Dependabot must own Rust toolchain updates" unless
   dependabot_ecosystems.include?("rust-toolchain")
 abort "Updater workflow must set up its pinned Python runtime" unless
   workflow.dig("jobs", "update-pins", "steps").any? do |entry|
@@ -195,7 +197,7 @@ resolve_labels = lambda do |changes|
     )
 
     abort "Could not initialize temporary Git repo" unless
-      system("git", "-C", directory, "init", "--quiet")
+      system("git", "-C", directory, "init", "--quiet", "--initial-branch=main")
     abort "Could not set temporary Git author" unless
       system("git", "-C", directory, "config", "user.name", "Workflow Test")
     abort "Could not set temporary Git email" unless
@@ -240,16 +242,15 @@ expected_scenarios = {
   ],
   "Rust only" => [
     { "rust-toolchain.toml" => "[toolchain]\nchannel = \"1.99.1\"\n" },
-    %w[toolchain rust]
+    []
   ],
   "all core and runtime pins" => [
     {
       ".python-version" => "3.14.1\n",
       ".ruby-version" => "3.4.1\n",
-      "rust-toolchain.toml" => "[toolchain]\nchannel = \"1.99.1\"\n",
       ".github/actions/prepare-update/action.yml" => all_cores
     },
-    %w[dependencies xray sing-box mihomo toolchain python ruby rust]
+    %w[dependencies xray sing-box mihomo toolchain python ruby]
   ],
   "nested composite action reference" => [
     { ".github/actions/finalize-update/action.yml" => updated_finalize_action },

@@ -3,7 +3,19 @@ set -euo pipefail
 
 mkdir -p "$HOME/.local/bin" /tmp/singbox-download
 
-if [ ! -x "$HOME/.local/bin/sing-box" ]; then
+cached_ok=false
+if [ -x "$HOME/.local/bin/sing-box" ]; then
+  if cached_version="$("$HOME/.local/bin/sing-box" version | head -n 1)"; then
+    printf '%s\n' "$cached_version"
+    if grep -Fq "$SINGBOX_VERSION" <<< "$cached_version"; then cached_ok=true; fi
+  fi
+fi
+
+if [ "$cached_ok" != "true" ]; then
+  if [ -e "$HOME/.local/bin/sing-box" ]; then
+    echo "[WARN] Cached sing-box binary does not match pinned version $SINGBOX_VERSION; downloading a verified binary." >&2
+    rm -f "$HOME/.local/bin/sing-box"
+  fi
   if [[ ! "$SINGBOX_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
     echo "SINGBOX_SHA256 is not a valid SHA-256 from the release metadata." >&2
     exit 1
@@ -18,5 +30,5 @@ fi
 
 echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 singbox_version="$("$HOME/.local/bin/sing-box" version | head -n 1)"
-echo "${singbox_version}"
-grep -F "$SINGBOX_VERSION" <<< "$singbox_version" >/dev/null
+printf '%s\n' "$singbox_version"
+grep -Fq "$SINGBOX_VERSION" <<< "$singbox_version"
