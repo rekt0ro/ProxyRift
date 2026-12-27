@@ -81,6 +81,7 @@ runs:
           ${{ inputs.runner_os }}-${{ inputs.runner_arch }}-cargo-build-rust-${{ inputs.rust_version }}-${{ inputs.lock_hash }}-
 
     - name: Restore legacy x64 Rust build cache
+      id: legacy-build
       if: inputs.runner_arch == 'X64' && steps.build.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
