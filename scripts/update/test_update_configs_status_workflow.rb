@@ -126,6 +126,13 @@ abort "Grouped update stages must retain an unambiguous logical stage order" unl
     "Persist Light learning state"
   ]
 
+ml_evaluator = steps.find { |step| step["id"] == "ml_intelligence_v2" }
+latest_main = steps.find { |step| step["id"] == "latest-main" }
+abort "The run summary must expose the optional ML V2 evaluator outcome" unless
+  ml_evaluator && ml_evaluator["continue-on-error"] == true && latest_main &&
+    latest_main.dig("env", "ML_V2_OUTCOME") == "${{ steps.ml_intelligence_v2.outcome }}" &&
+    latest_main["run"].include?('echo "ML_INTELLIGENCE_V2_OUTCOME=$ML_V2_OUTCOME" >> "$GITHUB_ENV"')
+
 abort "The status must follow main if publication creates a newer commit" unless
   latest_status && latest_status.dig("with", "script").include?("LATEST_MAIN_SHA") &&
     latest_status.dig("with", "script").include?("[context.sha, latestSha]") &&

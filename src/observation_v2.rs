@@ -2,18 +2,19 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::hmac;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u8 = 2;
-pub const VALIDATOR_VERSION: &str = "2.5.0";
+pub const VALIDATOR_VERSION: &str = "2.6.0";
 pub const HMAC_KEY_ENV: &str = "PROXYRIFT_OBSERVATION_HMAC_KEY";
 pub const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
-pub const MAX_RECORDS: usize = 384_000;
-pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_RECORDS: usize = 1_536_000;
+pub const MAX_STORE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const SOURCE_DISCOVERY_CONFIG: &str = "source_discovery://feed";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1557,6 +1558,246 @@ impl ObservationStore {
         append_jsonl(&self.path, &self.key, records, now)
     }
 
+    fn inventory_checkpoint_path(&self) -> PathBuf {
+        self.path.with_file_name(format!(
+            "observations-v2.inventory.{}.json",
+            self.key.key_id()
+        ))
+    }
+
+    fn write_inventory_checkpoint(&self, now: u64) -> Result<(), String> {
+        let run_id = std::env::var("GITHUB_RUN_ID")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| {
+                let attempt =
+                    std::env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".to_string());
+                format!("{value}_{attempt}")
+            })
+            .unwrap_or_else(|| format!("local_{now}_{}", std::process::id()));
+        if run_id.len() > 64
+            || !run_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err("Observation inventory checkpoint run ID is invalid".to_string());
+        }
+
+        let mut payload = Vec::new();
+        append_component(&mut payload, self.key.key_id().as_bytes());
+        append_component(&mut payload, &now.to_be_bytes());
+        append_component(&mut payload, run_id.as_bytes());
+        let signature = self.key.sign_hex(b"inventory-checkpoint", &payload);
+        let checkpoint = serde_json::json!({
+            "schema_version": 1,
+            "key_id": self.key.key_id(),
+            "pruned_at": now,
+            "run_id": run_id,
+            "signature": signature,
+        });
+        let mut body = serde_json::to_vec(&checkpoint).map_err(|error| {
+            format!("cannot serialize Observation V2 inventory checkpoint: {error}")
+        })?;
+        body.push(b'\n');
+
+        let path = self.inventory_checkpoint_path();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let temporary = path.with_file_name(format!(
+            "{}.tmp-{}-{nonce}",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("observations-v2.inventory.json"),
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temporary, body) {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot write temporary Observation V2 inventory checkpoint {}: {error}",
+                temporary.display()
+            ));
+        }
+        fs::rename(&temporary, &path).map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            format!(
+                "cannot replace Observation V2 inventory checkpoint {}: {error}",
+                path.display()
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn prune_inventory(
+        &self,
+        active_candidate_sources: &HashMap<String, HashSet<String>>,
+        active_sources: &HashSet<String>,
+        now: u64,
+    ) -> Result<(usize, usize, usize), String> {
+        if active_candidate_sources.is_empty()
+            || active_sources.is_empty()
+            || active_candidate_sources.iter().any(|(candidate, sources)| {
+                !is_hex(candidate, 64)
+                    || sources.is_empty()
+                    || sources.iter().any(|fingerprint| !is_hex(fingerprint, 64))
+            })
+            || active_sources
+                .iter()
+                .any(|fingerprint| !is_hex(fingerprint, 64))
+        {
+            return Err(
+                "Observation inventory is empty or contains an invalid fingerprint".to_string(),
+            );
+        }
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "cannot create observation store directory {}: {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        let _lock = StoreLock::acquire(&self.path)?;
+        if !self.path.is_file() {
+            self.write_inventory_checkpoint(now)?;
+            return Ok((0, 0, 0));
+        }
+
+        let metadata = fs::metadata(&self.path).map_err(|error| {
+            format!(
+                "cannot inspect observation store {}: {error}",
+                self.path.display()
+            )
+        })?;
+        if metadata.len() > MAX_STORE_BYTES {
+            return Err(format!(
+                "observation store {} exceeds the {} byte limit",
+                self.path.display(),
+                MAX_STORE_BYTES
+            ));
+        }
+
+        let contents = fs::read_to_string(&self.path).map_err(|error| {
+            format!(
+                "cannot read observation store {}: {error}",
+                self.path.display()
+            )
+        })?;
+        let source_discovery_fingerprint = self.key.candidate_fingerprint(SOURCE_DISCOVERY_CONFIG);
+        let mut identities = HashMap::<String, ObservationRecord>::new();
+        let mut records = HashMap::<String, ObservationRecord>::new();
+        let mut inactive_removed = 0usize;
+        let mut expired_removed = 0usize;
+
+        for (index, line) in contents.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record = serde_json::from_str::<ObservationRecord>(line).map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            self.key.verify_record(&record).map_err(|error| {
+                format!("invalid observation record on line {}: {error}", index + 1)
+            })?;
+            if record.observed_at > now {
+                return Err(format!(
+                    "observation record on line {} has a future timestamp",
+                    index + 1
+                ));
+            }
+            if let Some(previous) = identities.get(&record.observation_id) {
+                if previous != &record {
+                    return Err(
+                        "Observation ID collision in store: identical IDs refer to different records"
+                            .to_string(),
+                    );
+                }
+            } else {
+                identities.insert(record.observation_id.clone(), record.clone());
+            }
+
+            if now.saturating_sub(record.observed_at) > RETENTION_SECONDS {
+                expired_removed += 1;
+                continue;
+            }
+
+            let current_source_health = record.candidate_fingerprint
+                == source_discovery_fingerprint
+                && record
+                    .source_fingerprint
+                    .as_deref()
+                    .is_some_and(|fingerprint| active_sources.contains(fingerprint));
+            let current_candidate_source =
+                record
+                    .source_fingerprint
+                    .as_deref()
+                    .is_some_and(|source_fingerprint| {
+                        active_candidate_sources
+                            .get(&record.candidate_fingerprint)
+                            .is_some_and(|fingerprints| fingerprints.contains(source_fingerprint))
+                    });
+            // Unscoped candidate records cannot be matched to the verified inventory.
+            // Retaining them would let observations from vanished proxies accumulate indefinitely.
+            if current_candidate_source || current_source_health {
+                records.insert(record.observation_id.clone(), record);
+            } else {
+                inactive_removed += 1;
+            }
+        }
+
+        let (retained, evicted) =
+            retain_latest_records(records.into_values().collect(), MAX_RECORDS);
+        validate_stage_transitions(&retained)?;
+        if inactive_removed == 0 && expired_removed == 0 && evicted == 0 {
+            self.write_inventory_checkpoint(now)?;
+            return Ok((0, 0, 0));
+        }
+
+        let mut body = Vec::new();
+        for record in &retained {
+            serde_json::to_writer(&mut body, record)
+                .map_err(|error| format!("cannot serialize observation record: {error}"))?;
+            body.push(b'\n');
+        }
+        if body.len() as u64 > MAX_STORE_BYTES {
+            return Err(format!(
+                "serialized observation store exceeds the {} byte limit",
+                MAX_STORE_BYTES
+            ));
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let temporary = self.path.with_file_name(format!(
+            "{}.tmp-{}-{nonce}",
+            self.path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("observations.jsonl"),
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temporary, body) {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot write temporary observation store {}: {error}",
+                temporary.display()
+            ));
+        }
+        fs::rename(&temporary, &self.path).map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            format!(
+                "cannot replace observation store {}: {error}",
+                self.path.display()
+            )
+        })?;
+        self.write_inventory_checkpoint(now)?;
+
+        Ok((inactive_removed, expired_removed, evicted))
+    }
+
     pub fn read(&self, now: u64) -> Result<Vec<ObservationRecord>, String> {
         if !self.path.is_file() {
             return Ok(Vec::new());
@@ -1767,12 +2008,14 @@ mod tests {
     use super::{
         FailureCategory, MAX_RECORDS, MAX_STORE_BYTES, ObservationInput, ObservationKey,
         ObservationMetadata, ObservationOutcome, ObservationStage, ProbeProfile, RETENTION_SECONDS,
-        SCHEMA_VERSION, TargetHealth, TargetProfile, append_component, append_jsonl,
-        append_optional_f64, append_optional_u64, backend_as_str, failure_category_as_str,
+        SCHEMA_VERSION, SOURCE_DISCOVERY_CONFIG, TargetHealth, TargetProfile, append_component,
+        append_jsonl, append_optional_f64, append_optional_u64, backend_as_str,
+        failure_category_as_str,
     };
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use serde_json::Value;
+    use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::path::PathBuf;
     use std::thread;
@@ -1826,6 +2069,14 @@ mod tests {
         let _ = fs::remove_file(path);
         if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
             let _ = fs::remove_file(path.with_file_name(format!("{name}.lock")));
+            if let Some(key_id) = name.rsplit('.').next()
+                && key_id.len() == 16
+                && key_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                let _ = fs::remove_file(
+                    path.with_file_name(format!("observations-v2.inventory.{key_id}.json")),
+                );
+            }
         }
     }
 
@@ -1847,6 +2098,120 @@ mod tests {
         ));
         assert!(lock_path.is_file());
         drop(super::StoreLock::acquire(store.path()).unwrap());
+        cleanup_store(store.path());
+    }
+
+    #[test]
+    fn inventory_pruning_removes_inactive_candidate_sources_and_orphaned_source_health() {
+        let base_path = temp_path("inventory-pruning");
+        let key = test_key(&"i".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        let now = 1_800_000_000;
+
+        let mut active_input = test_input("socks5://active.example:1080", now - 1);
+        active_input.source_identity = Some("source-active");
+        let active = store.create_record(active_input).unwrap();
+
+        let mut inactive_input = test_input("socks5://active.example:1080", now - 1);
+        inactive_input.source_identity = Some("source-retired");
+        let inactive = store.create_record(inactive_input).unwrap();
+
+        let mut active_source_input = test_input(SOURCE_DISCOVERY_CONFIG, now - 1);
+        active_source_input.source_identity = Some("source-active");
+        active_source_input.stage = ObservationStage::SourceDiscovery;
+        active_source_input.target_profile = TargetProfile::None;
+        let active_source = store.create_record(active_source_input).unwrap();
+
+        let mut retired_source_input = test_input(SOURCE_DISCOVERY_CONFIG, now - 1);
+        retired_source_input.source_identity = Some("source-retired");
+        retired_source_input.stage = ObservationStage::SourceDiscovery;
+        retired_source_input.target_profile = TargetProfile::None;
+        let retired_source = store.create_record(retired_source_input).unwrap();
+
+        let unscoped = store
+            .create_record(test_input("socks5://unscoped.example:1080", now - 1))
+            .unwrap();
+
+        store
+            .append(
+                [
+                    active.clone(),
+                    inactive.clone(),
+                    active_source.clone(),
+                    retired_source.clone(),
+                    unscoped.clone(),
+                ],
+                now,
+            )
+            .unwrap();
+
+        let active_source_fingerprint = store.key().source_fingerprint("source-active").unwrap();
+        let active_candidate_sources = HashMap::from([(
+            active.candidate_fingerprint.clone(),
+            HashSet::from([active_source_fingerprint.clone()]),
+        )]);
+        let (inactive_removed, expired_removed, evicted) = store
+            .prune_inventory(
+                &active_candidate_sources,
+                &HashSet::from([active_source_fingerprint]),
+                now,
+            )
+            .unwrap();
+
+        assert_eq!(inactive_removed, 3);
+        assert_eq!(expired_removed, 0);
+        assert_eq!(evicted, 0);
+        let retained = store.read(now).unwrap();
+        let retained_ids = retained
+            .iter()
+            .map(|record| record.observation_id.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(retained.len(), 2);
+        assert!(retained_ids.contains(active.observation_id.as_str()));
+        assert!(retained_ids.contains(active_source.observation_id.as_str()));
+        assert!(!retained_ids.contains(unscoped.observation_id.as_str()));
+        assert!(!retained_ids.contains(inactive.observation_id.as_str()));
+        assert!(!retained_ids.contains(retired_source.observation_id.as_str()));
+        let checkpoint_path = store
+            .path()
+            .with_file_name(format!("observations-v2.inventory.{}.json", store.key_id()));
+        let checkpoint: Value =
+            serde_json::from_slice(&fs::read(&checkpoint_path).unwrap()).unwrap();
+        let pruned_at = checkpoint["pruned_at"].as_u64().unwrap();
+        let run_id = checkpoint["run_id"].as_str().unwrap();
+        let mut payload = Vec::new();
+        super::append_component(&mut payload, store.key_id().as_bytes());
+        super::append_component(&mut payload, &pruned_at.to_be_bytes());
+        super::append_component(&mut payload, run_id.as_bytes());
+        assert_eq!(
+            checkpoint["signature"].as_str().unwrap(),
+            store.key().sign_hex(b"inventory-checkpoint", &payload)
+        );
+        cleanup_store(store.path());
+    }
+
+    #[test]
+    fn inventory_pruning_rejects_tampered_records_without_mutating_the_store() {
+        let base_path = temp_path("inventory-pruning-tampered");
+        let key = test_key(&"p".repeat(48));
+        let store = super::ObservationStore::with_key(&base_path, key).unwrap();
+        let now = 1_800_000_000;
+        let mut tampered = store
+            .create_record(test_input("socks5://node.example:1080", now - 1))
+            .unwrap();
+        tampered.target_profile = TargetProfile::None;
+        let original = format!("{}\n", serde_json::to_string(&tampered).unwrap());
+        fs::write(store.path(), &original).unwrap();
+        let active_source = "b".repeat(64);
+        let active_candidates =
+            HashMap::from([("a".repeat(64), HashSet::from([active_source.clone()]))]);
+
+        assert!(
+            store
+                .prune_inventory(&active_candidates, &HashSet::from([active_source]), now,)
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), original);
         cleanup_store(store.path());
     }
 
@@ -3173,8 +3538,8 @@ mod tests {
     }
 
     const _: () = {
-        assert!(MAX_RECORDS >= 288_000);
-        assert!(MAX_STORE_BYTES >= 512 * 1024 * 1024);
+        assert!(MAX_RECORDS >= 1_000_000);
+        assert!(MAX_STORE_BYTES >= 2 * 1024 * 1024 * 1024);
     };
 
     #[test]
