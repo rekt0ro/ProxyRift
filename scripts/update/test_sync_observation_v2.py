@@ -272,6 +272,58 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
         target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
         self.assertFalse(target.exists())
 
+    def test_restore_ignores_controlled_ci_artifacts_without_marking_history_incomplete(self) -> None:
+        env = dict(self.env, GITHUB_REF_NAME="test", GITHUB_RUN_ID="200")
+        controlled = self.artifact(
+            105,
+            self.now - 30,
+            branch="test",
+            name="observation-v2-controlled-105-1",
+        )
+        previous = self.artifact(104, self.now - 60, branch="test")
+        runs = {
+            (105, 1): self.workflow_run(
+                105,
+                branch="test",
+                name="CI",
+                path=".github/workflows/validate.yml",
+            ),
+            (104, 1): self.workflow_run(104, branch="test"),
+        }
+        payload = self.snapshot(self.observation_record(104, "valid-test-history"))
+        with self.api([controlled, previous], runs) as api:
+            with patch.object(sync, "_download_artifact", return_value=payload) as download:
+                self.assertEqual(sync.restore(env, self.now), 0)
+
+        self.assertEqual(
+            [record["marker"] for record in self.restored_records()],
+            ["valid-test-history"],
+        )
+        self.assertEqual(download.call_count, 1)
+        self.assertEqual(download.call_args.args[0], previous["archive_download_url"])
+        self.assertEqual(
+            [
+                call.args[0]
+                for call in api.call_args_list
+                if "/actions/runs/" in call.args[0]
+            ],
+            [f"{sync.API_ROOT}/repos/rekt0ro/ProxyRift/actions/runs/104/attempts/1"],
+        )
+        self.assertEqual(self.restore_status(), {"complete": True})
+
+    def test_restore_rejects_unrecognized_observation_artifact_names(self) -> None:
+        malformed = self.artifact(
+            105,
+            self.now - 30,
+            name="observation-v2-unexpected-105-1",
+        )
+        with self.api([malformed]):
+            self.assertEqual(self.restore_with_run_id("200"), 0)
+
+        self.assertEqual(self.restore_status(), {"complete": False})
+        target = Path(self.env["PROXYRIFT_TMP_DIR"]) / f"observations-v2.jsonl.{self.key_id}"
+        self.assertFalse(target.exists())
+
     def test_restore_accepts_current_readable_artifact_names_and_actual_workflow_run_id(self) -> None:
         run_id = 51786152657
         artifact = self.artifact(
