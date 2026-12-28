@@ -287,7 +287,8 @@ class ObservationV2ArtifactSyncTests(unittest.TestCase):
                 branch="test",
                 name="CI",
                 path=".github/workflows/validate.yml",
-            )
+            ),
+            (104, 1): self.workflow_run(104, branch="test"),
         }
         payload = self.snapshot(self.observation_record(104, "valid-test-history"))
         with self.api([controlled, previous], runs) as api:
