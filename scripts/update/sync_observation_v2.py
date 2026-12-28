@@ -24,7 +24,7 @@ UPDATE_WORKFLOW_PATH = ".github/workflows/update.yml"
 RECORD_RUN_ATTEMPT = re.compile(r"(?P<run_id>[1-9]\d*)_(?P<attempt>[1-9]\d*)(?:_[A-Za-z0-9_-]+)?\Z")
 OBSERVATION_ID = re.compile(r"[0-9a-f]{64}\Z")
 ARTIFACT_NAME = re.compile(
-    r"(?:observation-v2-(?P<legacy_run_id>\d+)-(?P<legacy_attempt>\d+)|"
+    r"(?:observation-v2-(?:(?P<controlled_prefix>controlled-))?(?P<legacy_run_id>\d+)-(?P<legacy_attempt>\d+)|"
     r"ProxyRift • Run #(?P<run_number>[1-9]\d*) • 03 Observation V2 history • Attempt "
     r"(?P<display_attempt>[1-9]\d*))\Z"
 )
@@ -244,6 +244,8 @@ def _previous_artifacts_latest_first(
                     and "03 Observation V2 history" in name
                 ):
                     raise ValueError("Observation V2 artifact name is malformed")
+                continue
+            if match.group("controlled_prefix") is not None:
                 continue
             workflow_run = artifact.get("workflow_run")
             if not isinstance(workflow_run, dict):
