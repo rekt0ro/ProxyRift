@@ -1,6 +1,6 @@
 # ProxyRift - Master Roadmap and Chat Handoff
 
-Last roadmap revision: 2026-12-26
+Last roadmap revision: 2026-12-28
 Repository: `rekt0ro/ProxyRift`
 
 This document is the project-level execution plan and canonical continuity record. The authoritative copy is `docs/ProxyRift_Roadmap_and_Handoff.md` on branch `test` only. **All handoff, roadmap, run-ledger, phase-tracking, and continuity documents belong exclusively on `test`**; keep the entire `docs/` directory there. Never create, copy, commit, cherry-pick, or merge any of these documents to `main`, `phase4-ml-monitoring`, or any other branch. Implementation and monitoring branches may contain the code and tests they own, but must not contain handoff or tracking Markdown files. Record their run IDs, artifacts, results, blockers, and decisions in this canonical handoff on `test`. Every future promotion must explicitly exclude `docs/` and all handoff material. At the start of every new chat or work session, fetch and read this exact file from origin/test before doing project work, then re-verify the live repository. Historical repository facts in this document are audit snapshots, not claims about the current live state.
@@ -3432,3 +3432,28 @@ PR #394 has green exact-head CI and CodeQL, a verified GPG-signed head, and a cl
 - The next successful complete inventory cleanup will remove inactive and unscoped proxy-candidate observations while preserving current candidate/source evidence and active source-health records. If inventory completeness cannot be proven, cleanup remains skipped.
 - The canonical roadmap/handoff remains maintained **only on `test`**. This section is documentation-only; no implementation files were copied to `test`, and the divergent `test` and `main` histories were not merged, rebased, or synchronized.
 - ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED** until representative evidence and model-quality blockers are clear and formal review is completed. Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**.
+
+
+### 14.65 Observation V2 history restore: controlled CI artifact handling — PR #404 merged (2026-12-28)
+
+#### Merge and implementation
+
+- PR [#404 — Fix Observation V2 history restore for controlled artifacts](https://github.com/rekt0ro/ProxyRift/pull/404) was merged into `main` on 2026-12-28 at 06:36:22 UTC. Merge commit: `2840cb0f2a2b2d5656fd370ffe533e4446e73c08`.
+- The final PR head was `8c8716b93c6fe095c10f277de3bd57bbef1df23c`; GitHub reports both the final head and merge commit as GPG-verified.
+- PR #404 changed only `scripts/update/sync_observation_v2.py` and `scripts/update/test_sync_observation_v2.py` (+55 / -1).
+- Root cause: the CI validation workflow emits controlled-run artifacts named `observation-v2-controlled-<run_id>-<attempt>`. The history-restore parser recognized the legacy `observation-v2-<run_id>-<attempt>` format and the current GitHub display-name format, but did not recognize the controlled variant. Because these artifacts shared the `observation-v2-` prefix, the restore path encountered them as malformed history artifacts and could mark the restore incomplete. Inventory-aware retention correctly remains fail-safe when the prior history restore is incomplete.
+- Fix: the artifact-name parser now recognizes the optional `controlled-` prefix and skips controlled CI artifacts before attempting to restore historical observations. Unknown malformed artifact names remain fail-closed; they are not silently ignored.
+- Regression coverage verifies that a controlled CI artifact is skipped while a valid previous history artifact is restored and the restore remains complete. A separate regression test confirms that an unrecognized malformed artifact name still causes restore rejection.
+
+#### Exact-head validation
+
+- CI run [#3347](https://github.com/rekt0ro/ProxyRift/actions/runs/52239988461) completed **SUCCESS** on the exact final PR head. Both the `validate` job and `Dependency Review` completed successfully.
+- CodeQL run [#528](https://github.com/rekt0ro/ProxyRift/actions/runs/52239988464) completed **SUCCESS** on the same exact PR head.
+- The final PR head and the resulting merge commit are both reported by GitHub as GPG-verified. No result from an earlier or intermediate head is used as final validation evidence.
+
+#### Runtime effect and project boundaries
+
+- The fix is merged into `main`, but merge/CI success alone does not prove that a subsequent production Update Configs execution has restored the historical artifacts successfully. Post-merge production artifact restoration has not yet been verified in this checkpoint; confirm it from a later applicable run before treating the runtime recovery as proven.
+- This change is limited to Observation V2 history-artifact classification and restoration. It does not change model training, model readiness, acceptance criteria, ranking activation, or deployment policy. ML Intelligence V2 remains **SHADOW ONLY / NOT ACCEPTED**; Phase 5 remains blocked and the all-phases deployment freeze remains **ACTIVE**, as recorded in the preceding checkpoints.
+- No manual production Update Configs dispatch or subscription publication was part of this correction.
+- This checkpoint is documentation-only and is added to the canonical handoff on `test`. The implementation PR was merged into `main`; no implementation files were copied or cherry-picked into `test`, and the independent `test` and `main` histories were not merged, rebased, or synchronized.
