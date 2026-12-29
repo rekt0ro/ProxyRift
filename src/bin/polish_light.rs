@@ -4736,7 +4736,7 @@ async fn persist_light_observation_v2(
         )?);
     }
 
-    let stored_records = match store.read(observed_at) {
+    let mut stored_records = match store.read(observed_at) {
         Ok(records) => records,
         Err(_) => {
             println!(
@@ -4746,6 +4746,7 @@ async fn persist_light_observation_v2(
             return Ok(());
         }
     };
+    stored_records.extend(records.iter().cloned());
     let followup_candidates = stability_followup_candidates_by_age(
         discovery_candidates,
         &source_identities,
@@ -4816,7 +4817,7 @@ async fn persist_light_observation_v2(
         records.extend(followup_records);
         let appended = store.append(records, followup_observed_at)?;
         println!(
-            "[INFO] [Observation V2] Light observation records appended: {appended} | stage summaries: {summary_count} | reconnect follow-ups: {followup_count}"
+            "[INFO] [Observation V2] Light observation records appended: {appended} | stage summaries prepared: {summary_count} | reconnect follow-ups prepared: {followup_count}"
         );
     }
 
