@@ -349,6 +349,20 @@ fn write_runtime_observations(events: Vec<RuntimeObservationEvent>) {
     write_runtime_observations_with_speed_ranking(events, None);
 }
 
+fn append_observation_batches<T>(
+    batches: impl IntoIterator<Item = Vec<T>>,
+    append: impl FnOnce(Vec<T>) -> Result<usize, String>,
+) -> Result<usize, String> {
+    let mut records = Vec::new();
+    for mut batch in batches {
+        records.append(&mut batch);
+    }
+    if records.is_empty() {
+        return Ok(0);
+    }
+    append(records)
+}
+
 fn write_runtime_observations_with_speed_ranking(
     events: Vec<RuntimeObservationEvent>,
     speed_ranking: Option<&SpeedRankingScores>,
@@ -394,16 +408,10 @@ fn write_runtime_observations_with_speed_ranking(
         .take(MAX_MAIN_OBSERVATION_RECORDS)
         .collect::<Vec<_>>();
     let truncated = original_count.saturating_sub(bounded_events.len());
-    let batch_count = bounded_events.chunks(MAX_MAIN_OBSERVATION_CANDIDATES).len();
     let mut rejected_by_stage = BTreeMap::<String, (usize, String)>::new();
-    let mut appended = 0usize;
-    let mut appended_batches = 0usize;
-    let mut append_failure = None;
+    let mut observation_batches = Vec::new();
 
-    for (batch_index, event_batch) in bounded_events
-        .chunks(MAX_MAIN_OBSERVATION_CANDIDATES)
-        .enumerate()
-    {
+    for event_batch in bounded_events.chunks(MAX_MAIN_OBSERVATION_CANDIDATES) {
         let mut records = Vec::with_capacity(event_batch.len());
         for event in event_batch {
             let not_tested = event.outcome == ObservationOutcome::NotTested;
@@ -476,20 +484,19 @@ fn write_runtime_observations_with_speed_ranking(
             }
         }
 
-        if records.is_empty() {
-            continue;
-        }
-        match store.append(records, observed_at) {
-            Ok(count) => {
-                appended += count;
-                appended_batches += 1;
-            }
-            Err(error) => {
-                append_failure = Some((error, batch_count.saturating_sub(batch_index + 1)));
-                break;
-            }
+        if !records.is_empty() {
+            observation_batches.push(records);
         }
     }
+
+    let prepared_batches = observation_batches.len();
+    let prepared_records = observation_batches.iter().map(Vec::len).sum::<usize>();
+    let append_result =
+        append_observation_batches(observation_batches, |records| store.append(records, observed_at));
+    let (appended, append_failure) = match append_result {
+        Ok(count) => (count, None),
+        Err(error) => (0, Some(error)),
+    };
 
     let rejected = rejected_by_stage
         .values()
@@ -511,16 +518,55 @@ fn write_runtime_observations_with_speed_ranking(
             bounded_events.len()
         );
     }
-    if let Some((error, skipped_batches)) = append_failure {
+    if let Some(error) = append_failure {
         println!(
-            "[ERROR] [Observation V2] Store append halted after {appended_batches} successful batches | appended: {appended} | remaining batches skipped: {skipped_batches} | reason: {error}"
+            "[ERROR] [Observation V2] Store append failed | records prepared: {prepared_records} across {prepared_batches} batches | reason: {error}"
         );
     } else if appended > 0 {
         println!(
-            "[INFO] [Observation V2] Pipeline observations appended: {appended} across {appended_batches} batches"
+            "[INFO] [Observation V2] Pipeline observations appended: {appended} across {prepared_batches} batches"
         );
     }
 }
+#[cfg(test)]
+mod observation_batching_tests {
+    use super::append_observation_batches;
+    use std::cell::Cell;
+
+    #[test]
+    fn observation_batches_are_persisted_with_one_append() {
+        let append_calls = Cell::new(0);
+        let appended = append_observation_batches(
+            vec![vec![1, 2], Vec::new(), vec![3]],
+            |records| {
+                append_calls.set(append_calls.get() + 1);
+                assert_eq!(records, vec![1, 2, 3]);
+                Ok(records.len())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(appended, 3);
+        assert_eq!(append_calls.get(), 1);
+    }
+
+    #[test]
+    fn empty_observation_batches_do_not_write_the_store() {
+        let append_calls = Cell::new(0);
+        let appended = append_observation_batches(
+            vec![Vec::<u8>::new(), Vec::new()],
+            |_| {
+                append_calls.set(append_calls.get() + 1);
+                Ok(0)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(appended, 0);
+        assert_eq!(append_calls.get(), 0);
+    }
+}
+
 fn write_source_health_observations(source_health: &[(String, CollectionOutcome, Option<String>)]) {
     let mut events = Vec::with_capacity(source_health.len().saturating_mul(2));
     for (source, outcome, _) in source_health {

@@ -4498,6 +4498,19 @@ fn build_light_observation_candidate_groups<'a>(
     groups
 }
 
+fn persist_light_stage_summaries(
+    store: &ObservationStore,
+    records: Vec<ObservationRecord>,
+    observed_at: u64,
+) -> Result<(), String> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let appended = store.append(records, observed_at)?;
+    println!("[INFO] [Observation V2] Signed Light stage summaries appended: {appended}");
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn persist_light_observation_v2(
     discovery_candidates: &[String],
@@ -4723,17 +4736,13 @@ async fn persist_light_observation_v2(
         )?);
     }
 
-    if !records.is_empty() {
-        let appended = store.append(records, observed_at)?;
-        println!("[INFO] [Observation V2] Signed Light stage summaries appended: {appended}");
-    }
-
     let stored_records = match store.read(observed_at) {
         Ok(records) => records,
         Err(_) => {
             println!(
                 "[WARN] [Observation V2] Delayed Stability follow-up skipped; history integrity check failed"
             );
+            persist_light_stage_summaries(&store, records, observed_at)?;
             return Ok(());
         }
     };
@@ -4752,6 +4761,7 @@ async fn persist_light_observation_v2(
         recheck_exploration_seed(1),
     );
     if followup_candidates.is_empty() {
+        persist_light_stage_summaries(&store, records, observed_at)?;
         return Ok(());
     }
 
@@ -4767,6 +4777,7 @@ async fn persist_light_observation_v2(
         println!(
             "[WARN] [Observation V2] Delayed Stability follow-up unavailable; outcomes remain unobserved"
         );
+        persist_light_stage_summaries(&store, records, observed_at)?;
         return Ok(());
     }
 
@@ -4797,9 +4808,16 @@ async fn persist_light_observation_v2(
             None,
         )?);
     }
-    if !followup_records.is_empty() {
-        let appended = store.append(followup_records, followup_observed_at)?;
-        println!("[INFO] [Observation V2] Direct cross-run reconnect records appended: {appended}");
+    let summary_count = records.len();
+    let followup_count = followup_records.len();
+    if followup_records.is_empty() {
+        persist_light_stage_summaries(&store, records, observed_at)?;
+    } else {
+        records.extend(followup_records);
+        let appended = store.append(records, followup_observed_at)?;
+        println!(
+            "[INFO] [Observation V2] Light observation records appended: {appended} | stage summaries: {summary_count} | reconnect follow-ups: {followup_count}"
+        );
     }
 
     Ok(())
