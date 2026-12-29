@@ -491,8 +491,9 @@ fn write_runtime_observations_with_speed_ranking(
 
     let prepared_batches = observation_batches.len();
     let prepared_records = observation_batches.iter().map(Vec::len).sum::<usize>();
-    let append_result =
-        append_observation_batches(observation_batches, |records| store.append(records, observed_at));
+    let append_result = append_observation_batches(observation_batches, |records| {
+        store.append(records, observed_at)
+    });
     let (appended, append_failure) = match append_result {
         Ok(count) => (count, None),
         Err(error) => (0, Some(error)),
@@ -536,15 +537,13 @@ mod observation_batching_tests {
     #[test]
     fn observation_batches_are_persisted_with_one_append() {
         let append_calls = Cell::new(0);
-        let appended = append_observation_batches(
-            vec![vec![1, 2], Vec::new(), vec![3]],
-            |records| {
+        let appended =
+            append_observation_batches(vec![vec![1, 2], Vec::new(), vec![3]], |records| {
                 append_calls.set(append_calls.get() + 1);
                 assert_eq!(records, vec![1, 2, 3]);
                 Ok(records.len())
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
 
         assert_eq!(appended, 3);
         assert_eq!(append_calls.get(), 1);
@@ -553,13 +552,10 @@ mod observation_batching_tests {
     #[test]
     fn empty_observation_batches_do_not_write_the_store() {
         let append_calls = Cell::new(0);
-        let appended = append_observation_batches(
-            vec![Vec::<u8>::new(), Vec::new()],
-            |_| {
-                append_calls.set(append_calls.get() + 1);
-                Ok(0)
-            },
-        )
+        let appended = append_observation_batches(vec![Vec::<u8>::new(), Vec::new()], |_| {
+            append_calls.set(append_calls.get() + 1);
+            Ok(0)
+        })
         .unwrap();
 
         assert_eq!(appended, 0);
